@@ -4159,8 +4159,10 @@ def _review_skip_gate_record() -> dict:
     Mirrors _approval_gate_record (e-4006): the skip is meant to be a human's
     deliberate waiver, but the env signal is a self-report — so record which
     signal opened it (explicit user override vs human session) rather than
-    trusting it. An AI-recorded skip then leaves a grep-able footprint (an
-    ``ai-session-unguarded`` signal) instead of looking identical to a human's.
+    trusting it. ``cmd_review_skip`` refuses (rc=2, writes nothing) when this
+    returns ``ai-session-unguarded`` (ms-119 e-7472), so that value never reaches
+    the audit log any more; it is still produced here because the refusal reads
+    it, and older audit lines carry it (``read_pr_review_skips`` drops them).
     This is a DIFFERENT env var from the AI-ban / merge-override flags on
     purpose: skipping a review is a distinct act from forcing a merge past one
     that is still owed (BEACON_PR_REVIEW_OVERRIDE)."""
@@ -4644,9 +4646,25 @@ def cmd_review_skip():
         # (ここで手組みすると、リポジトリ付きの名前になった後も旧式だけを見て
         #  「免除する義務が無い」と誤報する)。両形を見る判断と廃止条件は
         # commands_shared.LEGACY_REVIEW_DUE_TOLERANCE に 1 箇所だけ書いてある。
-        owed = any(os.path.isfile(os.path.join(_get_triggers_dir(), _n))
-                   for _n in {review_due_filename(review_type, pr_number, pr_repo),
-                              review_due_filename(review_type, pr_number, "")})
+        _nudge_present = any(
+            os.path.isfile(os.path.join(_get_triggers_dir(), _n))
+            for _n in {review_due_filename(review_type, pr_number, pr_repo),
+                       review_due_filename(review_type, pr_number, "")})
+        # ms-119 e-7472 (PR #858 独立 AX): **義務の有無は関門と同じ導出で決める**。
+        # 促しのファイルの有無だけで決めていたので、1 回目の skip が促しを消した
+        # 後、コミットを積んで促しが再発火する前 (次の trigger tick より前) に
+        # 免除し直すと「義務なし」と記録され、関門が数えなかった。免除は sha 単位
+        # なので「積んだら免除し直す」は正規の手順であり、それが tick の時刻次第で
+        # 黙って効かないのは困る。head が分かれば、関門が読む導出 (いまの head に
+        # 対してこの種別がまだ要るか) で決める。分からなければ促しのファイルに頼る。
+        _skip_repo = pr_repo or _resolve_review_pr_repo("", [])
+        _skip_sha, _unused_state, _unused_err = resolve_pr_head(
+            pr_number, _skip_repo)
+        _derived_owed = False
+        if _skip_sha:
+            _ob = pr_review_obligations(pr_number, _skip_repo, head_sha=_skip_sha)
+            _derived_owed = review_type in (_ob.get("owed") or [])
+        owed = _nudge_present or _derived_owed
     else:
         owed = _target_review_due_has_binding(target_id, review_type)
 
@@ -4661,14 +4679,12 @@ def cmd_review_skip():
         # ms-166 e-6971: **どのリポジトリの** PR N を免除したのか。番号だけだと、
         # 別リポジトリの同じ番号の免除と区別できない (監査記録として辿れない)。
         # 明示が無ければ cwd のリポジトリを解決し、取れなければ空文字 = 「不明」。
-        record["repo"] = pr_repo or _resolve_review_pr_repo("", [])
+        record["repo"] = _skip_repo
         # ms-119 e-6859 / e-7472: **どの差分に対する免除か**。免除はこの sha に
         # だけ効く (関門は skipped_at_sha == head のときだけ差し引く)。コミットを
         # 積めば義務は戻る —— 免除後に積まれた修正コミットを誰も見ないまま
         # 通さないため。取れなければ空 = 不明で、関門はその免除を差し引かない
-        # (推測で埋めない)。
-        _skip_sha, _unused_state, _unused_err = resolve_pr_head(
-            pr_number, record["repo"])
+        # (推測で埋めない)。head は上の義務判定と同じ 1 回の問い合わせを使う。
         record["skipped_at_sha"] = _skip_sha
 
     # Durable audit first (the record must survive even if trigger clearing
@@ -4717,12 +4733,24 @@ def cmd_review_skip():
         # 壊すため。押さない形にすると「JSON で打つと黙って進まない」穴になる)。
         _push_refusal = ""
         if gate["signal"] not in ("human-session", "user-override"):
-            _push_refusal = (
-                "  (ゲートの印は押していません: 人間の判断だと裏付けられていない"
-                f"免除だからです (signal={gate['signal']})。免除で GitHub の"
-                "必須チェックを通すのは人間の判断に限ります。人間が端末から "
-                "BEACON_SESSION_KIND=human で打ち直すか、BEACON_REVIEW_SKIP_USER_"
-                "OVERRIDE=1 を明示してください)")
+            if gate["signal"] == "human-session-unverified":
+                # 申告 (BEACON_SESSION_KIND=human) は既に在る。足りないのは裏付け
+                # なので、同じ申告での打ち直しを案内しない (PR #858 独立 AX)。
+                _missing = []
+                if not gate.get("stdin_tty"):
+                    _missing.append("端末からの操作ではない")
+                if gate.get("ai_runtime_marker"):
+                    _missing.append("AI 実行環境の目印がある")
+                _push_refusal = (
+                    "  (ゲートの印は押していません: 人間と申告されていますが裏付けが"
+                    f"ありません ({' / '.join(_missing) or '材料不足'}、signal="
+                    "human-session-unverified)。人間が端末から直接打ち直すか、"
+                    "BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を明示してください)")
+            else:
+                _push_refusal = (
+                    "  (ゲートの印は押していません: 人間の判断だと裏付けられていない"
+                    f"免除だからです (signal={gate['signal']})。免除で GitHub の"
+                    "必須チェックを通すのは人間の判断に限ります)")
         elif not owed:
             _push_refusal = (
                 "  (ゲートの印は押していません: 一致する review-due が無く、"
@@ -4755,11 +4783,16 @@ def cmd_review_skip():
     if json_mode:
         print(json.dumps(record, ensure_ascii=False))
     else:
-        print(f"レビュー skip を記録 (人間の意図的省略): {review_type} / {where}")
+        if owed:
+            print(f"レビュー skip を記録 (人間の意図的省略): {review_type} / {where}")
+        else:
+            # 数えない記録を成功の文言で出さない (PR #858 独立 AX)。
+            print(f"レビュー skip を監査に記録しましたが、免除としては数えません "
+                  f"(この時点で要る義務がありません): {review_type} / {where}")
         print(f"  理由: {reason}")
         print(f"  監査: .beacon/review-skips.jsonl (signal={gate['signal']}, "
               f"actor={record['actor'] or 'unknown'})")
-        if pr_number:
+        if pr_number and owed:
             # ms-119 e-7472: 免除はこの差分にだけ効く。積んだら戻ることを打った
             # その場で言う (後から関門に「また要る」と言われて驚かせない)。
             _at = (record.get("skipped_at_sha") or "")[:12]
@@ -4776,9 +4809,13 @@ def cmd_review_skip():
         # Recorded, but nothing matched — say so (both output modes) instead of
         # implying an obligation was cleared. Non-zero exit so an automation loop
         # can tell the skip hit no target.
+        _why = ("型 / target-id の typo を確認してください" if not pr_number else
+                "型 / PR 番号の typo か、この種別がいまの head に対して既に実施・免除"
+                "済みでないかを `beacon review status --pr " + pr_number + "` で"
+                "確かめてください")
         print(f"⚠ 一致する review-due が見つかりませんでした ({review_type} / {where})。"
-              f"skip は監査に記録しましたが、解消した義務はありません "
-              f"(型 / PR番号 / target-id の typo を確認してください)。", file=sys.stderr)
+              f"skip は監査に記録しましたが、解消した義務はありません ({_why})。",
+              file=sys.stderr)
         sys.exit(3)
 
 

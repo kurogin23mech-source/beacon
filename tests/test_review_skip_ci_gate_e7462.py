@@ -202,14 +202,42 @@ def test_an_explicit_user_override_still_pushes(world, monkeypatch):
     assert _gate_pushes(world), world
 
 
-def test_a_skip_that_waived_nothing_does_not_push(world, monkeypatch, tmp_path):
-    """一致する義務が無い skip (PR 番号の打ち間違い等) で、その PR を緑にしない。"""
+def test_a_skip_that_waived_nothing_does_not_push(world, monkeypatch):
+    """一致する義務が無い skip で、その PR を緑にしない。
+
+    「義務が無い」は関門と同じ導出で決まる (PR #858 独立 AX)。maintainability は
+    いまの head に対して実施済みなので、それを免除しても何も免除していない。
+    """
     monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "1")
-    for f in (tmp_path / "triggers").iterdir():
-        f.rename(tmp_path / f.name)                  # review-due を退避
-    code, _out, err = _skip()
+    monkeypatch.setenv("BEACON_REVIEW_TYPE", "maintainability")
+    code, out, err = _skip()
     assert code == 3, err
     assert not _gate_pushes(world), world
+    assert "免除としては数えません" in out, out
+    assert "範囲:" not in out, out
+    assert "review status --pr 3" in err, err
+
+
+def test_re_skipping_after_new_commits_counts_even_before_the_nudge_refires(
+        world, monkeypatch, tmp_path):
+    """免除し直しは、促しが再発火する前でも数える (PR #858 独立 AX)。
+
+    1 回目の skip が促しのファイルを消す。コミットを積んだ直後 (次の trigger tick
+    の前) に免除し直したとき、促しの有無で義務を決めると「義務なし」になり、
+    関門が数えなかった。関門と同じ導出で決める。
+    """
+    code, _out, err = _skip()
+    assert code == 0, err
+    assert not any((tmp_path / "triggers").iterdir()), "1 回目で促しが消えていない"
+    new_head = "b" * 40
+    for mod in (cs, commands):
+        monkeypatch.setattr(mod, "resolve_pr_head",
+                            lambda pr, repo="": (new_head, "OPEN", ""), raising=False)
+    code, out, err = _skip()
+    assert code == 0, err
+    assert "免除としては数えません" not in out, out
+    rec = [r for r in cs.read_pr_review_skips("3", "o/r") if r["review_type"] == "ax"]
+    assert rec and rec[0]["skipped_at_sha"] == new_head, rec
 
 
 def test_json_mode_reports_whether_the_gate_was_pushed(world, monkeypatch):
@@ -222,7 +250,8 @@ def test_json_mode_reports_whether_the_gate_was_pushed(world, monkeypatch):
     _code, out, _err = _skip()
     rec = json.loads(out)
     assert rec["gate_ci_pushed"] is False, rec
-    assert any("裏付けられていない" in n for n in rec["gate_ci_notes"]), rec
+    assert any("裏付けがありません" in n and "端末からの操作ではない" in n
+               for n in rec["gate_ci_notes"]), rec
 
 
 def test_the_manual_push_hint_carries_the_waiver_description(world, monkeypatch):

@@ -4294,6 +4294,13 @@ def read_pr_review_skips(pr_number: str, pr_repo: str = "") -> list:
     ``pr_repo`` とは綴りが違うが、**書き手を直すと既存の監査記録が孤児になる**
     ので、読み手が書き手に合わせる (ms-119 e-6859)。
 
+    **免除として数えない記録** (ms-119 e-7472): ``waived_obligation`` が false
+    (一致する義務が無かった skip) と、``gate.signal`` が ``ai-session-unguarded``
+    (AI セッションの skip。いまは打つ時点で拒否するので過去の行だけ) は飛ばす。
+    飛ばした行は「最後の 1 件」の候補にもならない (= それより前の有効な行が残る)。
+    残った行が関門で効くかは、さらに ``skipped_at_sha`` が head と一致するかで
+    ``review_spine.derive_pr_review_obligations`` が決める。
+
     **リポジトリで絞る**: 記録に ``repo`` が在ってこの PR と違えば数えない。
     リポジトリを持たない旧式の記録は従来どおり数える
     (``LEGACY_REVIEW_DUE_TOLERANCE`` と同じ判断 —— 黙って厳しくして、実際に出した
