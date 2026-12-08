@@ -95,17 +95,19 @@ def test_skip_records_audit_and_clears_trigger(proj):
     assert rec["gate"]["stdin_tty"] is False
 
 
-def test_ai_session_skip_leaves_grep_able_footprint(proj):
-    """An AI session (no human signal) can still record a skip, but the audit
-    marks it ai-session-unguarded — it cannot look identical to a human's."""
+def test_ai_session_skip_is_refused(proj):
+    """An AI session (no human signal) can no longer record a skip (ms-119
+    e-7472). Before, it was recorded with an ai-session-unguarded footprint —
+    but the local gate still credited it, so an AI could waive its own review
+    with one command. Now it is refused (rc=2) like ``target approve``, and
+    nothing is written: a refused waiver is not a waiver."""
     _seed_pr_review_due(proj, "maintainability", "7")
     r = _run(proj, ["review", "skip", "--type", "maintainability", "--pr", "7",
                     "--reason", "trivial"],
              {"BEACON_SESSION_KIND": ""})
-    assert r.returncode == 0, r.stderr
-    rec = json.loads((proj / ".beacon" / "review-skips.jsonl").read_text().strip())
-    assert rec["gate"]["signal"] == "ai-session-unguarded"
-    assert "ai-session-unguarded" in r.stderr
+    assert r.returncode == 2, r.stderr
+    assert "BEACON_REVIEW_SKIP_USER_OVERRIDE=1" in r.stderr
+    assert not (proj / ".beacon" / "review-skips.jsonl").exists()
 
 
 def test_user_override_signal_recorded(proj):

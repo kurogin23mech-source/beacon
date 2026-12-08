@@ -4294,6 +4294,13 @@ def read_pr_review_skips(pr_number: str, pr_repo: str = "") -> list:
     ``pr_repo`` とは綴りが違うが、**書き手を直すと既存の監査記録が孤児になる**
     ので、読み手が書き手に合わせる (ms-119 e-6859)。
 
+    **免除として数えない記録** (ms-119 e-7472): ``waived_obligation`` が false
+    (一致する義務が無かった skip) と、``gate.signal`` が ``ai-session-unguarded``
+    (AI セッションの skip。いまは打つ時点で拒否するので過去の行だけ) は飛ばす。
+    飛ばした行は「最後の 1 件」の候補にもならない (= それより前の有効な行が残る)。
+    残った行が関門で効くかは、さらに ``skipped_at_sha`` が head と一致するかで
+    ``review_spine.derive_pr_review_obligations`` が決める。
+
     **リポジトリで絞る**: 記録に ``repo`` が在ってこの PR と違えば数えない。
     リポジトリを持たない旧式の記録は従来どおり数える
     (``LEGACY_REVIEW_DUE_TOLERANCE`` と同じ判断 —— 黙って厳しくして、実際に出した
@@ -4327,6 +4334,19 @@ def read_pr_review_skips(pr_number: str, pr_repo: str = "") -> list:
                     continue
                 rtype = str(rec.get("review_type") or "").strip()
                 if not rtype:
+                    continue
+                # ms-119 e-7472: **免除として数えない記録** を落とす。
+                #   * 一致する義務が無かった skip (waived_obligation=false)。
+                #     PR 番号の打ち間違い等で、何も免除していない。欄が無い旧式は
+                #     判断材料が無いので従来どおり数える (黙って厳しくしない)。
+                #   * 人間と申告していないセッションの skip
+                #     (gate.signal=ai-session-unguarded)。いまは打つ時点で拒否するが、
+                #     拒否を入れる前に書かれた記録が監査ログに残っている。
+                # 落とした記録も監査ログからは消さない (読み手が数えないだけ)。
+                if rec.get("waived_obligation") is False:
+                    continue
+                _gate = rec.get("gate") if isinstance(rec.get("gate"), dict) else {}
+                if str(_gate.get("signal") or "") == "ai-session-unguarded":
                     continue
                 latest[rtype] = {
                     "review_type": rtype,
@@ -4938,7 +4958,7 @@ def format_review_stale_reason(ob: dict) -> str:
 
     stale が無ければ空文字。これを言わないと、利用者は関門が壊れたと誤解する。
     """
-    stale = ob.get("stale") or []
+    stale = list(ob.get("stale") or []) + list(ob.get("stale_skipped") or [])
     if not stale:
         return ""
     # **事実 (どの種別がどの sha に対する実施だったか) は書かない。**
@@ -4951,8 +4971,8 @@ def format_review_stale_reason(ob: dict) -> str:
     #
     # そこで分担を決める: **事実は開示 (``↺`` の行) に 1 箇所**、ここは
     # **なぜ省けないかの理由だけ**。理由は種別ごとに繰り返す意味が無いので 1 回。
-    return (f"\n  うち {len(stale)} 件は **一度実施済みですが、その後コミットが"
-            f"積まれた** ため再度要ります (どの種別がどの差分に対する実施だったかは"
+    return (f"\n  うち {len(stale)} 件は **一度実施 (または免除) 済みですが、その後"
+            f"コミットが積まれた** ため再度要ります (どの種別がどの差分に対する実施だったかは"
             f"下の ↺ 行)。修正コミットこそ欠陥を作ることが実測されているので、"
             f"ここは省けません (ms-119 e-6859)。")
 
@@ -4971,7 +4991,8 @@ def format_review_gate_block_error(ob: dict, *, action: str,
         f"  文脈ゼロの独立 judge に原典+差分を渡して実行:\n{runs}\n"
         f"  実行後は `beacon review done --type <type> --pr {pr_number}` で解消 "
         f"(/beacon-review-run が最後に自動で叩きます)。\n"
-        f"  不要と判断したなら理由付きで免除: "
+        f"  人間が不要と判断したなら理由付きで免除 (人間のセッションのみ。"
+        f"免除はいまの head にだけ効きます): "
         f"`beacon review skip --type <type> --pr {pr_number} --reason \"...\"`。\n"
         f"  いまの関門の状態だけを見たい (何も変えたくない) なら: "
         f"`beacon review status --pr {pr_number}`。\n"
@@ -4992,7 +5013,7 @@ def format_pr_review_obligation_disclosure(ob: dict) -> list:
     """関門が出す **開示の行** を組む (ms-119 e-6859)。表示だけ、判定はしない。
 
     差し引いた根拠を必ず言う。``legacy_no_sha`` (= どの差分に対する実施か記録が
-    無いので従来どおり差し引いた) と ``skipped`` (= 人間が別の時点で出した免除) は
+    無いので従来どおり差し引いた) と ``skipped`` (= 人間が出した免除。いまの head に対するものだけが入る) は
     **緑の意味を弱める** ので、黙って通さず 1 行ずつ出す。
     """
     lines = []
@@ -5013,11 +5034,10 @@ def format_pr_review_obligation_disclosure(ob: dict) -> list:
             f"この緑は「現在の差分をレビューした」を意味しません。")
     for s in (ob.get("skipped") or []):
         at = s.get("skipped_at_sha") or ""
-        at_txt = f"{at[:12]} の時点" if at else "sha 未記録の時点"
         lines.append(
-            f"    ⊘ {s['review']}: 人間が理由付きで免除 ({at_txt})。"
-            f"免除は sha 単位ではないので、以後の差分も覆います "
-            f"(.beacon/review-skips.jsonl)")
+            f"    ⊘ {s['review']}: いまの head ({at[:12]}) に対して人間が理由付きで"
+            f"免除 (.beacon/review-skips.jsonl)。コミットを積むと免除は効かなく"
+            f"なります")
     for u in (ob.get("unpinned") or []):
         lines.append(
             f"    ✘ {u['review']}: {u['reason']} — 差し引きません。"
@@ -5028,6 +5048,13 @@ def format_pr_review_obligation_disclosure(ob: dict) -> list:
             f"    ↺ {s['review']}: 実施は {s['reviewed_sha'][:12]} に対するもので、"
             f"いまの head ({(ob.get('head_sha') or '?')[:12]}) ではありません "
             f"— もう一度要ります。")
+    for s in (ob.get("stale_skipped") or []):
+        at = s.get("skipped_at_sha") or ""
+        at_txt = f"{at[:12]} に対するもので" if at else "どの差分に対するものか記録が無く"
+        lines.append(
+            f"    ↺ {s['review']}: 免除は {at_txt}、"
+            f"いまの head ({(ob.get('head_sha') or '?')[:12]}) ではありません "
+            f"— もう一度要ります (judge を走らせるか、人間が免除し直す)。")
     return lines
 
 
