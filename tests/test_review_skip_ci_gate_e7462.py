@@ -74,6 +74,13 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("BEACON_TARGET_ID", raising=False)
     monkeypatch.setenv("BEACON_REASON", "PR の範囲が文書だけなので AX は省く")
     monkeypatch.setenv("BEACON_SESSION_KIND", "human")
+    # 人間が端末から打った状態を再現する。PR #856 (e-7442) 以降、申告だけ
+    # (stdin が端末でない / AI 実行環境の目印が在る) の skip は
+    # human-session-unverified になり印を押さない。この試験は「人間の免除は印を
+    # 押す」を見るものなので、裏付けの揃った人間を置く。置かずに書いたことで
+    # #853 と #856 の取り込み後に main の CI が 6 件赤くなっていた (ms-119 e-7472)。
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: True)
+    monkeypatch.setattr(cs, "_ai_runtime_marker_present", lambda: False)
     monkeypatch.delenv("BEACON_JSON", raising=False)
     return calls
 
@@ -156,20 +163,35 @@ def test_description_for_an_all_done_pr_does_not_mention_a_waiver():
 
 # --- skip 固有の「押さない」条件 (PR #853 独立 AX) -------------------------
 
-def test_an_unguarded_ai_skip_does_not_push_the_gate(world, monkeypatch):
-    """人間と申告していないセッションの免除では GitHub の必須チェックを緑にしない。
+def test_an_unguarded_ai_skip_is_refused_before_anything_is_written(
+        world, monkeypatch, tmp_path):
+    """人間と申告していないセッションの免除は、打った時点で拒否する (e-7472)。
 
-    以前は AI の skip は監査ログに残るだけで GitHub は pending のまま = 人の目を
-    通る最後の一枚だった。それを AI の 1 コマンドで緑にでき、しかも説明文が
-    「人間の理由付き免除」と名乗っていた (独立 AX が実測)。
+    PR #853 では「記録はするが印は押さない」だった。だが手元の関門はその記録を
+    免除として差し引いたので、AI が 1 コマンドで自分のレビュー義務を消せた。
+    兄弟の ``target approve`` と同じく既定拒否 (rc=2) にし、監査ログにも書かない
+    (通らなかった操作は免除ではない)。
     """
     monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "1")
     monkeypatch.delenv("BEACON_SESSION_KIND", raising=False)
     monkeypatch.delenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", raising=False)
     code, _out, err = _skip()
-    assert code == 0
+    assert code == 2, err
     assert not _gate_pushes(world), world
-    assert "人間と申告していない" in err, err
+    assert "人間と申告していないセッションからは打てません" in err, err
+    assert not cs.read_pr_review_skips("3", "o/r"), "拒否したのに免除が記録された"
+    # review-due は残る (義務は消えていない)
+    assert any((tmp_path / "triggers").iterdir())
+
+
+def test_a_human_claim_without_corroboration_does_not_push(world, monkeypatch):
+    """申告だけ (端末からでない) の免除は記録するが、GitHub の印は押さない。"""
+    monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "1")
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: False)
+    code, _out, err = _skip()
+    assert code == 0, err
+    assert not _gate_pushes(world), world
+    assert "signal=human-session-unverified" in err, err
 
 
 def test_an_explicit_user_override_still_pushes(world, monkeypatch):
@@ -196,11 +218,11 @@ def test_json_mode_reports_whether_the_gate_was_pushed(world, monkeypatch):
     monkeypatch.setenv("BEACON_JSON", "1")
     _code, out, _err = _skip()
     assert json.loads(out)["gate_ci_pushed"] is True
-    monkeypatch.delenv("BEACON_SESSION_KIND", raising=False)
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: False)
     _code, out, _err = _skip()
     rec = json.loads(out)
     assert rec["gate_ci_pushed"] is False, rec
-    assert any("人間と申告していない" in n for n in rec["gate_ci_notes"]), rec
+    assert any("裏付けられていない" in n for n in rec["gate_ci_notes"]), rec
 
 
 def test_the_manual_push_hint_carries_the_waiver_description(world, monkeypatch):

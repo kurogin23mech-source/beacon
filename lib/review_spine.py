@@ -750,7 +750,7 @@ def required_pr_open_review_types(registry=None):
 def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
     """PR の「まだ要るレビュー」を **導出する** (ms-119 e-6859)。純粋関数。
 
-        owed = required − (head_sha に対する実施) − (理由付きの免除)
+        owed = required − (head_sha に対する実施) − (head_sha に対する理由付きの免除)
 
     **なぜ導出なのか。** 以前この問いは「義務ファイルが在るか」で答えていた。
     義務は PR-open で 1 回書かれ、``beacon review done`` が消す —— つまり
@@ -809,12 +809,22 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
             ``stale`` — 実施記録が **別の sha** に対するものだった種別。
                 ``[{"review", "reviewed_sha"}]``。owed に戻る。
             ``skipped`` — 免除で差し引いた種別。``[{"review", "skipped_at_sha"}]``。
-                免除は sha 単位にしない (人間が理由付きで出した判断を、push ごとに
-                出し直させるのは現実的でない) が、**どの時点の免除かを開示する**。
+                **免除は免除した時点の head にだけ効く** (ms-119 e-7472)。
+                ``skipped_at_sha == head_sha`` のときだけ差し引く —— 実施記録と
+                同じ sha 規則。以前は sha 単位にせず以後の差分も覆っていたが、
+                それだと人間が免除した後に積まれた修正コミットが誰にも見られずに
+                関門を通る (修正コミットこそ欠陥を作ることが実測されている)。
+                push ごとに出し直す手間は人間が受け入れた (decision
+                dec-ced6899ab3d49118)。
+            ``stale_skipped`` — 免除が **別の sha** (または sha 未記録) に対する
+                ものだったため差し引かなかった種別。``[{"review", "skipped_at_sha"}]``。
+                owed に戻る。同じ種別に古い実施記録 (``stale``) も在れば、そちらだけを
+                開示する (1 種別 1 バケツ)。
 
         **バケツは 1 種別につき 1 つ** (排他)。強い根拠が勝つ順は
         ``satisfied`` > ``legacy_no_sha`` > ``skipped``、差し引かれなかった側は
-        ``stale`` / ``unpinned`` のどちらか 1 つ。2 つ以上のバケツに同じ種別が
+        ``stale`` / ``unpinned`` / ``stale_skipped`` のどれか 1 つ (この順で
+        先に当たった方)。2 つ以上のバケツに同じ種別が
         載ると、開示が「実施済み」と「免除」を同時に言い、読み手がどちらを信じれば
         よいか決められない (独立 AX レビューが実測した形)。
     """
@@ -884,6 +894,7 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
     legacy_no_sha = [t for t in legacy_no_sha if t not in satisfied]
     _already = set(satisfied) | set(legacy_no_sha)
     skipped_out = []
+    stale_skip_by_type = {}
     for s in (skipped or []):
         if isinstance(s, dict):
             rtype = str(s.get("review_type") or "").strip()
@@ -894,7 +905,13 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
             continue
         if any(x["review"] == rtype for x in skipped_out):
             continue
-        skipped_out.append({"review": rtype, "skipped_at_sha": at})
+        # ms-119 e-7472: 免除はその時点の head にだけ効く。head 不明 / sha 未記録
+        # は「いまの差分への免除」と言えないので差し引かない (実施記録と同じ倒し方)。
+        if head_known and at and at == head:
+            skipped_out.append({"review": rtype, "skipped_at_sha": at})
+            stale_skip_by_type.pop(rtype, None)
+        else:
+            stale_skip_by_type.setdefault(rtype, at)
 
     credited = (set(satisfied) | set(legacy_no_sha)
                 | {x["review"] for x in skipped_out})
@@ -903,6 +920,11 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
              for t in req if t in stale_by_type and t not in credited]
     unpinned_out = [{"review": t, "reason": unpinned[t]}
                     for t in req if t in unpinned and t not in credited]
+    _stale_types = {x["review"] for x in stale}
+    stale_skipped = [{"review": t, "skipped_at_sha": stale_skip_by_type[t]}
+                     for t in req if t in stale_skip_by_type
+                     and t not in credited and t not in _stale_types
+                     and t not in unpinned]
 
     return {
         "head_sha": head,
@@ -914,6 +936,7 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
         "unpinned": unpinned_out,
         "stale": stale,
         "skipped": skipped_out,
+        "stale_skipped": stale_skipped,
     }
 
 

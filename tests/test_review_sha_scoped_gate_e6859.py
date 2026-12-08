@@ -139,13 +139,42 @@ def test_an_unknown_head_credits_nothing_pinned():
     assert ob["owed"] == ["ax", "maintainability"]
 
 
-def test_a_reason_bearing_skip_is_credited_and_discloses_when_it_was_made():
-    """免除は sha 単位にしない (人間の判断を push ごとに出し直させない) が、
-    **いつの時点の判断か** を持ち回ること。覆う範囲が広い判断ほど、いつのものか
-    読めないと監査できない。"""
-    ob = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
-    assert ob["owed"] == ["maintainability"]
-    assert ob["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+def test_a_reason_bearing_skip_is_credited_only_for_the_head_it_was_made_on():
+    """免除は **免除した時点の head にだけ効く** (ms-119 e-7472)。
+
+    以前は sha 単位にせず以後の差分も覆った。それだと人間が免除した後に積まれた
+    修正コミットが誰にも見られずに関門を通る。実施記録と同じ sha 規則に揃える
+    (decision dec-ced6899ab3d49118)。
+    """
+    same = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=HEAD)
+    assert same["owed"] == ["maintainability"]
+    assert same["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+    assert same["stale_skipped"] == []
+
+    moved = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert moved["owed"] == ["ax", "maintainability"]
+    assert moved["skipped"] == []
+    assert moved["stale_skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+
+
+def test_a_skip_without_a_sha_is_not_credited():
+    """どの差分への免除か記録が無い / head が不明なら差し引かない (推測で埋めない)。"""
+    no_sha = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": ""}], head=HEAD)
+    assert "ax" in no_sha["owed"] and no_sha["skipped"] == []
+    assert no_sha["stale_skipped"] == [{"review": "ax", "skipped_at_sha": ""}]
+    bare = _derive(skipped=["ax"], head=HEAD)          # 種別だけの旧い渡し方
+    assert "ax" in bare["owed"]
+    unknown = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head="")
+    assert "ax" in unknown["owed"]
+
+
+def test_a_stale_skip_and_a_stale_review_share_one_bucket():
+    """同じ種別に古い実施記録と古い免除が在っても、開示は 1 種別 1 行。"""
+    ob = _derive(performed=[{"review_type": "ax", "reviewed_sha": HEAD,
+                             "sha_pinned": True}],
+                 skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert [x["review"] for x in ob["stale"]] == ["ax"]
+    assert ob["stale_skipped"] == []
 
 
 def _gate_ci_module():
@@ -306,8 +335,9 @@ def test_the_ledger_record_marks_an_unpinned_write_as_such(tmp_path, monkeypatch
 @pytest.mark.parametrize("bucket,needle", [
     ("legacy_no_sha", "意味しません"),
     ("unpinned", "差し引きません"),
-    ("skipped", "sha 単位ではない"),
+    ("skipped", "コミットを積むと免除は効かなくなります"),
     ("stale", "もう一度要ります"),
+    ("stale_skipped", "免除は"),
 ])
 def test_every_weakening_bucket_is_disclosed(bucket, needle):
     """開示を 1 つでも落とすと、関門の緑が黙って意味を変える。
@@ -316,13 +346,16 @@ def test_every_weakening_bucket_is_disclosed(bucket, needle):
     測ると、残りを消しても緑になる)。
     """
     ob = {"head_sha": NEXT, "provenance": [], "satisfied": [],
-          "legacy_no_sha": [], "unpinned": [], "stale": [], "skipped": []}
+          "legacy_no_sha": [], "unpinned": [], "stale": [], "skipped": [],
+          "stale_skipped": []}
     if bucket == "legacy_no_sha":
         ob["legacy_no_sha"] = ["ax"]
     elif bucket == "unpinned":
         ob["unpinned"] = [{"review": "ax", "reason": "pin できていません"}]
     elif bucket == "skipped":
         ob["skipped"] = [{"review": "ax", "skipped_at_sha": HEAD}]
+    elif bucket == "stale_skipped":
+        ob["stale_skipped"] = [{"review": "ax", "skipped_at_sha": HEAD}]
     else:
         ob["stale"] = [{"review": "ax", "reviewed_sha": HEAD}]
     lines = "\n".join(cs.format_pr_review_obligation_disclosure(ob))
@@ -1030,3 +1063,34 @@ def test_reviewed_sha_is_refused_with_target_not_silently_dropped(monkeypatch, c
     assert e.value.code == 1
     err = capsys.readouterr().err
     assert "--reviewed-sha は --pr と一緒に" in err, err
+
+
+def test_the_reader_drops_skips_that_must_not_count_as_waivers(tmp_path, monkeypatch):
+    """監査ログに在っても免除として数えない記録 (ms-119 e-7472)。
+
+    * 一致する義務が無かった skip (waived_obligation=false) — 何も免除していない
+    * AI セッションの skip (gate.signal=ai-session-unguarded) — 拒否を入れる前の記録
+    欄を持たない旧式の記録は従来どおり数える (黙って厳しくしない)。
+    """
+    log = tmp_path / "review-skips.jsonl"
+    monkeypatch.setattr(cs, "_review_skips_log_path", lambda: str(log))
+    base = {"kind": "review-skip", "ref_kind": "pr", "ref": "5", "repo": "o/r",
+            "skipped_at_sha": HEAD, "reason": "r", "actor": "a", "at": "t"}
+    rows = [
+        dict(base, review_type="ax", waived_obligation=False,
+             gate={"signal": "human-session"}),
+        dict(base, review_type="maintainability", waived_obligation=True,
+             gate={"signal": "ai-session-unguarded"}),
+        dict(base, review_type="philosophy"),          # 旧式: 欄なし
+        dict(base, review_type="attainment", waived_obligation=True,
+             gate={"signal": "human-session"}),
+    ]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    got = sorted(x["review_type"] for x in cs.read_pr_review_skips("5", "o/r"))
+    assert got == ["attainment", "philosophy"], got
+
+
+def test_the_block_error_explains_why_a_waived_type_is_owed_again():
+    """免除した種別がまた要るとき、関門が理由を言う (言わないと壊れたと誤解する)。"""
+    ob = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert "免除" in cs.format_review_stale_reason(ob), ob

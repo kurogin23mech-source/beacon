@@ -4548,7 +4548,12 @@ def cmd_review_skip():
     A skip *waives* the obligation with an owner and a reason; it clears the
     review-due trigger (so approve/merge proceeds) AND appends a durable record
     to .beacon/review-skips.jsonl. --reason is mandatory: a waiver with no
-    recorded reason is exactly the silent skip this MS exists to prevent."""
+    recorded reason is exactly the silent skip this MS exists to prevent.
+
+    ms-119 e-7472: refused (rc=2, nothing written) unless the caller signals a
+    human (BEACON_SESSION_KIND=human or BEACON_REVIEW_SKIP_USER_OVERRIDE=1), and
+    a --pr waiver only covers the PR head it was made on — new commits make the
+    review owed again (same sha rule as ``review done``)."""
     review_type = os.environ.get("BEACON_REVIEW_TYPE", "").strip()
     pr_number = os.environ.get("BEACON_PR_NUMBER", "").strip()
     # ms-166 e-6971: どのリポジトリの PR 番号に対する waiver か。done と同じ識別子を
@@ -4589,6 +4594,25 @@ def cmd_review_skip():
               "省くか』を残さない waiver は、この仕組みが防ごうとしている silent skip "
               "そのものです。", file=sys.stderr)
         sys.exit(1)
+
+    # ms-119 e-7472: **人間と申告していないセッションの skip は既定で拒否する**。
+    # 以前は通して監査ログに ai-session-unguarded と残すだけだった。兄弟の
+    # `beacon target approve` は既定拒否 (rc=2) + 明示の合図なのに、skip だけが
+    # 「拒否なし・痕跡のみ」で、手元の関門はその記録を免除として差し引いていた
+    # (= AI が 1 コマンドで自分のレビュー義務を消せた)。同じ較正に揃える。
+    # 何も書かずに止める (監査ログにも残さない: 通らなかった操作は免除ではない)。
+    if _review_skip_gate_record()["signal"] == "ai-session-unguarded":
+        print(
+            "Error: レビューの免除 (review skip) は人間の判断です。人間と申告して"
+            "いないセッションからは打てません (ms-119 e-7472)。\n"
+            "  AI の作業なら、免除ではなく独立 judge を走らせてください: "
+            "/beacon-review-run --type <type> ...\n"
+            "  人間が免除すると決めたなら、次のどちらかを付けて打ち直してください:\n"
+            "    1. BEACON_REVIEW_SKIP_USER_OVERRIDE=1 — この免除を人間が明示的に"
+            "許可した\n"
+            "    2. BEACON_SESSION_KIND=human — 人間が端末から直接打っている",
+            file=sys.stderr)
+        sys.exit(2)
 
     # ms-166 e-6971 (独立 AX レビュー misleading): 兄弟の `review done` は --repo
     # 省略時に cwd のリポジトリを解決するのに、こちらは生の値を使っていた。同じ
@@ -4638,11 +4662,11 @@ def cmd_review_skip():
         # 別リポジトリの同じ番号の免除と区別できない (監査記録として辿れない)。
         # 明示が無ければ cwd のリポジトリを解決し、取れなければ空文字 = 「不明」。
         record["repo"] = pr_repo or _resolve_review_pr_repo("", [])
-        # ms-119 e-6859: **いつの時点の免除か**。免除は sha 単位にしない (人間が
-        # 理由付きで出した判断を push ごとに出し直させるのは現実的でない) ので、
-        # 以後の差分も覆う。だからこそ「どの差分を見てこの判断を出したのか」を
-        # 残し、関門が緑を出すときに開示する —— 覆う範囲が広い判断ほど、いつの
-        # ものかが読めないと監査できない。取れなければ空 = 不明 (推測で埋めない)。
+        # ms-119 e-6859 / e-7472: **どの差分に対する免除か**。免除はこの sha に
+        # だけ効く (関門は skipped_at_sha == head のときだけ差し引く)。コミットを
+        # 積めば義務は戻る —— 免除後に積まれた修正コミットを誰も見ないまま
+        # 通さないため。取れなければ空 = 不明で、関門はその免除を差し引かない
+        # (推測で埋めない)。
         _skip_sha, _unused_state, _unused_err = resolve_pr_head(
             pr_number, record["repo"])
         record["skipped_at_sha"] = _skip_sha
@@ -4678,10 +4702,12 @@ def cmd_review_skip():
         # ずれる。押す先は免除を出した時点の PR head (= skipped_at_sha)。
         #
         # **ただし skip 固有の 2 条件では押さない** (PR #853 独立 AX):
-        #   * 人間と申告していないセッションの skip (ai-session-unguarded)。
-        #     以前は AI の skip は監査ログに残るだけで GitHub は pending のまま
-        #     だった = 人の目を通る最後の一枚。それを AI の 1 コマンドで緑にでき、
-        #     しかも説明文が「人間の理由付き免除」と名乗っていた
+        #   * 人間のセッションと裏付けられていない skip (signal が
+        #     human-session / user-override 以外)。AI セッション
+        #     (ai-session-unguarded) は e-7472 で冒頭で拒否するようになったので、
+        #     ここに来るのは申告だけの human-session-unverified。GitHub の
+        #     必須チェックは人の目を通る最後の一枚なので、裏付けの無い申告では
+        #     緑にしない
         #   * 一致する義務が無い skip (PR 番号の打ち間違い等、waived_obligation=false)。
         #     何も免除していないのに、その PR の head を緑にしていた
         #
@@ -4692,9 +4718,9 @@ def cmd_review_skip():
         _push_refusal = ""
         if gate["signal"] not in ("human-session", "user-override"):
             _push_refusal = (
-                "  (ゲートの印は押していません: 人間と申告していないセッションの"
-                "免除だからです (signal=ai-session-unguarded)。免除で GitHub の"
-                "必須チェックを通すのは人間の判断に限ります。人間が "
+                "  (ゲートの印は押していません: 人間の判断だと裏付けられていない"
+                f"免除だからです (signal={gate['signal']})。免除で GitHub の"
+                "必須チェックを通すのは人間の判断に限ります。人間が端末から "
                 "BEACON_SESSION_KIND=human で打ち直すか、BEACON_REVIEW_SKIP_USER_"
                 "OVERRIDE=1 を明示してください)")
         elif not owed:
@@ -4733,6 +4759,12 @@ def cmd_review_skip():
         print(f"  理由: {reason}")
         print(f"  監査: .beacon/review-skips.jsonl (signal={gate['signal']}, "
               f"actor={record['actor'] or 'unknown'})")
+        if pr_number:
+            # ms-119 e-7472: 免除はこの差分にだけ効く。積んだら戻ることを打った
+            # その場で言う (後から関門に「また要る」と言われて驚かせない)。
+            _at = (record.get("skipped_at_sha") or "")[:12]
+            print(f"  範囲: この免除は PR head {_at or '(sha 不明 — 関門は差し引きません)'} "
+                  f"にだけ効きます。コミットを積むと、この種別のレビューがまた要ります。")
         if gate["signal"] == "human-session-unverified":
             # ms-119 e-7442 (PR #856 独立 AX): 承認側と同じく、申告だけで通った
             # ことを出力でも言う (記録の jsonl を grep しないと見えない形にしない)。
@@ -4740,11 +4772,6 @@ def cmd_review_skip():
                   "の操作 / AI 実行環境の目印が無いこと) が揃っていないため、"
                   "**打ったのが人間か、環境変数を立てた AI かは記録から断定できません** "
                   "(signal=human-session-unverified)。", file=sys.stderr)
-        if gate["signal"] == "ai-session-unguarded":
-            print("  ⚠ このセッションは human と申告していません "
-                  "(BEACON_SESSION_KIND=human も BEACON_REVIEW_SKIP_USER_OVERRIDE=1 も無し)。"
-                  "skip は記録されましたが、監査に ai-session-unguarded として残ります。",
-                  file=sys.stderr)
     if not owed:
         # Recorded, but nothing matched — say so (both output modes) instead of
         # implying an obligation was cleared. Non-zero exit so an automation loop
@@ -8054,7 +8081,7 @@ def _help_registry():
         # なっていた (案内に従うと情報が無い場所に着く)。
         {"command": "beacon review status --pr <n> [--repo <owner/name>] [--json]", "flags": [], "description": "独立レビューの関門がいま何を要求しているかを **副作用なしで** 読む (ms-119 e-6859)。必須種別・いまの差分 (head) に対して実施済みの種別・まだ要る種別・差し引いた根拠 (旧形式の記録 / 理由付き免除) を出す。まだ **止めている** 種別が在れば exit 2 (`owed` は生の内訳で、merge/close 済みの PR では非空でも何も止めないので、読むのは `blocking` か終了コード)。`beacon trigger check` は促し (トリガーファイルの有無) の面で関門ではないため、関門の状態を確かめるにはこちらを使う"},
         {"command": "beacon review done --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) (--adjudication-summary <text> | --adjudications <json> | --no-findings) [--reviewed-sha <sha>]", "flags": [], "description": "レビュー実施を記録する (ms-119 e-4060)。--pr 側は approve/merge の関門を解消する。" + TARGET_REVIEW_RECORD_EFFECT + " (ms-119 e-7439)。記録は **どの差分に対する実施か** を持つ — 既定は gh に聞いた「いまの PR head」で、`--reviewed-sha` で明示できる。実施後にコミットを積むとその種別は再度「要る」側に戻る (ms-119 e-6859: 以前は PR 単位だったので、judge が見ていない差分に対して関門が緑になった)。対象は --pr か --target のどちらか一方 — PR を作らない作業にも打てる (ms-166 e-6918)。採否の記録は **必須** — findings があれば --adjudication-summary / --adjudications で decision arm に構造記録し、0 件だったなら --no-findings と明示する。どちらも無いと関門は開かない (ms-166 e-6997: 採否を省けば黙って開く形だったため、「0 件だった」と「書き忘れた」が記録で区別できなかった)"},
-        {"command": "beacon review skip --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) --reason <text>", "flags": ["--json"], "description": "人間が意図的にレビューを省く一級経路。--reason 必須で監査ログ (.beacon/review-skips.jsonl) に理由を残す (ms-119 e-4124)"},
+        {"command": "beacon review skip --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) --reason <text>", "flags": ["--json"], "description": "人間が意図的にレビューを省く一級経路。--reason 必須で監査ログ (.beacon/review-skips.jsonl) に理由を残す (ms-119 e-4124)。人間と申告していないセッションからは拒否 (rc=2、BEACON_SESSION_KIND=human か BEACON_REVIEW_SKIP_USER_OVERRIDE=1 が要る)。--pr の免除は免除した時点の PR head にだけ効き、コミットを積むとまた要る (e-7472)"},
         {"command": "beacon task add <desc>", "flags": ["-m <ms-id>"], "description": "Add a task to a milestone"},
         {"command": "beacon task done <entry-id>", "flags": ["--reason <text>", "--acknowledge", "--ac-verdict <n:verdict[:根拠]>", "--ac-waive <text>", "-p <progress>", "--outcome <text>"], "description": "Mark task as done. 終端遷移なので監査エントリ (--reason か --acknowledge) が要る (ms-166 e-6893)。受入条件が在るなら節ごとの判定 (--ac-verdict を節の数だけ、または --ac-waive) も要る (ms-166 e-6898)。--outcome は「何が得られたか」"},
         {"command": "beacon task cancel <entry-id>", "flags": ["--reason <text>", "--acknowledge"], "description": "Cancel (取消) a task. `task update --status cancelled` は拒否されるのでこちらが唯一の経路。終端遷移なので監査エントリ (--reason か --acknowledge) が要る (ms-166 e-6893)"},
