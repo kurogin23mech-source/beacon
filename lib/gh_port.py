@@ -83,6 +83,10 @@ def _rest_pull(number: str, repo: str) -> str:
     return f"repos/{repo or '{owner}/{repo}'}/pulls/{number}"
 
 
+#: ``pr_head`` が返す鍵。足すときは REST の経路の組み立てにも足す (一致は試験が確かめる)
+PR_HEAD_FIELDS = ("headRefOid", "state", "url")
+
+
 class SubprocessGhAdapter:
     """Default adapter: shells out to the `gh` CLI. Moved verbatim from
     cmd_issue._gh_issue_fetch / _gh_issues_list (behavior unchanged)."""
@@ -120,7 +124,7 @@ class SubprocessGhAdapter:
         return json.loads(result.stdout)
 
     def pr_head(self, ref: str, repo: str = "") -> dict:
-        argv = ["gh", "pr", "view", str(ref), "--json", "headRefOid,state,url"]
+        argv = ["gh", "pr", "view", str(ref), "--json", ",".join(PR_HEAD_FIELDS)]
         if repo:
             argv += ["--repo", repo]
         result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
@@ -149,7 +153,11 @@ class SubprocessGhAdapter:
             return result
         # **REST の取り込みは、必須の試験やレビューが揃っていなくても、管理者の鍵なら通る。** ``gh pr merge`` は
         # ``--admin`` を付けないかぎり先に断るので、同じ確かめをここでする
-        state = self._mergeable_state(number, repo)
+        state, error = self._mergeable_state(number, repo)
+        if error:
+            # 聞けなかっただけのときに「揃っていない」と言うと、CI や承認を調べに行かせてしまう
+            return subprocess.CompletedProcess(
+                argv, 1, "", f"取り込める状態かを GitHub に確かめられませんでした。打ち直してください: {error}")
         if state not in _MERGEABLE:
             return subprocess.CompletedProcess(
                 argv, 1, "",
@@ -159,18 +167,18 @@ class SubprocessGhAdapter:
             ["gh", "api", "-X", "PUT", _rest_pull(number, repo) + "/merge",
              "-f", "merge_method=merge", "-f", f"sha={sha}"], capture_output=True, text=True)
 
-    def _mergeable_state(self, number: str, repo: str) -> str:
-        """GitHub が見た、取り込めるかの状態。GitHub は聞かれてから計算するので、出るまで少し待って聞き直す。"""
+    def _mergeable_state(self, number: str, repo: str) -> tuple:
+        """``(GitHub が見た、取り込めるかの状態, 聞けなかった理由)``。どちらか片方だけが入る。GitHub は聞かれてから計算するので、出るまで少し待って聞き直す。"""
         for wait in (*_MERGEABLE_WAITS, None):
             got = subprocess.run(["gh", "api", _rest_pull(number, repo)],
                                  capture_output=True, text=True, timeout=30)
             if got.returncode != 0:
-                return f"確かめられない: {got.stderr.strip()[:200]}"
+                return "", " ".join(got.stderr.split())[:200] or f"gh api が {got.returncode} で終わりました"
             state = str(json.loads(got.stdout).get("mergeable_state") or "unknown")
             if state != "unknown" or wait is None:
-                return state
+                return state, ""
             time.sleep(wait)
-        return "unknown"                                       # pragma: no cover - 上の輪が必ず返す
+        return "unknown", ""                                       # pragma: no cover - 上の輪が必ず返す
 
     def pr_list_all(self) -> list:
         result = subprocess.run(

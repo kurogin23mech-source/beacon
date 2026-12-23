@@ -50,6 +50,8 @@ def test_head_falls_back_to_rest(gh, over, state):
     got = gh_port.SubprocessGhAdapter().pr_head("7", "o/r")
     assert got == {"headRefOid": SHA, "state": state, "url": "https://github.com/o/r/pull/7"}
     assert asked[1] == ["gh", "api", "repos/o/r/pulls/7"]
+    # 片方の経路にだけ鍵を足すと、GraphQL が使えない環境でだけ黙って空になる
+    assert set(got) == set(gh_port.PR_HEAD_FIELDS) == set(asked[0][-3].split(","))
 
 
 def test_empty_repo_means_the_current_folder(gh):
@@ -111,11 +113,13 @@ def test_waits_until_github_has_decided(gh, monkeypatch):
     assert asked[-1] == PUT and waited == [1]
 
 
-@pytest.mark.parametrize("answer", [(0, _pull(mergeable_state="unknown"), ""), (1, "", "HTTP 502")])
-def test_an_unknown_state_is_not_merged(gh, monkeypatch, answer):
+@pytest.mark.parametrize("answer,says,never", [((0, _pull(mergeable_state="unknown"), ""), "計算中", "確かめられませんでした"),
+                                               ((1, "", "HTTP 502\ncheck your connection"), "HTTP 502 check", "揃って")])
+def test_an_unknown_state_is_not_merged(gh, monkeypatch, answer, says, never):
     monkeypatch.setattr(gh_port.time, "sleep", lambda _s: None)
     asked = gh((1, "", REFUSED), *[answer] * 4)
-    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 1
+    got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
+    assert got.returncode == 1 and says in got.stderr and never not in got.stderr and "\n" not in got.stderr
     assert PUT not in asked
 
 
