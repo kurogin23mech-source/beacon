@@ -6,6 +6,7 @@
 固定する契約:
 1. 断りの理由が GraphQL のときだけ REST に替える。ほかの失敗は言い換えない
 2. 取り込む版 (sha) の固定は、どちらの経路でも外れない。``--auto`` は付けない
+3. GitHub の側の守り (必須の試験・承認) を REST で飛び越えない。管理者の鍵だと、REST の取り込みは揃っていなくても通る
 """
 
 import json
@@ -57,6 +58,13 @@ def test_empty_repo_means_the_current_folder(gh):
     assert asked[1][-1] == "repos/{owner}/{repo}/pulls/7"
 
 
+def test_head_wants_a_number_when_graphql_is_gone(gh):
+    asked = gh((1, "", REFUSED))
+    with pytest.raises(RuntimeError, match="番号で渡して"):
+        gh_port.SubprocessGhAdapter().pr_head("https://github.com/o/r/pull/7")
+    assert len(asked) == 1
+
+
 def test_graphql_answer_is_used_as_is(gh):
     asked = gh((0, json.dumps({"headRefOid": SHA, "state": "OPEN", "url": "u"}), ""))
     assert gh_port.SubprocessGhAdapter().pr_head("7", "o/r")["state"] == "OPEN"
@@ -76,10 +84,39 @@ def test_other_failures_are_not_retried(gh, err):
     assert len(asked) == 2
 
 
-def test_merge_keeps_the_reviewed_version_pinned(gh):
-    asked = gh((1, "", REFUSED), (0, "{}", ""))
+PUT = ["gh", "api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "merge_method=merge", "-f", f"sha={SHA}"]
+ASK = ["gh", "api", "repos/o/r/pulls/7"]
+
+
+@pytest.mark.parametrize("state", ["clean", "unstable", "has_hooks"])
+def test_merge_keeps_the_reviewed_version_pinned(gh, state):
+    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state=state), ""), (0, "{}", ""))
     assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
-    assert asked == [MERGE, ["gh", "api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "merge_method=merge", "-f", f"sha={SHA}"]]
+    assert asked == [MERGE, ASK, PUT]
+
+
+@pytest.mark.parametrize("state", ["blocked", "behind", "dirty", "draft", "something_new"])
+def test_rest_does_not_jump_over_branch_protection(gh, state):
+    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state=state), ""))
+    got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
+    assert got.returncode == 1 and state in got.stderr
+    assert asked == [MERGE, ASK]
+
+
+def test_waits_until_github_has_decided(gh, monkeypatch):
+    waited = []
+    monkeypatch.setattr(gh_port.time, "sleep", waited.append)
+    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state="unknown"), ""), (0, _pull(mergeable_state="clean"), ""), (0, "{}", ""))
+    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
+    assert asked[-1] == PUT and waited == [1]
+
+
+@pytest.mark.parametrize("answer", [(0, _pull(mergeable_state="unknown"), ""), (1, "", "HTTP 502")])
+def test_an_unknown_state_is_not_merged(gh, monkeypatch, answer):
+    monkeypatch.setattr(gh_port.time, "sleep", lambda _s: None)
+    asked = gh((1, "", REFUSED), *[answer] * 4)
+    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 1
+    assert PUT not in asked
 
 
 def test_merge_does_not_ask_twice_when_it_worked(gh):
@@ -89,7 +126,7 @@ def test_merge_does_not_ask_twice_when_it_worked(gh):
 
 
 def test_moved_head_is_reported_not_hidden(gh):
-    gh((1, "", REFUSED), (1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"))
+    gh((1, "", REFUSED), (0, _pull(mergeable_state="clean"), ""), (1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"))
     got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
     assert got.returncode == 1 and "409" in got.stderr
 

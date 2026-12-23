@@ -4919,7 +4919,8 @@ def format_review_head_unresolved_error(ob: dict, *, action: str,
     (あるいは逆) 事故が起きやすい形。姉妹の
     ``format_pr_review_obligation_disclosure`` と同じ手筋に揃える。
     """
-    where = f"`gh pr view {pr_number}" + (f" --repo {pr_repo}" if pr_repo else "") + "`"
+    # GraphQL が使えない環境 (gh pr view が必ず断られる) でも確かめられるように、REST で聞く形を案内する
+    where = f"`gh api repos/{pr_repo or '{owner}/{repo}'}/pulls/{pr_number}`"
     return (
         f"Error: PR #{pr_number} の head を確かめられないため {action} できません "
         f"({ob.get('head_error') or '理由不明'})。\n"
