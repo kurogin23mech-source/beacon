@@ -21,8 +21,9 @@ split.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
-from typing import Protocol
+from typing import Optional, Protocol
 
 
 class GhAdapter(Protocol):
@@ -40,6 +41,45 @@ class GhAdapter(Protocol):
     def pr_list_all(self) -> list: ...
 
     def run(self, argv: list) -> "subprocess.CompletedProcess": ...
+
+
+# --- GraphQL が使えない環境 (クラウドの Claude Code など) ------------------
+#
+# ``gh pr view`` / ``gh pr merge`` は中で GitHub の GraphQL を使う。REST だけを通す中継の
+# 後ろでは、どちらも HTTP 403 で断られ、独立レビューの関門が「head を確かめられない」で閉じた
+# ままになり、レビュー済みの PR も取り込めない。**断りの理由が GraphQL のときだけ**、同じことを
+# REST (``gh api``) で行う。ほかの失敗 (認証・権限・head が動いた等) は言い換えずにそのまま返す。
+
+_GRAPHQL_REFUSED = re.compile(r"\b403\b.*graphql", re.IGNORECASE | re.DOTALL)
+_PR_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)")
+
+
+def _graphql_refused(result) -> bool:
+    return result.returncode != 0 and bool(_GRAPHQL_REFUSED.search(result.stderr or ""))
+
+
+def _rest_pull(ref: str, repo: str) -> str:
+    """PR 1 件の REST のパス。repo が空なら、gh がいまの作業フォルダのリポジトリを埋める
+    (``gh pr view`` に --repo を渡さないときと同じ)。"""
+    m = _PR_URL.match(str(ref))
+    if m:
+        repo, ref = m.group(1), m.group(2)
+    if not str(ref).isdigit():
+        raise RuntimeError(f"PR の番号を読めません: {ref!r}")
+    return f"repos/{repo or '{owner}/{repo}'}/pulls/{ref}"
+
+
+def _rest_merge(argv: list) -> Optional[list]:
+    """``gh pr merge <n> --merge --match-head-commit <sha> --repo <r>`` と同じことをする REST の argv。
+
+    **この形ちょうどのときだけ** 返す。知らない旗が 1 つでも在れば None (旗を黙って落とすと、
+    頼まれていない取り込み方になる)。sha は必ず要る — 無いと、レビューしていない版を取り込みうる。
+    """
+    if len(argv) != 9 or argv[:3] != ["gh", "pr", "merge"] or argv[4] != "--merge" \
+            or argv[5] != "--match-head-commit" or argv[7] != "--repo" or not (argv[6] and argv[8]):
+        return None
+    return ["gh", "api", "-X", "PUT", _rest_pull(argv[3], argv[8]) + "/merge",
+            "-f", "merge_method=merge", "-f", f"sha={argv[6]}"]
 
 
 class SubprocessGhAdapter:
@@ -83,10 +123,20 @@ class SubprocessGhAdapter:
         if repo:
             argv += ["--repo", repo]
         result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        rest = _graphql_refused(result)
+        if rest:
+            result = subprocess.run(["gh", "api", _rest_pull(ref, repo)],
+                                    capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip()
                                or f"gh pr view {ref} (headRefOid) failed")
-        return json.loads(result.stdout)
+        got = json.loads(result.stdout)
+        if not rest:
+            return got
+        # REST は取り込み済みの PR も state=closed と返す。GraphQL と同じ 3 つに分ける
+        return {"headRefOid": (got.get("head") or {}).get("sha") or "",
+                "state": "MERGED" if got.get("merged") else str(got.get("state") or "").upper(),
+                "url": got.get("html_url") or ""}
 
     def pr_list_all(self) -> list:
         result = subprocess.run(
@@ -107,7 +157,9 @@ class SubprocessGhAdapter:
         """Execute a prepared gh argv (e.g. a fully-built `gh pr create …`).
         The caller owns the argv (incl. user-forwarded flags); the port owns
         only the outward execution. Captures stdout/stderr as text."""
-        return subprocess.run(argv, capture_output=True, text=True)
+        result = subprocess.run(argv, capture_output=True, text=True)
+        rest = _rest_merge(argv) if _graphql_refused(result) else None
+        return subprocess.run(rest, capture_output=True, text=True) if rest else result
 
 
 _adapter: GhAdapter = SubprocessGhAdapter()
