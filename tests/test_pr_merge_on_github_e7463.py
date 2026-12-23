@@ -28,7 +28,8 @@ SHA = "c" * 40
 
 
 class FakeGh:
-    """PR の状態を順に返し、``gh pr merge`` の呼び出しを記録する adapter。"""
+    """PR の状態を順に返し、取り込みの頼み (番号・リポジトリ・版) を記録する adapter。gh に渡す旗は
+    ``test_gh_port_without_graphql.py`` が固定する。"""
 
     def __init__(self, states, merge_rc=0, merge_err=""):
         self.states = list(states)
@@ -40,8 +41,8 @@ class FakeGh:
         state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
         return {"headRefOid": SHA, "state": state, "url": URL}
 
-    def run(self, argv):
-        self.runs.append(list(argv))
+    def pr_merge(self, number, repo, sha):
+        self.runs.append((number, repo, sha))
 
         class R:
             pass
@@ -91,8 +92,7 @@ def test_an_open_pr_is_merged_on_github_then_recorded(merge):
     """**本体 (受入 1)**: OPEN の PR を gh で取り込み、MERGED を確かめてから記録する。"""
     code, out, err, saved, fake = merge(FakeGh(["OPEN", "MERGED"]))
     assert code == 0, err
-    assert fake.runs == [["gh", "pr", "merge", "7", "--merge",
-                          "--match-head-commit", SHA, "--repo", "o/r"]], fake.runs
+    assert fake.runs == [("7", "o/r", SHA)], fake.runs
     assert saved, "取り込んだのに記録していない"
     assert "GitHub で取り込みました" in out, out
 

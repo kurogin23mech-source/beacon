@@ -5,7 +5,7 @@
 
 固定する契約:
 1. 断りの理由が GraphQL のときだけ REST に替える。ほかの失敗は言い換えない
-2. 取り込む版 (sha) の固定は REST でも外れない。知らない旗が在る頼みは REST に替えない
+2. 取り込む版 (sha) の固定は、どちらの経路でも外れない。``--auto`` は付けない
 """
 
 import json
@@ -51,12 +51,10 @@ def test_head_falls_back_to_rest(gh, over, state):
     assert asked[1] == ["gh", "api", "repos/o/r/pulls/7"]
 
 
-@pytest.mark.parametrize("ref,repo,path", [("7", "", "repos/{owner}/{repo}/pulls/7"),
-                                           ("https://github.com/x/y/pull/9", "", "repos/x/y/pulls/9")])
-def test_head_names_the_same_pr(gh, ref, repo, path):
+def test_empty_repo_means_the_current_folder(gh):
     asked = gh((1, "", REFUSED), (0, _pull(), ""))
-    gh_port.SubprocessGhAdapter().pr_head(ref, repo)
-    assert asked[1][-1] == path
+    gh_port.SubprocessGhAdapter().pr_head("7")
+    assert asked[1][-1] == "repos/{owner}/{repo}/pulls/7"
 
 
 def test_graphql_answer_is_used_as_is(gh):
@@ -66,31 +64,46 @@ def test_graphql_answer_is_used_as_is(gh):
 
 
 @pytest.mark.parametrize("err", ["HTTP 401: Bad credentials", "HTTP 403: Resource not accessible by integration",
+                                 # gh は、別の理由の 403 にも頼んだ先の URL を付ける
+                                 "HTTP 403: Resource protected by organization SAML enforcement. (https://api.github.com/graphql)",
+                                 "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)",
                                  "GraphQL: Could not resolve to a PullRequest with the number of 7."])
 def test_other_failures_are_not_retried(gh, err):
     asked = gh((1, "", err), (1, "", err))
     with pytest.raises(RuntimeError, match=err[:20]):
         gh_port.SubprocessGhAdapter().pr_head("7", "o/r")
-    assert gh_port.SubprocessGhAdapter().run(MERGE).stderr == err
+    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).stderr == err
     assert len(asked) == 2
 
 
 def test_merge_keeps_the_reviewed_version_pinned(gh):
     asked = gh((1, "", REFUSED), (0, "{}", ""))
-    assert gh_port.SubprocessGhAdapter().run(MERGE).returncode == 0
-    assert asked[1] == ["gh", "api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "merge_method=merge", "-f", f"sha={SHA}"]
+    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
+    assert asked == [MERGE, ["gh", "api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "merge_method=merge", "-f", f"sha={SHA}"]]
+
+
+def test_merge_does_not_ask_twice_when_it_worked(gh):
+    asked = gh((0, "", ""))
+    assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
+    assert asked == [MERGE]
 
 
 def test_moved_head_is_reported_not_hidden(gh):
     gh((1, "", REFUSED), (1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"))
-    got = gh_port.SubprocessGhAdapter().run(MERGE)
+    got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
     assert got.returncode == 1 and "409" in got.stderr
 
 
-@pytest.mark.parametrize("argv", [MERGE + ["--auto"], MERGE[:5] + ["--repo", "o/r"],
-                                  [*MERGE[:4], "--squash", *MERGE[5:]], [*MERGE[:6], "", *MERGE[7:]],
-                                  ["gh", "pr", "create", "--title", "t"]])
-def test_unknown_shapes_are_left_refused(gh, argv):
+@pytest.mark.parametrize("args", [("", "o/r", SHA), ("7", "", SHA), ("7", "o/r", "")])
+def test_merge_never_guesses_what_is_missing(gh, args):
+    asked = gh()
+    with pytest.raises(ValueError):
+        gh_port.pr_merge(*args)
+    assert asked == []
+
+
+def test_run_stays_a_plain_pass_through(gh):
     asked = gh((1, "", REFUSED))
+    argv = ["gh", "pr", "create", "--title", "t"]
     assert gh_port.SubprocessGhAdapter().run(argv).stderr == REFUSED
     assert asked == [argv]
