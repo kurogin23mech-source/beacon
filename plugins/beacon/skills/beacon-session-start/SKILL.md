@@ -368,6 +368,7 @@ test -f .beacon/fork.json && cat .beacon/fork.json
 JSON が返れば parse して以下のフィールドを Step 3 で表示するために保持:
 
 - `parent_session_id`: 親セッションの sid
+- `parent_cloud_session_id`: 親のクラウドセッション id (`session_...`)。クラウドの fork だけにあり、そのときは `parent_session_id` / `parent_repo_path` / `channel_install` が無い。親への連絡はこの id に送る
 - `parent_branch`: 親が乗ってた branch
 - `parent_repo_path`: 親 repo の絶対パス
 - `target_ms_id` / `target_ms_title`: この fork で取り組む対象 MS
@@ -665,6 +666,7 @@ Beacon: [name]
 🖥 盤: 起動中 (URL 未確認) — [marker 全文 (log path を含む)]  ← VIEWER_LAUNCH_UNCONFIRMED の場合 (回復: 数秒後に log の URL を再確認)
 🔗 fork from: [target_ms_id] [target_ms_title]  ← Step 1m / .beacon/fork.json があれば
    parent: [parent_session_id 短縮] (branch=[parent_branch], repo=[parent_repo_path basename])
+   parent: [parent_cloud_session_id] (branch=[parent_branch])  ← クラウドの fork の場合は、上の行の代わりにこちら
    child:  [child_branch] (この worktree)
    ⚠ fork 時の channel install が失敗しています — `beacon channel install` を打ち直してください  ← channel_install.ok == false の場合のみ
 ---

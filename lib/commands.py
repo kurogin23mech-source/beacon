@@ -9926,9 +9926,8 @@ def cmd_resume_global():
 _DEFAULT_CLI_MAX_SECONDS = 60
 
 # Subcommands that wait for a person, so the default budget would kill them
-# mid-wait. ``auth_login`` polls for browser approval for up to 300 s
-# (``auth.login_web``); the budget sits above that so login reports its own
-# timeout message.
+# mid-wait. ``auth_login`` waits up to ``auth.LOGIN_WAIT_SECONDS``; the budget
+# sits above that so login reports its own timeout message.
 _CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360}
 
 

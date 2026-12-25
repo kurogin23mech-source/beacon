@@ -166,12 +166,12 @@ git remote get-url origin
 git rev-parse --abbrev-ref HEAD
 git status --short
 git log --oneline HEAD --not --remotes=origin | head
-python3 -c 'import json; print(json.load(open(".beacon/cloud.json"))["project_id"])'
+cat "$(beacon-find-root)/.beacon/cloud.json"
 python3 -c 'import secrets; print(secrets.token_hex(3))'
 ```
 
 - 子は GitHub から clone するので、**未コミットの変更と未 push のコミットは子に渡らない**。残っていれば、それをユーザーに伝える。子に必要なものなら、push してから進める
-- `.beacon/cloud.json` が無い (ローカルだけのプロジェクト) → 子から同じ記録を読めないので、理由を伝えて中止する
+- `cloud.json` の `project_id` を控える。Beacon のルートに `cloud.json` が無い (ローカルだけのプロジェクト) なら、子から同じ記録を読めないので、理由を伝えて中止する
 - 最後の値を使い、子のブランチ名を `<ms-id>-fork-<6 桁>` にする
 
 ### Step C2: 子セッションを作る
@@ -202,13 +202,16 @@ Claude Code のクラウド用ツール `create_session` (MCP サーバー `clau
 作業の前に、リポジトリの中で次を順に行ってください。
 
 1. `git switch <子のブランチ名> 2>/dev/null || git switch -c <子のブランチ名>`
-2. `beacon auth status` を実行する。「Not logged in」なら
-   `PYTHONUNBUFFERED=1 beacon auth login` をバックグラウンドで実行し、出力の URL とコードを
-   ユーザーに見せて、5 分以内にブラウザで承認してもらう。承認されるまで先に進まない
+   続けて `command -v beacon` を実行する。無ければ、この環境に Beacon が入っていないことを
+   ユーザーに伝えて止まる (別の方法で入れたり、記録なしで作業を始めたりしない)
+2. `beacon auth status` を実行する。「Not logged in」なら、ログインの承認が要ることを伝え、
+   ユーザーの返事を待つ (コードは 5 分で切れるので、会話を開いてもらってから発行する)。
+   返事が来たら `PYTHONUNBUFFERED=1 beacon auth login` をバックグラウンドで実行し、
+   出力の URL とコードを見せて承認してもらう。期限が切れたら、もう一度実行して新しい
+   コードを出す。承認されるまで先に進まない
 3. `beacon cloud join <project_id>`
 4. `.beacon/fork.json` を次の内容で書く
-   {"parent_session_id": "", "parent_cloud_session_id": "<親のクラウドセッション id>",
-    "parent_branch": "<親のブランチ>", "parent_repo_path": "",
+   {"parent_cloud_session_id": "<親のクラウドセッション id>", "parent_branch": "<親のブランチ>",
     "target_ms_id": "<ms-id>", "target_ms_title": "<MS のタイトル>",
     "child_branch": "<子のブランチ名>", "created_at": "<UTC の ISO8601>"}
 5. /beacon-session-start を実行し、その結果をユーザーに見せてから作業を始める
@@ -227,17 +230,19 @@ Claude Code のクラウド用ツール `create_session` (MCP サーバー `clau
   branch:     ms-XX-fork-<short>
   target MS:  ms-XX <title>
 
-Claude アプリでこのセッションを開いてください。最初に Beacon へのログインの承認を求められます。
+Claude アプリでこのセッションを開いて、返事をしてください。
+Beacon へのログインの承認を求められます (コードの期限は 5 分)。
 ```
 
 - 作成に失敗したら、返ってきた理由をそのまま伝えて終える
-- 子の一覧は `list_sessions` (`children: true`) で見る。`beacon session fork list` は worktree だけを数えるので、クラウドの子は出ない
+- 子の一覧の見方は `/beacon-session-merge-back` の「クラウドの fork を片付けるとき」にある。`beacon session fork list` は worktree だけを数えるので、クラウドの子は出ない
 
 ## 制約
 
-- このSkill は `beacon session fork <ms-id>` (= ms-67 / e-1549) を呼ぶ薄い層。中核の worktree 設定はすべて CLI helper 側にあり、本 Skill は引数捌き + Mac 自動起動 + 結果報告だけを担う。CORE doc `architecture-tool-skill-separation` (= Tool/Skill 層と CLI/API 層の分離原則) と整合
+- fork の経路は 2 つある。**ローカル** は CLI (`beacon session fork`) が中核で、**クラウド** は子セッションを作るツールを AI しか呼べないため、この Skill の手順が中核。ブランチ名の規則と `.beacon/fork.json` の項目 (CLI 側は `lib/session.py` の `fork_workspace`) を変えるときは、両方を直す
+- ローカルの経路では、この Skill は `beacon session fork <ms-id>` (= ms-67 / e-1549) を呼ぶ薄い層。中核の worktree 設定はすべて CLI helper 側にあり、本 Skill は引数捌き + Mac 自動起動 + 結果報告だけを担う。CORE doc `architecture-tool-skill-separation` (= Tool/Skill 層と CLI/API 層の分離原則) と整合
 - 自動起動はベスト努力。失敗は致命的ではなく、テキスト案内にフォールバックする
-- 同時に複数 fork するのは禁止しない (= ユーザー判断)。並走数の把握は `beacon session fork list` (= 別タスク e-1553) で参照
+- 同時に複数 fork するのは禁止しない (= ユーザー判断)。ローカルの並走数は `beacon session fork list` (= 別タスク e-1553) で参照
 - fork 先の cleanup (= 作業終了後の worktree 削除) は別 Skill `/beacon-session-merge-back` (= 別タスク e-1552) に任せる。本 Skill は fork のみを担当
 
 ## 関連

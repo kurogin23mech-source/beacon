@@ -120,7 +120,7 @@ def test_windows_shim_silent_skip():
 
 @pytest.mark.skipif(not hasattr(__import__("signal"), "SIGALRM"), reason="POSIX only")
 @pytest.mark.parametrize("env, cmd, expected", [
-    ("", "auth_login", 360),      # must outlast login_web's 300 s approval wait
+    ("", "auth_login", 360),
     ("bad", "auth_login", 360),
     ("5", "auth_login", 5),       # an explicit env value still wins
     ("", "status", 60),
@@ -137,3 +137,14 @@ def test_budget_per_command(monkeypatch, env, cmd, expected):
     monkeypatch.setattr(signal, "alarm", armed.append)
     _commands._install_wall_clock_timeout(cmd)
     assert armed == [expected]
+
+
+def test_login_budget_outlasts_the_approval_wait():
+    """Raising the wait without the budget would bring back the mid-wait kill."""
+    sys.path.insert(0, str(REPO_ROOT / "lib"))
+    import auth
+    import commands as _commands
+
+    # The last poll can start at the deadline and take up to 10 s.
+    budget = _commands._CLI_MAX_SECONDS_BY_COMMAND["auth_login"]
+    assert budget >= auth.LOGIN_WAIT_SECONDS + 30
