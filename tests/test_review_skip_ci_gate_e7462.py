@@ -74,6 +74,11 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("BEACON_TARGET_ID", raising=False)
     monkeypatch.setenv("BEACON_REASON", "PR の範囲が文書だけなので AX は省く")
     monkeypatch.setenv("BEACON_SESSION_KIND", "human")
+    # 人間が端末から打った状態を再現する。PR #856 (e-7442) 以降、申告だけの skip は
+    # human-session-unverified になり印を押さない。この試験は「人間の免除は印を押す」を
+    # 見るので、裏付けの揃った人間を置く (同じ修正が PR #858 にもある)。
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: True)
+    monkeypatch.setattr(cs, "_ai_runtime_marker_present", lambda: False)
     monkeypatch.delenv("BEACON_JSON", raising=False)
     return calls
 
