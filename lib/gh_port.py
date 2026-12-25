@@ -58,7 +58,9 @@ class GhAdapter(Protocol):
 
 # **「graphql」の語だけで見分けない。** gh は権限・SSO・回数制限の 403 にも、頼んだ先の URL
 # (https://api.github.com/graphql) を付けるので、別の理由の断りまで言い換えてしまう。
-_GRAPHQL_REFUSED = re.compile(r"\bHTTP 403\b[^\n]*\bGraphQL is not available\b", re.IGNORECASE)
+# 断りの書き出しは gh の副コマンドで違う (``pr view`` は "HTTP 403: …"、``pr merge`` は
+# "non-200 OK status code: 403 Forbidden body: …"。2026-12-25 に実物で確かめた) ので、書き出しには頼らない。
+_GRAPHQL_REFUSED = re.compile(r"\b403\b[^\n]*\bGraphQL is not available\b", re.IGNORECASE)
 
 
 def _graphql_refused(result) -> bool:
@@ -68,13 +70,19 @@ def _graphql_refused(result) -> bool:
 #: ``gh pr merge`` が ``--admin`` なしで取り込む状態。unstable は、必須でない試験だけが通っていない
 _MERGEABLE = frozenset({"clean", "unstable", "has_hooks"})
 _NOT_MERGEABLE = {
-    "blocked": "必須の試験か承認が揃っていません。揃ってから打ち直してください",
+    "blocked": "取り込みの条件 (必須の試験・承認・解決していない会話など) が揃っていません。PR の画面で足りないものを"
+               "確かめ、揃ってから打ち直してください",
     "behind": "取り込み先より遅れています。取り込み先の最新を合わせてから打ち直してください",
     "dirty": "取り込み先とぶつかっています。直してから打ち直してください",
     "draft": "下書きの PR です。下書きを外してから打ち直してください",
     "unknown": "GitHub がまだ計算中です。少し待って打ち直してください",
 }
 _MERGEABLE_WAITS = (1, 2, 4)
+
+
+def _not_merged(argv: list, why: str) -> subprocess.CompletedProcess:
+    """取り込まずに返す結果。**理由は 1 行にする** — 呼び手 (cmd_pr) は最後の 1 行だけを人に見せる。"""
+    return subprocess.CompletedProcess(argv, 1, "", " ".join(why.split()))
 
 
 def _rest_pull(number: str, repo: str) -> str:
@@ -156,13 +164,10 @@ class SubprocessGhAdapter:
         state, error = self._mergeable_state(number, repo)
         if error:
             # 聞けなかっただけのときに「揃っていない」と言うと、CI や承認を調べに行かせてしまう
-            return subprocess.CompletedProcess(
-                argv, 1, "", f"取り込める状態かを GitHub に確かめられませんでした。打ち直してください: {error}")
+            return _not_merged(argv, f"取り込める状態かを GitHub に確かめられませんでした。打ち直してください: {error}")
         if state not in _MERGEABLE:
-            return subprocess.CompletedProcess(
-                argv, 1, "",
-                f"GitHub の側で取り込める状態になっていません (mergeable_state={state})。"
-                f"{_NOT_MERGEABLE.get(state, 'PR の画面で、足りない条件を確かめてください')}")
+            return _not_merged(argv, (f"GitHub の側で取り込める状態になっていません (mergeable_state={state})。"
+                                      f"{_NOT_MERGEABLE.get(state, 'PR の画面で、足りない条件を確かめてください')}"))
         return subprocess.run(
             ["gh", "api", "-X", "PUT", _rest_pull(number, repo) + "/merge",
              "-f", "merge_method=merge", "-f", f"sha={sha}"], capture_output=True, text=True)
@@ -173,7 +178,7 @@ class SubprocessGhAdapter:
             got = subprocess.run(["gh", "api", _rest_pull(number, repo)],
                                  capture_output=True, text=True, timeout=30)
             if got.returncode != 0:
-                return "", " ".join(got.stderr.split())[:200] or f"gh api が {got.returncode} で終わりました"
+                return "", got.stderr.strip()[:200] or f"gh api が {got.returncode} で終わりました"
             state = str(json.loads(got.stdout).get("mergeable_state") or "unknown")
             if state != "unknown" or wait is None:
                 return state, ""

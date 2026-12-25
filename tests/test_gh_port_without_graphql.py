@@ -18,6 +18,9 @@ import gh_port
 
 SHA = "a" * 40
 REFUSED = "HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API"
+# gh pr merge の断りは、gh pr view と書き出しが違う (2026-12-25 の実物の頭)
+REFUSED_MERGE = ('non-200 OK status code: 403 Forbidden body: "{\\"message\\":\\"GitHub GraphQL is not available from '
+                 'Claude Code sessions; use the REST API (gh api repos/{owner}/{repo}/...)')
 MERGE = ["gh", "pr", "merge", "7", "--merge", "--match-head-commit", SHA, "--repo", "o/r"]
 
 
@@ -92,23 +95,23 @@ ASK = ["gh", "api", "repos/o/r/pulls/7"]
 
 @pytest.mark.parametrize("state", ["clean", "unstable", "has_hooks"])
 def test_merge_keeps_the_reviewed_version_pinned(gh, state):
-    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state=state), ""), (0, "{}", ""))
+    asked = gh((1, "", REFUSED_MERGE), (0, _pull(mergeable_state=state), ""), (0, "{}", ""))
     assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
     assert asked == [MERGE, ASK, PUT]
 
 
 @pytest.mark.parametrize("state", ["blocked", "behind", "dirty", "draft", "something_new"])
 def test_rest_does_not_jump_over_branch_protection(gh, state):
-    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state=state), ""))
+    asked = gh((1, "", REFUSED_MERGE), (0, _pull(mergeable_state=state), ""))
     got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
-    assert got.returncode == 1 and state in got.stderr
+    assert got.returncode == 1 and state in got.stderr and "\n" not in got.stderr
     assert asked == [MERGE, ASK]
 
 
 def test_waits_until_github_has_decided(gh, monkeypatch):
     waited = []
     monkeypatch.setattr(gh_port.time, "sleep", waited.append)
-    asked = gh((1, "", REFUSED), (0, _pull(mergeable_state="unknown"), ""), (0, _pull(mergeable_state="clean"), ""), (0, "{}", ""))
+    asked = gh((1, "", REFUSED_MERGE), (0, _pull(mergeable_state="unknown"), ""), (0, _pull(mergeable_state="clean"), ""), (0, "{}", ""))
     assert gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA).returncode == 0
     assert asked[-1] == PUT and waited == [1]
 
@@ -117,7 +120,7 @@ def test_waits_until_github_has_decided(gh, monkeypatch):
                                                ((1, "", "HTTP 502\ncheck your connection"), "HTTP 502 check", "揃って")])
 def test_an_unknown_state_is_not_merged(gh, monkeypatch, answer, says, never):
     monkeypatch.setattr(gh_port.time, "sleep", lambda _s: None)
-    asked = gh((1, "", REFUSED), *[answer] * 4)
+    asked = gh((1, "", REFUSED_MERGE), *[answer] * 4)
     got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
     assert got.returncode == 1 and says in got.stderr and never not in got.stderr and "\n" not in got.stderr
     assert PUT not in asked
@@ -130,7 +133,7 @@ def test_merge_does_not_ask_twice_when_it_worked(gh):
 
 
 def test_moved_head_is_reported_not_hidden(gh):
-    gh((1, "", REFUSED), (0, _pull(mergeable_state="clean"), ""), (1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"))
+    gh((1, "", REFUSED_MERGE), (0, _pull(mergeable_state="clean"), ""), (1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"))
     got = gh_port.SubprocessGhAdapter().pr_merge("7", "o/r", SHA)
     assert got.returncode == 1 and "409" in got.stderr
 
