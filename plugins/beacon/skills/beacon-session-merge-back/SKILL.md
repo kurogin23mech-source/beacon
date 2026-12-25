@@ -19,10 +19,21 @@ Beacon に書き込む全ての文章 (task / マイルストーン / Operation 
 Bash ツールで実行:
 
 ```bash
-test -f .beacon/project.json && echo "OK" || echo "NO_BEACON"
+beacon-find-root >/dev/null && echo "OK" || echo "NO_BEACON"
 ```
 
 - `NO_BEACON` → 「Beacon プロジェクトのルートで実行してください」と返して終了
+
+## クラウドの fork を片付けるとき
+
+`[ "$CLAUDE_CODE_REMOTE" = "true" ]` なら、fork は worktree ではなく別のクラウドセッションなので、Step 1〜6 の代わりに次を行う。
+
+1. `list_sessions` (MCP サーバー `claude-code-remote`、`children: true`) で、このセッションが作った子を一覧し、どれを片付けるかをユーザーに選んでもらう
+2. 子のブランチ (`<ms-id>-fork-<6 桁>`) の PR が取り込み済みかを GitHub で確かめる。**取り込まれていない・確かめられないなら中止する**
+3. `get_session` で子が作業中でないこと、`unpushed_work` が `false` であることを確かめる。`false` 以外 (値が無い場合も) なら、子の会話で push してもらうまで中止する
+4. 未昇格の引き継ぎメモは親から数えられない。子の会話で `/beacon-session-end` を済ませたかをユーザーに確認する
+5. ユーザーが片付けてよいと答えたら `archive_session` を呼ぶ。セッションは読み取り専用になり、コンテナは解放される
+6. 片付けたセッションのタイトルとブランチを報告する。GitHub 上のブランチは、頼まれたときだけ消す
 
 ## Step 1: active な fork 一覧の取得
 

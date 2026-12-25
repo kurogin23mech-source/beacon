@@ -1,6 +1,6 @@
 ---
 name: beacon-session-fork
-description: 別 bclaude セッションを別 worktree で 1 コマンドで立ち上げる Skill。git worktree add + .beacon/cloud.json コピー + beacon channel install + .beacon/fork.json 書き込みを裏で代行し、Mac (Terminal.app / iTerm2) では新ターミナルで bclaude を自動起動する。難しい MS を人間 + AI で対話的に並列実装するときの足場。
+description: 別 bclaude セッションを別 worktree で 1 コマンドで立ち上げる Skill。git worktree add + .beacon/cloud.json コピー + beacon channel install + .beacon/fork.json 書き込みを裏で代行し、Mac (Terminal.app / iTerm2) では新ターミナルで bclaude を自動起動する。クラウドの Claude Code では、worktree の代わりに別のクラウドセッションを立てる。難しい MS を人間 + AI で対話的に並列実装するときの足場。
 version: 0.1.0
 ---
 
@@ -18,7 +18,7 @@ Beacon に書き込む全ての文章 (task / マイルストーン / Operation 
 
 Bash ツールで実行:
 ```bash
-test -f .beacon/project.json && echo "OK" || echo "NO_BEACON"
+beacon-find-root >/dev/null && echo "OK" || echo "NO_BEACON"
 ```
 
 - `NO_BEACON` → 「Beacon プロジェクトのルートで実行してください」と返して終了
@@ -29,6 +29,14 @@ test -f .beacon/project.json && echo "OK" || echo "NO_BEACON"
 省略された場合、`beacon status --json` を呼んで in_progress な MS 一覧を提示し、どれに対して fork したいかを尋ねる。
 
 確定した値を `$TARGET_MS` として保持。
+
+続けて、いまのセッションがクラウドの Claude Code (claude.ai/code の使い捨てコンテナ) で動いているかを確かめる:
+```bash
+[ "$CLAUDE_CODE_REMOTE" = "true" ] && echo "CLOUD" || echo "LOCAL"
+```
+
+- `LOCAL` → Step 1 へ
+- `CLOUD` → **Step 1〜3 は行わず「クラウドでの fork」へ**。コンテナの中に worktree を作っても、ユーザーがそこで `bclaude` を開く端末が無く、コンテナが片付くと worktree ごと消える
 
 ## Step 1: CLI helper を呼ぶ (= 中核処理)
 
@@ -137,6 +145,85 @@ EOF
 ⚠ beacon channel install が失敗しました (DM 受信ができない可能性)。
   fork 先で `beacon channel install` を手で 1 回叩いてください。
 ```
+
+## クラウドでの fork (Step 0 が `CLOUD` のとき)
+
+worktree と新ターミナルの代わりに、**別のクラウドセッション** を 1 つ立てる。子セッションは独立したコンテナとブランチを持ち、ユーザーは Claude アプリのセッション一覧から開いて対話できる。
+
+### Step C1: 親の状態を確かめる
+
+対象リポジトリの中で実行:
+```bash
+git remote get-url origin
+git rev-parse --abbrev-ref HEAD
+git status --short
+git log --oneline HEAD --not --remotes=origin | head
+python3 -c 'import json; print(json.load(open(".beacon/cloud.json"))["project_id"])'
+python3 -c 'import secrets; print(secrets.token_hex(3))'
+```
+
+- 子は GitHub から clone するので、**未コミットの変更と未 push のコミットは子に渡らない**。残っていれば、それをユーザーに伝える。子に必要なものなら、push してから進める
+- `.beacon/cloud.json` が無い (ローカルだけのプロジェクト) → 子から同じ記録を読めないので、理由を伝えて中止する
+- 最後の値を使い、子のブランチ名を `<ms-id>-fork-<6 桁>` にする
+
+### Step C2: 子セッションを作る
+
+Claude Code のクラウド用ツール `create_session` (MCP サーバー `claude-code-remote`) を呼ぶ。見当たらなければツール検索で探し、それでも無ければ「この環境からは子セッションを作れない」と伝えて中止する (worktree で代用しない)。
+
+| 引数 | 値 |
+|---|---|
+| `source_url` | origin の URL (`https://github.com/<owner>/<repo>`) |
+| `source_revision` | 既定ブランチから始めるなら省略。親のブランチの続きなら、push 済みの親ブランチ名 |
+| `outcome_branch` | Step C1 で決めた子のブランチ名 |
+| `title` | `fork: <ms-id> <MS のタイトルの要約>` |
+| `tags` | `["beacon-fork", "<ms-id>"]` |
+| `prompt` | 下の雛形 |
+
+`environment_id` と `permission_mode` は省略する (親と同じものを引き継ぐ)。
+
+**ログイン情報 (トークン・`credentials.json` の中身) を `prompt` に書かない。** 会話の記録に残る。
+
+`prompt` の雛形 (`<...>` を埋める。fork.json の値は JSON として正しく書く):
+
+````
+あなたは /beacon-session-fork でクラウドに立てられた子セッションです。
+対象: <ms-id> <MS のタイトル>
+取り組むこと: <ユーザーが具体的な指示を出していればそのまま。無ければ「/beacon-session-start の提案をユーザーと相談して決める」>
+作業ブランチ: <子のブランチ名>
+
+作業の前に、リポジトリの中で次を順に行ってください。
+
+1. `git switch <子のブランチ名> 2>/dev/null || git switch -c <子のブランチ名>`
+2. `beacon auth status` を実行する。「Not logged in」なら
+   `PYTHONUNBUFFERED=1 beacon auth login` をバックグラウンドで実行し、出力の URL とコードを
+   ユーザーに見せて、5 分以内にブラウザで承認してもらう。承認されるまで先に進まない
+3. `beacon cloud join <project_id>`
+4. `.beacon/fork.json` を次の内容で書く
+   {"parent_session_id": "", "parent_cloud_session_id": "<親のクラウドセッション id>",
+    "parent_branch": "<親のブランチ>", "parent_repo_path": "",
+    "target_ms_id": "<ms-id>", "target_ms_title": "<MS のタイトル>",
+    "child_branch": "<子のブランチ名>", "created_at": "<UTC の ISO8601>"}
+5. /beacon-session-start を実行し、その結果をユーザーに見せてから作業を始める
+
+コンテナは使い捨てです。残したい変更は、コミットして <子のブランチ名> に push してください。
+````
+
+親のクラウドセッション id は、`get_session` を引数なしで呼ぶと返る `id` (`session_...`)。
+
+### Step C3: 結果報告
+
+```
+✓ ms-XX のフォークをクラウドに作りました
+
+  セッション: fork: ms-XX <title>  (https://claude.ai/code/<子の session id>)
+  branch:     ms-XX-fork-<short>
+  target MS:  ms-XX <title>
+
+Claude アプリでこのセッションを開いてください。最初に Beacon へのログインの承認を求められます。
+```
+
+- 作成に失敗したら、返ってきた理由をそのまま伝えて終える
+- 子の一覧は `list_sessions` (`children: true`) で見る。`beacon session fork list` は worktree だけを数えるので、クラウドの子は出ない
 
 ## 制約
 
