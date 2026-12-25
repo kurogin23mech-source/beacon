@@ -21,7 +21,9 @@ split.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+import time
 from typing import Protocol
 
 
@@ -37,9 +39,60 @@ class GhAdapter(Protocol):
 
     def pr_head(self, ref: str, repo: str = "") -> dict: ...
 
+    def pr_merge(self, number: str, repo: str, sha: str) -> "subprocess.CompletedProcess": ...
+
     def pr_list_all(self) -> list: ...
 
     def run(self, argv: list) -> "subprocess.CompletedProcess": ...
+
+
+# --- GraphQL が使えない環境 (クラウドの Claude Code など) ------------------
+#
+# ``gh pr view`` / ``gh pr merge`` は中で GitHub の GraphQL を使う。REST だけを通す中継の
+# 後ろでは HTTP 403 で断られ、独立レビューの関門が「head を確かめられない」で閉じたままに
+# なり、レビュー済みの PR も取り込めない。**断りの理由が GraphQL のときだけ**、同じことを
+# REST (``gh api``) で行う。ほかの失敗 (認証・権限・head が動いた等) は言い換えない。
+#
+# **REST に替わるのは、関門が要る ``pr_head`` と ``pr_merge`` の 2 つだけ。** ほかの gh の呼び出しは
+# (このポートの中も外も) 替わらず、断られたままになる。
+
+# **「graphql」の語だけで見分けない。** gh は権限・SSO・回数制限の 403 にも、頼んだ先の URL
+# (https://api.github.com/graphql) を付けるので、別の理由の断りまで言い換えてしまう。
+# 断りの書き出しは gh の副コマンドで違う (``pr view`` は "HTTP 403: …"、``pr merge`` は
+# "non-200 OK status code: 403 Forbidden body: …"。2026-12-25 に実物で確かめた) ので、書き出しには頼らない。
+_GRAPHQL_REFUSED = re.compile(r"\b403\b[^\n]*\bGraphQL is not available\b", re.IGNORECASE)
+
+
+def _graphql_refused(result) -> bool:
+    return result.returncode != 0 and bool(_GRAPHQL_REFUSED.search(result.stderr or ""))
+
+
+#: ``gh pr merge`` が ``--admin`` なしで取り込む状態。unstable は、必須でない試験だけが通っていない
+_MERGEABLE = frozenset({"clean", "unstable", "has_hooks"})
+_NOT_MERGEABLE = {
+    "blocked": "取り込みの条件 (必須の試験・承認・解決していない会話など) が揃っていません。PR の画面で足りないものを"
+               "確かめ、揃ってから打ち直してください",
+    "behind": "取り込み先より遅れています。取り込み先の最新を合わせてから打ち直してください",
+    "dirty": "取り込み先とぶつかっています。直してから打ち直してください",
+    "draft": "下書きの PR です。下書きを外してから打ち直してください",
+    "unknown": "GitHub がまだ計算中です。少し待って打ち直してください",
+}
+_MERGEABLE_WAITS = (1, 2, 4)
+
+
+def _not_merged(argv: list, why: str) -> subprocess.CompletedProcess:
+    """取り込まずに返す結果。**理由は 1 行にする** — 呼び手 (cmd_pr) は最後の 1 行だけを人に見せる。"""
+    return subprocess.CompletedProcess(argv, 1, "", " ".join(why.split()))
+
+
+def _rest_pull(number: str, repo: str) -> str:
+    """PR 1 件の REST のパス。repo が空なら、gh がいまの作業フォルダのリポジトリを埋める
+    (``gh pr view`` に --repo を渡さないときと同じ)。"""
+    return f"repos/{repo or '{owner}/{repo}'}/pulls/{number}"
+
+
+#: ``pr_head`` が返す鍵。足すときは REST の経路の組み立てにも足す (一致は試験が確かめる)
+PR_HEAD_FIELDS = ("headRefOid", "state", "url")
 
 
 class SubprocessGhAdapter:
@@ -79,14 +132,58 @@ class SubprocessGhAdapter:
         return json.loads(result.stdout)
 
     def pr_head(self, ref: str, repo: str = "") -> dict:
-        argv = ["gh", "pr", "view", str(ref), "--json", "headRefOid,state,url"]
+        argv = ["gh", "pr", "view", str(ref), "--json", ",".join(PR_HEAD_FIELDS)]
         if repo:
             argv += ["--repo", repo]
         result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        via_rest = _graphql_refused(result)
+        if via_rest:
+            if not str(ref).isdigit():
+                raise RuntimeError(f"この環境では GitHub の GraphQL が使えないので、PR は番号で渡してください "
+                                   f"(来たのは {ref!r})。リポジトリは --repo で渡します")
+            result = subprocess.run(["gh", "api", _rest_pull(ref, repo)],
+                                    capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip()
-                               or f"gh pr view {ref} (headRefOid) failed")
-        return json.loads(result.stdout)
+                               or f"PR {ref} の head を読めませんでした")
+        got = json.loads(result.stdout)
+        if not via_rest:
+            return got
+        # REST は取り込み済みの PR も state=closed と返す。GraphQL と同じ 3 つに分ける
+        return {"headRefOid": (got.get("head") or {}).get("sha") or "",
+                "state": "MERGED" if got.get("merged") else str(got.get("state") or "").upper(),
+                "url": got.get("html_url") or ""}
+
+    def pr_merge(self, number: str, repo: str, sha: str) -> subprocess.CompletedProcess:
+        argv = ["gh", "pr", "merge", str(number), "--merge", "--match-head-commit", sha, "--repo", repo]
+        result = subprocess.run(argv, capture_output=True, text=True)
+        if not _graphql_refused(result):
+            return result
+        # **REST の取り込みは、必須の試験やレビューが揃っていなくても、管理者の鍵なら通る。** ``gh pr merge`` は
+        # ``--admin`` を付けないかぎり先に断るので、同じ確かめをここでする
+        state, error = self._mergeable_state(number, repo)
+        if error:
+            # 聞けなかっただけのときに「揃っていない」と言うと、CI や承認を調べに行かせてしまう
+            return _not_merged(argv, f"取り込める状態かを GitHub に確かめられませんでした。打ち直してください: {error}")
+        if state not in _MERGEABLE:
+            return _not_merged(argv, (f"GitHub の側で取り込める状態になっていません (mergeable_state={state})。"
+                                      f"{_NOT_MERGEABLE.get(state, 'PR の画面で、足りない条件を確かめてください')}"))
+        return subprocess.run(
+            ["gh", "api", "-X", "PUT", _rest_pull(number, repo) + "/merge",
+             "-f", "merge_method=merge", "-f", f"sha={sha}"], capture_output=True, text=True)
+
+    def _mergeable_state(self, number: str, repo: str) -> tuple:
+        """``(GitHub が見た、取り込めるかの状態, 聞けなかった理由)``。どちらか片方だけが入る。GitHub は聞かれてから計算するので、出るまで少し待って聞き直す。"""
+        for wait in (*_MERGEABLE_WAITS, None):
+            got = subprocess.run(["gh", "api", _rest_pull(number, repo)],
+                                 capture_output=True, text=True, timeout=30)
+            if got.returncode != 0:
+                return "", got.stderr.strip()[:200] or f"gh api が {got.returncode} で終わりました"
+            state = str(json.loads(got.stdout).get("mergeable_state") or "unknown")
+            if state != "unknown" or wait is None:
+                return state, ""
+            time.sleep(wait)
+        return "unknown", ""                                       # pragma: no cover - 上の輪が必ず返す
 
     def pr_list_all(self) -> list:
         result = subprocess.run(
@@ -151,6 +248,17 @@ def pr_head(ref: str, repo: str = "") -> dict:
     ひっかかる義務は無いので、関門が 2 回問い合わせずに済む。
     """
     return _adapter.pr_head(ref, repo)
+
+
+def pr_merge(number: str, repo: str, sha: str) -> subprocess.CompletedProcess:
+    """PR を merge commit で取り込む。**いまの head が ``sha`` のときだけ** — 動いていれば GitHub が断る。
+
+    ``repo`` と ``sha`` は必ず要る。repo が空だと、いまの作業フォルダの同じ番号の別の PR を取り込みうる。
+    sha が空だと、レビューしていない版を取り込みうる。
+    """
+    if not (str(number).strip() and str(repo).strip() and str(sha).strip()):
+        raise ValueError("pr_merge には PR 番号・リポジトリ・取り込む版 (sha) が全部要ります")
+    return _adapter.pr_merge(str(number), repo, sha)
 
 
 def pr_list_all() -> list:

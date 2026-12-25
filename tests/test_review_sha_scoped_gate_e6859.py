@@ -527,7 +527,7 @@ def test_the_gate_messages_are_pure_builders():
     msg = cs.format_review_head_unresolved_error(
         ob, action="merge", pr_number="838", pr_repo="o/r")
     assert "merge できません" in msg and "gh が落ちている" in msg
-    assert "gh pr view 838 --repo o/r" in msg, "復帰手順にリポジトリが入っていない"
+    assert "gh api repos/o/r/pulls/838" in msg, "復帰手順にリポジトリが入っていない"
 
     ob2 = _derive([{"review_type": "ax", "reviewed_sha": HEAD, "sha_pinned": True}],
                   [], head=NEXT)

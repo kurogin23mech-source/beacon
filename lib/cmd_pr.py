@@ -1396,10 +1396,8 @@ def _merge_on_github(pr_number: str, pr_repo: str, gated_head: str = "") -> str:
               f"取り込みません。関門からやり直してください。")
     if not pin:
         _fail(f"{where} の head を確かめられないため、取り込む版を固定できません。")
-    argv = ["gh", "pr", "merge", str(pr_number), "--merge",
-            "--match-head-commit", pin, "--repo", pr_repo]
     try:
-        result = gh_port.run(argv)
+        result = gh_port.pr_merge(str(pr_number), pr_repo, pin)
     except Exception as exc:
         _fail(f"{where} を GitHub で取り込めませんでした ({type(exc).__name__}: {exc})。")
     if result.returncode != 0:
