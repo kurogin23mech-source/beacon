@@ -9919,6 +9919,12 @@ def cmd_resume_global():
 
 _DEFAULT_CLI_MAX_SECONDS = 60
 
+# Subcommands that wait for a person, so the default budget would kill them
+# mid-wait. ``auth_login`` polls for browser approval for up to 300 s
+# (``auth.login_web``); the budget sits above that so login reports its own
+# timeout message.
+_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360}
+
 
 def _install_wall_clock_timeout(cmd_name: str) -> None:
     """Install a self-termination timer so a single CLI invocation cannot
@@ -9938,7 +9944,8 @@ def _install_wall_clock_timeout(cmd_name: str) -> None:
     installation silently so the CLI still runs.
 
     Configuration:
-      * ``BEACON_CLI_MAX_SECONDS`` env var (int, seconds). Default 60.
+      * ``BEACON_CLI_MAX_SECONDS`` env var (int, seconds). Default 60, or the
+        command's entry in ``_CLI_MAX_SECONDS_BY_COMMAND``.
       * ``0`` disables the timer entirely (post-mortem / long-running debug).
       * Negative or malformed values fall through to the default.
     """
@@ -9946,14 +9953,15 @@ def _install_wall_clock_timeout(cmd_name: str) -> None:
     if not hasattr(signal, "SIGALRM"):
         return  # Windows / other non-POSIX — silent skip.
 
+    default = _CLI_MAX_SECONDS_BY_COMMAND.get(cmd_name, _DEFAULT_CLI_MAX_SECONDS)
     raw = os.environ.get("BEACON_CLI_MAX_SECONDS", "").strip()
     if raw:
         try:
             budget = int(raw)
         except ValueError:
-            budget = _DEFAULT_CLI_MAX_SECONDS
+            budget = default
     else:
-        budget = _DEFAULT_CLI_MAX_SECONDS
+        budget = default
 
     if budget <= 0:
         return  # explicitly disabled — no timer

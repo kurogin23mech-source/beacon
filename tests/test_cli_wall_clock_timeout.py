@@ -116,3 +116,24 @@ def test_windows_shim_silent_skip():
     finally:
         if saved is not None:
             _signal.SIGALRM = saved
+
+
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGALRM"), reason="POSIX only")
+@pytest.mark.parametrize("env, cmd, expected", [
+    ("", "auth_login", 360),      # must outlast login_web's 300 s approval wait
+    ("bad", "auth_login", 360),
+    ("5", "auth_login", 5),       # an explicit env value still wins
+    ("", "status", 60),
+])
+def test_budget_per_command(monkeypatch, env, cmd, expected):
+    """Login waits for a person; the default 60 s budget killed it mid-wait."""
+    import signal
+    sys.path.insert(0, str(REPO_ROOT / "lib"))
+    import commands as _commands
+
+    armed = []
+    monkeypatch.setenv("BEACON_CLI_MAX_SECONDS", env)
+    monkeypatch.setattr(signal, "signal", lambda *a: None)
+    monkeypatch.setattr(signal, "alarm", armed.append)
+    _commands._install_wall_clock_timeout(cmd)
+    assert armed == [expected]
