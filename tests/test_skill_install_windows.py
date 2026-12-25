@@ -475,7 +475,7 @@ def test_install_claude_hooks_accepts_python_m_command(tmp_path, monkeypatch):
 def test_cmd_skill_install_source_layout_unchanged(tmp_path, monkeypatch):
     """On a fresh source / brew install with a HOME pointing at a tmp dir,
     cmd_skill_install must:
-      * copy every skill .md to ``~/.claude/skills/<name>/skill.md``
+      * copy every skill .md to ``~/.claude/skills/<name>/SKILL.md``
       * write hook entries to ``~/.claude/settings.json``
     The bash entry-point isn't actually invoked here — we go straight
     through Python — but the end state must match what users see today."""
@@ -494,6 +494,11 @@ def test_cmd_skill_install_source_layout_unchanged(tmp_path, monkeypatch):
     # The project's CLAUDE.md doesn't need to exist; _append_claude_md
     # creates it if needed.
 
+    # A leftover of an older install, which used the lowercase name.
+    old = fake_home / ".claude" / "skills" / "beacon-log"
+    old.mkdir(parents=True)
+    (old / "skill.md").write_text("old", encoding="utf-8")
+
     # Skip the dev pre-commit installer (it pokes at .git/).
     monkeypatch.setattr(commands, "_install_dev_precommit_hook", lambda root: None)
 
@@ -508,6 +513,11 @@ def test_cmd_skill_install_source_layout_unchanged(tmp_path, monkeypatch):
     installed = sorted(p.name for p in claude_skills.iterdir() if p.is_dir())
     assert "beacon-log" in installed, installed
     assert "beacon-session-start" in installed, installed
+    # Claude Code finds only the uppercase name on a case-sensitive file system.
+    assert "SKILL.md" in os.listdir(claude_skills / "beacon-session-start")
+    names = [n for n in os.listdir(old) if n.lower() == "skill.md"]
+    assert len(names) == 1, names
+    assert (old / "SKILL.md").read_text(encoding="utf-8") != "old"
 
     # settings.json written with a beacon commit hook. Off Windows this is the
     # bash .sh (source layout); on Windows the .sh is skipped in favor of the

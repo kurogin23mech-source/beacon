@@ -2,7 +2,7 @@
 """Skill drift detector for Beacon (ms-10 e-722).
 
 Compares each ``skills/*.md`` in the repo against the installed copy at
-``~/.claude/skills/<name>/skill.md`` and reports drift.
+``~/.claude/skills/<name>/SKILL.md`` and reports drift.
 
 Why this exists
 ---------------

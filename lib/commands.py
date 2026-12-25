@@ -6061,8 +6061,14 @@ def cmd_skill_install():
             continue
         dest_dir = os.path.join(claude_skills, skill_name)
         os.makedirs(dest_dir, exist_ok=True)
-        dest_file = os.path.join(dest_dir, "skill.md")
-        shutil.copy2(os.path.join(skills_src, src_file), dest_file)
+        # Claude Code only discovers ``SKILL.md``. The lowercase name used before
+        # worked on macOS (case-insensitive) but hid every Skill on Linux.
+        shutil.copy2(os.path.join(skills_src, src_file),
+                     os.path.join(dest_dir, "SKILL.md"))
+        # Both names are listed only on a case-sensitive file system, where the
+        # lowercase one is a leftover of an older install.
+        if {"SKILL.md", "skill.md"} <= set(os.listdir(dest_dir)):
+            os.remove(os.path.join(dest_dir, "skill.md"))
         installed.append(skill_name)
     installed_set = set(installed)
 
@@ -9919,6 +9925,11 @@ def cmd_resume_global():
 
 _DEFAULT_CLI_MAX_SECONDS = 60
 
+# Subcommands that wait for a person, so the default budget would kill them
+# mid-wait. ``auth_login`` waits up to ``auth.LOGIN_WAIT_SECONDS``; the budget
+# sits above that so login reports its own timeout message.
+_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360}
+
 
 def _install_wall_clock_timeout(cmd_name: str) -> None:
     """Install a self-termination timer so a single CLI invocation cannot
@@ -9938,7 +9949,8 @@ def _install_wall_clock_timeout(cmd_name: str) -> None:
     installation silently so the CLI still runs.
 
     Configuration:
-      * ``BEACON_CLI_MAX_SECONDS`` env var (int, seconds). Default 60.
+      * ``BEACON_CLI_MAX_SECONDS`` env var (int, seconds). Default 60, or the
+        command's entry in ``_CLI_MAX_SECONDS_BY_COMMAND``.
       * ``0`` disables the timer entirely (post-mortem / long-running debug).
       * Negative or malformed values fall through to the default.
     """
@@ -9946,14 +9958,15 @@ def _install_wall_clock_timeout(cmd_name: str) -> None:
     if not hasattr(signal, "SIGALRM"):
         return  # Windows / other non-POSIX — silent skip.
 
+    default = _CLI_MAX_SECONDS_BY_COMMAND.get(cmd_name, _DEFAULT_CLI_MAX_SECONDS)
     raw = os.environ.get("BEACON_CLI_MAX_SECONDS", "").strip()
     if raw:
         try:
             budget = int(raw)
         except ValueError:
-            budget = _DEFAULT_CLI_MAX_SECONDS
+            budget = default
     else:
-        budget = _DEFAULT_CLI_MAX_SECONDS
+        budget = default
 
     if budget <= 0:
         return  # explicitly disabled — no timer

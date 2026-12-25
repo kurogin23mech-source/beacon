@@ -21,6 +21,11 @@ from api_client import _get_ssl_context
 # can compute its location without importing the module twice.
 _BUNDLED_FIREBASE_CONFIG_PATH = Path(__file__).parent / "firebase_config.json"
 
+# How long a login waits for the person in the browser. The CLI-wide wall-clock
+# budget for ``auth_login`` (``commands._CLI_MAX_SECONDS_BY_COMMAND``) must stay
+# above this; tests/test_cli_wall_clock_timeout.py checks it.
+LOGIN_WAIT_SECONDS = 300
+
 SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -207,7 +212,7 @@ def login_web():
     # 区別するため。片方だけだと、同じ沈黙に 2 つの原因が畳まれる。
     unknown_polls = 0
     seen_pending = False
-    deadline = time.time() + 300
+    deadline = time.time() + LOGIN_WAIT_SECONDS
     while time.time() < deadline:
         time.sleep(3)
         print(".", end="", flush=True)
@@ -495,7 +500,7 @@ def login_cognito(server_config: dict) -> None:
     print(f"Waiting for callback on {redirect_uri} (5 min timeout)...")
 
     # 4. callback を待つ
-    timeout_sec = 300
+    timeout_sec = LOGIN_WAIT_SECONDS
     start = time.time()
     try:
         while received["code"] is None and received["error"] is None:
