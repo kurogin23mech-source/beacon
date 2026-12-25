@@ -92,3 +92,14 @@ def test_shell_and_python_versions_agree(tmp_path, monkeypatch):
         pytest.fail(f"shell helper exited {proc.returncode}")
     shell_root = Path(proc.stdout.strip())
     assert py_root == shell_root
+
+
+def test_cloud_only_project_is_found(tmp_path, monkeypatch):
+    """Right after ``beacon cloud join`` only cloud.json exists. Missing it made
+    every Skill stop with NO_BEACON."""
+    project = tmp_path / "proj"
+    (project / ".beacon").mkdir(parents=True)
+    (project / ".beacon" / "cloud.json").write_text("{}")
+    (project / "sub").mkdir()
+    monkeypatch.chdir(project / "sub")
+    assert find_beacon_root() == project

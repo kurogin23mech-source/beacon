@@ -24,12 +24,14 @@ from pathlib import Path
 
 
 def find_beacon_root(start: Path | None = None) -> Path | None:
-    """Return the directory containing ``.beacon/project.json`` walking up
-    from ``start`` (default: cwd). Returns ``None`` when no root is found.
+    """Return the nearest directory, walking up from ``start`` (default: cwd),
+    whose ``.beacon/`` holds ``project.json`` (local mode) or ``cloud.json``
+    (cloud mode, the only marker right after ``beacon cloud join``). Returns
+    ``None`` when no root is found.
     """
     d = (start or Path.cwd()).resolve()
     while True:
-        if (d / ".beacon" / "project.json").is_file():
+        if any((d / ".beacon" / m).is_file() for m in ("project.json", "cloud.json")):
             return d
         parent = d.parent
         if parent == d:

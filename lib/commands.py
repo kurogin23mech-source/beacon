@@ -6061,8 +6061,14 @@ def cmd_skill_install():
             continue
         dest_dir = os.path.join(claude_skills, skill_name)
         os.makedirs(dest_dir, exist_ok=True)
-        dest_file = os.path.join(dest_dir, "skill.md")
-        shutil.copy2(os.path.join(skills_src, src_file), dest_file)
+        # Claude Code only discovers ``SKILL.md``. The lowercase name used before
+        # worked on macOS (case-insensitive) but hid every Skill on Linux.
+        shutil.copy2(os.path.join(skills_src, src_file),
+                     os.path.join(dest_dir, "SKILL.md"))
+        # Both names are listed only on a case-sensitive file system, where the
+        # lowercase one is a leftover of an older install.
+        if {"SKILL.md", "skill.md"} <= set(os.listdir(dest_dir)):
+            os.remove(os.path.join(dest_dir, "skill.md"))
         installed.append(skill_name)
     installed_set = set(installed)
 
