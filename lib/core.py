@@ -2918,6 +2918,21 @@ def extract_pr_repo_from_url(url: str) -> str:
     return candidate
 
 
+def same_repo(a: str, b: str) -> bool:
+    """``owner/repo`` が同じリポジトリを指すか。GitHub は大文字と小文字を区別しない。
+
+    **リポジトリの一致はすべてここで決める。** 登録時の二重の検出と突合で規則が違うと、``O/R`` と ``o/r`` が
+    片方では同じ、もう片方では別になる。空 (= 分からない) どうしは同じとは言わない。"""
+    return bool(a and b) and a.lower() == b.lower()
+
+
+def pr_fetched_floor(gh_prs: list) -> int | None:
+    """取得した一覧の最小の PR 番号 (``plan_pr_sync`` の ``fetched_floor`` に渡す)。これより古い記録は
+    「GitHub に無い」ではなく「照合した範囲の外」— 混ぜると偽警報になる (ms-166 e-6871)。"""
+    return min((row["number"] for row in gh_prs or []
+                if isinstance(row, dict) and isinstance(row.get("number"), int)), default=None)
+
+
 def recorded_pr_repo(entry: dict) -> str:
     """この PR 記録が指すリポジトリ (``owner/repo``)。分からなければ空文字。
 
@@ -3051,6 +3066,7 @@ PR_SYNC_ACTION_KINDS = frozenset({
     "unreadable",           # どの PR か判別できない (識別子が壊れている)
     "unmatched",            # 取得範囲内なのに GitHub 側に無い (消された / 権限)
     "out_of_window",        # 取得範囲の外 (= 照合していない。警告ではない)
+    "other_repo",           # 別リポジトリの PR (= 照合していない。取得件数を増やしても照合できない)
     #
     # 命名: **snake_case に揃える** (独立 AX レビュー AX-2)。同じ記録が持つ status の
     # 複数語の値 (in_review / in_progress) も、この diff が足した他のキー
@@ -3162,6 +3178,9 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
         # (gh pr list は url を返しているので、既に手元にある、ms-166 e-6871)。
         gh_by_number[num] = ((row.get("state") or "").upper(), row.get("url") or "")
 
+    # 取得した一覧がどのリポジトリのものか (URL が無い一覧なら空 = 分からない)
+    gh_repos = {extract_pr_repo_from_url(url) for _state, url in gh_by_number.values()} - {""}
+
     actions: list = []
     # 同じ PR が 2 つ以上の記録に入っている状態を検出するための台帳。
     # 実測: e-6748 (done) と e-6751 (in_review) が両方 PR 775 を指していた。
@@ -3200,9 +3219,18 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                 needs_repair = (not isinstance(meta.get("pr_number"), int)
                                 or _extract_pr_number_from_url(raw_url) is None)
                 seen_numbers.setdefault(pr_num, {}).setdefault(
-                    recorded_pr_repo(e), []).append(e.get("id", ""))
+                    recorded_pr_repo(e).lower(), []).append(e.get("id", ""))
                 gh_row = gh_by_number.get(pr_num)
                 gh_state, gh_url = gh_row if gh_row else ("", "")
+                # **別リポジトリの同じ番号の PR の状態を当てない** (PR #862 の独立 AX レビュー)。
+                # 番号だけで引くと、本体の PR#7 が merged なら、プラグイン側でまだ open の PR#7 の
+                # 記録まで done に進む。URL も当てない (下の canonical に混ぜない)。
+                # どちらかのリポジトリが分からないときは、従来どおり番号で合わせる。
+                _rec_repo = recorded_pr_repo(e)
+                _other_repo = bool(_rec_repo and gh_repos
+                                   and not any(same_repo(_rec_repo, r) for r in gh_repos))
+                if _other_repo:
+                    gh_state = gh_url = ""
                 # canonical が未判明なら GitHub が言う URL を採る (推測ではなく実値)。
                 if not canonical and gh_url:
                     canonical = gh_url
@@ -3222,6 +3250,12 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                 _act = _functools.partial(
                     _pr_sync_action, entry_id=e.get("id", ""), pr_number=pr_num,
                     needs_repair=needs_repair, canonical_url=canonical)
+                if _other_repo:
+                    actions.append(_act(
+                        "other_repo", from_status=e.get("status", ""), to_status=e.get("status", ""), reason=(
+                            f"別リポジトリ ({_rec_repo}) の PR なので照合していない")))
+                    _walk(e.get("entries", []))
+                    continue
                 if not gh_state:
                     # これも黙らない。ただし **「取得した範囲の外」と「本当に見つから
                     # ない」を分ける。** gh pr list は新しい順に N 件しか返さないので、
@@ -3231,8 +3265,8 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                     # 欠陥の裏返し)。範囲外は数えるだけ、本当に不明なものだけ警告する。
                     _out_of_window = (fetched_floor is not None
                                       and pr_num < fetched_floor)
-                    actions.append(_pr_sync_action(
-                        ("out_of_window" if _out_of_window else "unmatched"), entry_id=e.get("id", ""), pr_number=pr_num, from_status=e.get("status", ""), to_status=e.get("status", ""), reason=(
+                    actions.append(_act(
+                        ("out_of_window" if _out_of_window else "unmatched"), from_status=e.get("status", ""), to_status=e.get("status", ""), reason=(
                             f"照合した範囲の外 (取得できた最小 PR#{fetched_floor} より古い)"
                             if _out_of_window else
                             "GitHub 側にこの PR が見つからない (消された / 別リポジトリ / 権限)")))
@@ -3347,17 +3381,17 @@ def apply_pr_sync(data: dict, actions: list) -> dict:
     """
     summary = {"merged": 0, "closed": 0, "skipped": 0, "repaired": 0,
                "unreadable": 0, "unmatched": 0, "duplicate": 0,
-               "out_of_window": 0, "blocked_by_duplicate": 0,
+               "out_of_window": 0, "other_repo": 0, "blocked_by_duplicate": 0,
                "duplicate_human_decided": 0, "errors": []}
     for act in actions or []:
         eid = act.get("entry_id", "")
         a = act.get("action", "")
         # 報告だけの種別は数えて終わる (勝手に直さない — unreadable はどの PR か
         # 分からないので直せず、duplicate はどちらを残すかが人の判断)。
-        if a in ("unreadable", "unmatched", "duplicate", "out_of_window",
+        if a in ("unreadable", "unmatched", "duplicate", "out_of_window", "other_repo",
                  "blocked_by_duplicate", "duplicate_human_decided"):
             summary[a] += 1
-            if (a in ("unmatched", "out_of_window", "blocked_by_duplicate",
+            if (a in ("unmatched", "out_of_window", "other_repo", "blocked_by_duplicate",
                       "duplicate_human_decided")
                     and eid and act.get("needs_repair")):
                 # 照合はできなかったが、記録の形だけは揃えられる (番号は判明している)。
@@ -3391,7 +3425,8 @@ def apply_pr_sync(data: dict, actions: list) -> dict:
                 raise ValueError(
                     f"apply_pr_sync が知らない action 種別: {a!r} "
                     f"(entry {eid})。PR_SYNC_ACTION_KINDS に足したら、"
-                    f"apply_pr_sync と cmd_pr._print_pr_sync_plan の両方を更新してください")
+                    f"apply_pr_sync と cmd_pr._print_pr_sync_plan と "
+                    f"scripts/session-start-github.py の pr_sections を更新してください")
         except ValueError as e:
             summary["errors"].append({"entry_id": eid, "error": str(e)})
     return summary
