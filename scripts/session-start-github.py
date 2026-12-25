@@ -11,7 +11,7 @@ Output contract (読み取り専用。常に exit 0):
   * **確かめられなかったら、理由つきで 1 行出す。** 黙って省かない。
   * どちらも無ければ何も print しない (= 確かめたうえで、見落としが無い)。
   * GitHub に聞かずに済ませるのは、git の remote が無いか、remote がすべて GitHub 以外の
-    サービスだと URL で分かるときだけ。そのときも、Beacon の記録で分かるレビュー待ちは出す。
+    サービスだと URL で分かるときだけ。PR の記録があるプロジェクトなら、聞いていないことも 1 行出す。
   * git と gh は呼ばれたフォルダで動かす。Beacon のルートへ移るのは記録を読むときだけ
     (ルートの下に別のリポジトリを置く配置があるため)。
 
@@ -39,6 +39,11 @@ import gh_port  # noqa: E402
 import work_model  # noqa: E402
 
 _ISSUES_SHOWN = 2
+_IDS_SHOWN = 5
+# Skill の手順書は、この 2 つの見出しで動きを決める (上は /review を即時起動、下は起動しない)。
+# 変えるときは手順書も変える (一致は試験が確かめる)
+WAITING_HEADING = "レビュー待ちのPR:"
+UNCHECKED_HEADING = "レビュー待ちの記録（GitHub での状態は未確認）:"
 #: GitHub ではないと言い切れるホスト。SSH の別名や自社の GitHub はここに無いので、黙らずに理由を出す
 _OTHER_FORGES = frozenset({"gitlab.com", "bitbucket.org", "codeberg.org", "dev.azure.com", "ssh.dev.azure.com"})
 _HOST_RE = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)", re.IGNORECASE)
@@ -85,37 +90,39 @@ def _pr_entries(data: dict) -> list:
 def pr_sections(data: dict, prs: list | None) -> list:
     """PR の節。``prs`` が None (= 確かめていない) なら、Beacon の記録だけで分かる節を返す。
 
-    記録がどの PR を指すか、状態を進めるべきかは ``core.plan_pr_sync`` の答えを使う。案内する
-    ``beacon pr sync`` が実際に動かすものと、ここに出るものを食い違わせないため。"""
+    記録がどの PR を指すか、GitHub の一覧と照合できたか、状態を進めるべきかは、すべて
+    ``core.plan_pr_sync`` の答えを使う。ここで判定し直すと、案内する ``beacon pr sync`` が実際に
+    動かすものと食い違う。"""
     rows = {pr.get("number"): pr for pr in prs or []}
-    plan = core.plan_pr_sync(data, prs or [], fetched_floor=min(rows, default=None))
-    number_of = {a["entry_id"]: a["pr_number"] for a in plan if a["action"] != "duplicate"}
-    entries = [(e, number_of.get(e.get("id")), core.recorded_pr_repo(e).lower()) for e in _pr_entries(data)]
-    repos = {core.extract_pr_repo_from_url(pr.get("url") or "").lower() for pr in prs or []} - {""}
+    plan = {a["entry_id"]: a for a in core.plan_pr_sync(data, prs or [], fetched_floor=min(rows, default=None))
+            if a["action"] != "duplicate"}
+    recorded = {a["pr_number"] for a in plan.values() if a["action"] != "other_repo"}
 
     unrecorded = [
         f"  - PR#{pr['number']}: {pr.get('title')} (author: {(pr.get('author') or {}).get('login') or '?'}) "
         f"→ beacon pr add {pr.get('url')} で記録できます"
-        for pr in prs or [] if pr.get("state") == "OPEN"
-        # 記録の側のリポジトリが分からないときは、同じ番号なら同じ PR とみなす
-        and not any(number == pr["number"] and (not repo or repo in repos) for _e, number, repo in entries)]
-    finished = [f"  - [{a['entry_id']}] PR#{a['pr_number']}: {rows[a['pr_number']].get('title')} — "
-                f"GitHub 上では {str(rows[a['pr_number']].get('state')).lower()}"
-                for a in plan if a["action"] in ("merge", "close")]
-
-    # 「レビュー待ち」は /review の即時起動につながるので、GitHub で開いていると確かめた PR だけを出す。
-    # 番号が読めない記録や GitHub に無い番号の記録も実在する (そちらは beacon pr sync が報告する)。
-    # 確かめていないもの (別リポジトリ / GitHub に聞けなかった) は、消さずに別の節に出す
-    waiting, unchecked = [], []
-    for e, number, repo in entries:
-        review = (e.get("meta") or {}).get("review_status")
-        if review not in ("pending", "changes_requested") or not number or not work_model.is_open(e):
+        for pr in prs or [] if pr.get("state") == "OPEN" and pr["number"] not in recorded]
+    finished, waiting, unchecked, unsettled = [], [], [], []
+    for e in _pr_entries(data):
+        act = plan.get(e.get("id")) or {}
+        number, action, row = act.get("pr_number"), act.get("action"), rows.get(act.get("pr_number")) or {}
+        if action in ("merge", "close"):
+            finished.append(f"  - [{e.get('id')}] PR#{number}: {row.get('title')} — "
+                            f"GitHub 上では {str(row.get('state')).lower()}")
             continue
+        if not work_model.is_open(e):
+            continue
+        review = (e.get("meta") or {}).get("review_status")
         line = f"  - [{e.get('id')}] PR#{number}: {e.get('description')} [review: {review}]"
-        if prs is None or (repo and repo not in repos):
+        in_review = review in ("pending", "changes_requested")
+        if action == "skip":
+            if in_review and row.get("state") == "OPEN":
+                waiting.append(line)
+        elif in_review and number and (prs is None or action in ("other_repo", "out_of_window")):
+            repo = core.recorded_pr_repo(e)
             unchecked.append(line + (f" ({repo})" if repo else ""))
-        elif (rows.get(number) or {}).get("state") == "OPEN":
-            waiting.append(line)
+        elif prs is not None:
+            unsettled.append(str(e.get("id")))
     sections = []
     if unrecorded:
         sections.append(["未記録のPR:", *unrecorded])
@@ -123,9 +130,13 @@ def pr_sections(data: dict, prs: list | None) -> list:
         sections.append(["クローズ/マージ済みPR（beacon未更新）:", *finished,
                          "  → beacon pr sync でまとめて更新できます (--dry-run で先に確認)"])
     if waiting:
-        sections.append(["レビュー待ちのPR:", *waiting])
+        sections.append([WAITING_HEADING, *waiting])
     if unchecked:
-        sections.append(["レビュー待ちの記録（GitHub での状態は未確認）:", *unchecked])
+        sections.append([UNCHECKED_HEADING, *unchecked])
+    if unsettled:
+        more = f" 他{len(unsettled) - _IDS_SHOWN}件" if len(unsettled) > _IDS_SHOWN else ""
+        sections.append([f"⚠ 途中のままで、GitHub と照合できないか自動では揃えられない PR の記録が {len(unsettled)} 件あります "
+                         f"({', '.join(unsettled[:_IDS_SHOWN])}{more}) → beacon pr sync --dry-run で理由を確認できます"])
     return sections
 
 
@@ -148,7 +159,8 @@ def report() -> str:
         return ""
     prs = issues = None
     pr_error = issue_error = ""
-    if _uses_github(_remote_urls()):
+    asked = _uses_github(_remote_urls())
+    if asked:
         with ThreadPoolExecutor(max_workers=2) as pool:
             asked_prs = pool.submit(_ask, gh_port.pr_list_all)
             asked_issues = pool.submit(_ask, lambda: gh_port.issue_list("open"))
@@ -161,6 +173,10 @@ def report() -> str:
     sections = pr_sections(data, prs)
     if issues is not None:
         sections.append(issue_section(data, issues))
+    if not asked and _pr_entries(data):
+        # PR を記録しているのだから、GitHub を使うプロジェクトである。聞いていないことを黙らない
+        sections.append(["⚠ GitHub の PR と Issue は確認していません (見落としが無いとは限りません): "
+                         "このフォルダに GitHub の remote がありません"])
     for what, why in (("PR", pr_error), ("Issue", issue_error)):
         if why:
             sections.append([f"⚠ GitHub の {what} を確認できませんでした (見落としが無いとは限りません): {why}"])

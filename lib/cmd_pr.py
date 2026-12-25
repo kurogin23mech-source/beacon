@@ -1441,6 +1441,7 @@ def _print_pr_sync_plan(actions: list) -> None:
     unreadable = by_kind.get("unreadable", [])
     unmatched = by_kind.get("unmatched", [])
     outside = by_kind.get("out_of_window", [])
+    other_repo = by_kind.get("other_repo", [])
     blocked = by_kind.get("blocked_by_duplicate", [])
     # 人が既に取り消し済みの二重登録 (ms-166 e-6941)。報告はするが「決める必要が
     # ある件数」には入れない — 混ぜると整理しても数字が減らず、何件残っているのかを
@@ -1459,7 +1460,7 @@ def _print_pr_sync_plan(actions: list) -> None:
             print(out)
 
     if not (moves or unreadable or unmatched or dups or repairs or blocked
-            or human_decided_dups):
+            or human_decided_dups or other_repo):
         tail = (f"、照合した範囲の外 {len(outside)} 件" if outside else "")
         print("beacon の PR 記録は GitHub と整合しています "
               f"(照合した記録 {len(actions or []) - len(outside)} 件、"
@@ -1488,6 +1489,11 @@ def _print_pr_sync_plan(actions: list) -> None:
         # 警告ではない (⚠ を付けない)。取得範囲を広げれば照合できる、ただの事実。
         print(f"照合した範囲の外にある記録: {len(outside)} 件 "
               "(取得件数を増やせば照合できます)")
+    if other_repo:
+        print(f"⚠ 別リポジトリの PR なので照合していない記録 ({len(other_repo)} 件) "
+              "— そのリポジトリのフォルダで打ち直すと照合できます:")
+        _lines(other_repo,
+               lambda a: f"  [{a['entry_id']}] PR#{a['pr_number']}: {a['reason']}")
     if blocked:
         print(f"⚠ 二重登録のため自動では動かさなかった記録 ({len(blocked)} 件) "
               "— 人が下した判断 (重複として捨てた等) を上書きしないため:")
@@ -1524,7 +1530,7 @@ def _print_pr_sync_outcome(actions: list, summary: dict) -> None:
     反転で実測した)。
     """
     unresolved = [a for a in actions
-                  if a.get("action") in ("unreadable", "unmatched",
+                  if a.get("action") in ("unreadable", "unmatched", "other_repo",
                                          "duplicate", "blocked_by_duplicate",
                                          "duplicate_human_decided")]
     if summary["merged"] == 0 and summary["closed"] == 0 and not unresolved:

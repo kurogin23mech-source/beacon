@@ -54,7 +54,10 @@ def test_waiting_for_review_only_when_open_on_github():
     data = _data(_entry("e-1", 1), _entry("e-2", 999), broken, _entry("e-3", 3, status="cancelled"))
     text = _text(data, [_pr(1), _pr(3)])
     assert "レビュー待ち" in text and "[e-1]" in text
-    assert not any(eid in text for eid in ("e-2", "e-9", "e-3"))
+    listed = text.split("⚠")[0]
+    assert not any(eid in listed for eid in ("e-2", "e-9", "e-3"))
+    # 確かめられない途中の記録は、消さずに件数と id で知らせる
+    assert "2 件" in text and "e-2" in text and "e-9" in text and "e-3" not in text
 
 
 def test_waiting_is_still_shown_when_github_could_not_be_asked():
@@ -66,7 +69,7 @@ def test_another_repository_is_kept_as_unchecked():
     """今のリポジトリの一覧に無いだけの記録を、消したり、終わった扱いにしたりしない。"""
     text = _text(_data(_entry("e-1", 1, repo="o/other")), [_pr(1, "MERGED")])
     assert "未確認" in text and "[e-1]" in text and "(o/other)" in text
-    assert "クローズ/マージ済み" not in text and "レビュー待ちのPR:" not in text
+    assert "クローズ/マージ済み" not in text and mod.WAITING_HEADING not in text
 
 
 def test_finished_section_lists_exactly_what_pr_sync_moves():
@@ -83,9 +86,37 @@ def test_pr_sync_does_not_apply_another_repositorys_state():
     data = _data(_entry("e-1", 7, repo="O/Plugin"), _entry("e-2", 8, repo="O/R"), _entry("e-3", 9, repo=""))
     plan = {a["entry_id"]: a for a in mod.core.plan_pr_sync(
         data, [_pr(7, "MERGED"), _pr(8, "MERGED"), _pr(9, "MERGED")])}
-    assert plan["e-1"]["action"] == "out_of_window" and "別リポジトリ" in plan["e-1"]["reason"]
+    assert plan["e-1"]["action"] == "other_repo" and "O/Plugin" in plan["e-1"]["reason"]
     # 大文字小文字の違いと、リポジトリが分からない記録は、これまでどおり合わせる
     assert plan["e-2"]["action"] == plan["e-3"]["action"] == "merge"
+
+
+def test_another_repository_is_never_called_aligned(capsys):
+    import cmd_pr
+    data = _data(_entry("e-1", 7, repo="o/plugin"))
+    plan = mod.core.plan_pr_sync(data, [_pr(8)])
+    cmd_pr._print_pr_sync_outcome(plan, mod.core.apply_pr_sync(data, plan))
+    cmd_pr._print_pr_sync_plan(plan)
+    out = capsys.readouterr().out
+    assert "aligned" not in out and "整合しています" not in out and "取得件数" not in out
+    assert out.count("[e-1]") == 2
+
+
+def test_every_unmatched_kind_can_still_repair_the_record_shape():
+    """別リポジトリの URL を当てずに、番号の形だけを揃える。"""
+    entry = _entry("e-1", 7, repo="o/plugin")
+    entry["meta"].update(url="7", pr_repo="o/plugin")
+    act = mod.core.plan_pr_sync(_data(entry), [_pr(7, "MERGED")])[0]
+    assert act["action"] == "other_repo" and act["needs_repair"] and act["canonical_url"] is None
+
+
+def test_duplicates_that_sync_will_not_move_are_not_dropped():
+    text = _text(_data(_entry("e-1", 7), _entry("e-2", 7)), [_pr(7, "MERGED")])
+    assert "2 件" in text and "e-1" in text and "e-2" in text and "クローズ/マージ済み" not in text
+
+
+def test_waiting_older_than_the_fetched_list_is_unchecked():
+    assert mod.UNCHECKED_HEADING in _text(_data(_entry("e-1", 1)), [_pr(5)])
 
 
 def test_issues_are_capped():
@@ -148,7 +179,8 @@ def test_github_is_not_asked_where_it_is_not_used(project, capsys, urls):
     # 記録で分かるレビュー待ちは、それでも出す
     project.setattr(mod, "_load_project", lambda _root: _data(_entry("e-1", 1)))
     mod.main()
-    assert "[e-1]" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "[e-1]" in out and "確認していません" in out
 
 
 @pytest.mark.parametrize("url", ["git@github-work:o/r.git", "https://git.example.com/o/r", "ssh://git@ghe.corp:22/o/r"])
@@ -200,3 +232,10 @@ def test_pr_sync_tells_a_failure_from_an_empty_list(monkeypatch, capsys, fetch, 
     monkeypatch.setattr(mod.gh_port, "pr_list_all", fetch)
     cmd_pr.cmd_pr_sync()
     assert says in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("path", ["skills/beacon-session-start.md", "shared/skills/beacon-session-start/SKILL.md"])
+def test_skill_names_the_headings_it_acts_on(path):
+    with open(os.path.join(REPO, path), encoding="utf-8") as f:
+        text = f.read()
+    assert f"`{mod.WAITING_HEADING}`" in text and f"`{mod.UNCHECKED_HEADING}`" in text
