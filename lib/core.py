@@ -3050,7 +3050,7 @@ PR_SYNC_ACTION_KINDS = frozenset({
     "skip",                 # 見た上で遷移不要 (= 既に揃っている / GitHub はまだ open)
     "unreadable",           # どの PR か判別できない (識別子が壊れている)
     "unmatched",            # 取得範囲内なのに GitHub 側に無い (消された / 権限)
-    "out_of_window",        # 取得範囲の外 (= 照合していない。警告ではない)
+    "out_of_window",        # 取得範囲の外 / 別リポジトリ (= 照合していない。警告ではない)
     #
     # 命名: **snake_case に揃える** (独立 AX レビュー AX-2)。同じ記録が持つ status の
     # 複数語の値 (in_review / in_progress) も、この diff が足した他のキー
@@ -3203,6 +3203,17 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                     recorded_pr_repo(e), []).append(e.get("id", ""))
                 gh_row = gh_by_number.get(pr_num)
                 gh_state, gh_url = gh_row if gh_row else ("", "")
+                # **別リポジトリの同じ番号の PR の状態を当てない** (PR #862 の独立 AX レビュー)。
+                # 番号だけで引くと、本体の PR#7 が merged なら、プラグイン側でまだ open の PR#7 の
+                # 記録まで done に進む。どちらかのリポジトリが分からないときは、従来どおり番号で合わせる。
+                _rec_repo = recorded_pr_repo(e).lower()
+                _gh_repo = extract_pr_repo_from_url(gh_url).lower()
+                if gh_row and _rec_repo and _gh_repo and _rec_repo != _gh_repo:
+                    actions.append(_pr_sync_action(
+                        "out_of_window", entry_id=e.get("id", ""), pr_number=pr_num, from_status=e.get("status", ""), to_status=e.get("status", ""), reason=(
+                            f"別リポジトリ ({_rec_repo}) の PR なので、{_gh_repo} の一覧とは照合していない")))
+                    _walk(e.get("entries", []))
+                    continue
                 # canonical が未判明なら GitHub が言う URL を採る (推測ではなく実値)。
                 if not canonical and gh_url:
                     canonical = gh_url

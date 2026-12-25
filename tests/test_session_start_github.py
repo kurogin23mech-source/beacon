@@ -59,7 +59,33 @@ def test_waiting_for_review_only_when_open_on_github():
 
 def test_waiting_is_still_shown_when_github_could_not_be_asked():
     text = _text(_data(_entry("e-1", 1), _entry("e-9", None)), None)
-    assert "[e-1]" in text and "e-9" not in text and "未記録" not in text
+    assert "未確認" in text and "[e-1]" in text and "e-9" not in text and "未記録" not in text
+
+
+def test_another_repository_is_kept_as_unchecked():
+    """今のリポジトリの一覧に無いだけの記録を、消したり、終わった扱いにしたりしない。"""
+    text = _text(_data(_entry("e-1", 1, repo="o/other")), [_pr(1, "MERGED")])
+    assert "未確認" in text and "[e-1]" in text and "(o/other)" in text
+    assert "クローズ/マージ済み" not in text and "レビュー待ちのPR:" not in text
+
+
+def test_finished_section_lists_exactly_what_pr_sync_moves():
+    data = _data(_entry("e-1", 1), _entry("e-2", 2, status="done"), _entry("e-3", 3, repo="o/other"),
+                 _entry("e-4", 4), _entry("e-5", 4))
+    prs = [_pr(1, "MERGED"), _pr(2, "CLOSED"), _pr(3, "MERGED"), _pr(4, "MERGED")]
+    moves = {a["entry_id"] for a in mod.core.plan_pr_sync(data, prs) if a["action"] in ("merge", "close")}
+    shown = [line for sec in mod.pr_sections(data, prs) if sec[0].startswith("クローズ") for line in sec]
+    assert moves == {eid for eid in ("e-1", "e-2", "e-3", "e-4", "e-5") if any(f"[{eid}]" in x for x in shown)}
+    assert "e-1" in moves and "e-3" not in moves
+
+
+def test_pr_sync_does_not_apply_another_repositorys_state():
+    data = _data(_entry("e-1", 7, repo="O/Plugin"), _entry("e-2", 8, repo="O/R"), _entry("e-3", 9, repo=""))
+    plan = {a["entry_id"]: a for a in mod.core.plan_pr_sync(
+        data, [_pr(7, "MERGED"), _pr(8, "MERGED"), _pr(9, "MERGED")])}
+    assert plan["e-1"]["action"] == "out_of_window" and "別リポジトリ" in plan["e-1"]["reason"]
+    # 大文字小文字の違いと、リポジトリが分からない記録は、これまでどおり合わせる
+    assert plan["e-2"]["action"] == plan["e-3"]["action"] == "merge"
 
 
 def test_issues_are_capped():
@@ -75,8 +101,9 @@ def project(tmp_path, monkeypatch):
     (tmp_path / ".beacon" / "project.json").write_text("{}")
     (tmp_path / "sub").mkdir()
     monkeypatch.chdir(tmp_path / "sub")
-    monkeypatch.setattr(mod, "_load_project", lambda: _data())
-    monkeypatch.setattr(mod, "_has_git_remote", lambda: True)
+    monkeypatch.setattr(mod, "_find_root", lambda: str(tmp_path))
+    monkeypatch.setattr(mod, "_load_project", lambda _root: _data())
+    monkeypatch.setattr(mod, "_remote_urls", lambda: ["https://github.com/o/r"])
     monkeypatch.setattr(mod.gh_port, "pr_list_all", lambda: [])
     monkeypatch.setattr(mod.gh_port, "issue_list", lambda _state: [])
     return monkeypatch
@@ -111,16 +138,35 @@ def test_unreadable_project_is_said(project, capsys):
     assert mod.main() == 0 and "boom" in capsys.readouterr().out
 
 
-def test_quiet_where_github_is_not_used(project, capsys):
-    why = "none of the git remotes configured for this repository point to a known GitHub host"
-    project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError(why)))
-    project.setattr(mod.gh_port, "issue_list", _raise(RuntimeError(why)))
+@pytest.mark.parametrize("urls", [[], ["https://gitlab.com/a/b.git", "git@bitbucket.org:a/b.git"]])
+def test_github_is_not_asked_where_it_is_not_used(project, capsys, urls):
+    project.setattr(mod, "_remote_urls", lambda: urls)
+    project.setattr(mod.gh_port, "pr_list_all", _raise(AssertionError("聞いた")))
+    project.setattr(mod.gh_port, "issue_list", _raise(AssertionError("聞いた")))
     mod.main()
     assert capsys.readouterr().out == ""
-    project.setattr(mod, "_has_git_remote", lambda: False)
-    project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError("HTTP 502")))
+    # 記録で分かるレビュー待ちは、それでも出す
+    project.setattr(mod, "_load_project", lambda _root: _data(_entry("e-1", 1)))
     mod.main()
-    assert capsys.readouterr().out == ""
+    assert "[e-1]" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("url", ["git@github-work:o/r.git", "https://git.example.com/o/r", "ssh://git@ghe.corp:22/o/r"])
+def test_a_host_we_cannot_rule_out_is_asked_and_its_failure_is_said(project, capsys, url):
+    """SSH の別名でも gh は「GitHub ではない」と同じ文言で断る。黙ると見落としが無いように読める。"""
+    project.setattr(mod, "_remote_urls", lambda: [url])
+    project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError(
+        "none of the git remotes configured for this repository point to a known GitHub host")))
+    mod.main()
+    assert "確認できませんでした" in capsys.readouterr().out
+
+
+def test_gh_runs_where_the_script_was_called(project, capsys, tmp_path):
+    """Beacon のルートの下に別のリポジトリがある配置で、ルートのほうを見に行かない。"""
+    seen = []
+    project.setattr(mod.gh_port, "pr_list_all", lambda: seen.append(os.getcwd()) or [])
+    mod.main()
+    assert seen == [str(tmp_path / "sub")]
 
 
 @pytest.mark.parametrize("path", ["skills/beacon-session-start.md", "shared/skills/beacon-session-start/SKILL.md"])

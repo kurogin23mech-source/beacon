@@ -9,9 +9,11 @@ GitHub の GraphQL を断る環境 (クラウドの Claude Code) では全部失
 Output contract (読み取り専用。常に exit 0):
   * 見落としがあれば、種類ごとの節を空行区切りで print する。
   * **確かめられなかったら、理由つきで 1 行出す。** 黙って省かない。
-  * どちらも無ければ何も print しない。
-  * GitHub を使っていないフォルダ (git の remote が無い / GitHub でない) では何も print しない。
-    確かめる対象そのものが無いため。
+  * どちらも無ければ何も print しない (= 確かめたうえで、見落としが無い)。
+  * GitHub に聞かずに済ませるのは、git の remote が無いか、remote がすべて GitHub 以外の
+    サービスだと URL で分かるときだけ。そのときも、Beacon の記録で分かるレビュー待ちは出す。
+  * git と gh は呼ばれたフォルダで動かす。Beacon のルートへ移るのは記録を読むときだけ
+    (ルートの下に別のリポジトリを置く配置があるため)。
 
 Call sites:
   * /beacon-session-start Skill (Step 1g)
@@ -19,44 +21,49 @@ Call sites:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(REPO, "lib"))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from _install_paths import resolve_lib_dir  # noqa: E402
+
+sys.path.insert(0, str(resolve_lib_dir(os.path.dirname(_HERE))))
 
 import core  # noqa: E402
 import gh_port  # noqa: E402
+import work_model  # noqa: E402
 
-_TERMINAL = frozenset({"done", "cancelled", "merged", "closed"})
 _ISSUES_SHOWN = 2
+#: GitHub ではないと言い切れるホスト。SSH の別名や自社の GitHub はここに無いので、黙らずに理由を出す
+_OTHER_FORGES = frozenset({"gitlab.com", "bitbucket.org", "codeberg.org", "dev.azure.com", "ssh.dev.azure.com"})
+_HOST_RE = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)", re.IGNORECASE)
 
 
 def _find_root() -> str:
-    """Beacon プロジェクトの場所。無ければ空文字 (bin/beacon-find-root と同じ印を見る)。"""
-    here = os.getcwd()
-    while True:
-        if any(os.path.isfile(os.path.join(here, ".beacon", mark))
-               for mark in ("project.json", "cloud.json")):
-            return here
-        parent = os.path.dirname(here)
-        if parent == here:
-            return ""
-        here = parent
+    """Beacon プロジェクトの場所。無ければ空文字。"""
+    return subprocess.run(["beacon-find-root"], capture_output=True, text=True, timeout=10).stdout.strip()
 
 
-def _load_project() -> dict:
+def _load_project(root: str) -> dict:
     from commands_shared import load_project_unsafe
+    os.chdir(root)
     return load_project_unsafe()
 
 
-def _has_git_remote() -> bool:
-    try:
-        out = subprocess.run(["git", "remote"], capture_output=True, text=True, timeout=10)
-    except Exception:
-        return False
-    return out.returncode == 0 and bool(out.stdout.strip())
+def _remote_urls() -> list:
+    out = subprocess.run(["git", "remote", "-v"], capture_output=True, text=True, timeout=10)
+    return [line.split()[1] for line in out.stdout.splitlines() if len(line.split()) > 1]
+
+
+def _uses_github(urls: list) -> bool:
+    """GitHub に聞くか。**言い切れないものは聞く** (だめなら理由が出る)。"""
+    hosts = [m.group(1).lower() if (m := _HOST_RE.match(url)) else "" for url in urls]
+    return any(host not in _OTHER_FORGES for host in hosts)
 
 
 def _ask(fetch) -> tuple:
@@ -69,56 +76,46 @@ def _ask(fetch) -> tuple:
         return None, " ".join(str(exc).split())[:160] or type(exc).__name__
 
 
-def _not_github(why: str) -> bool:
-    return "known GitHub host" in why
-
-
 def _pr_entries(data: dict) -> list:
     return [e for ms in data.get("milestones") or []
             for e in core._iter_all_entries(ms.get("entries") or [])
             if e.get("type") == "pr"]
 
 
-def _recorded_key(entry: dict) -> tuple:
-    meta = entry.get("meta") or {}
-    number = meta.get("pr_number")
-    if not isinstance(number, int) or number <= 0:
-        number = core.identify_pr(meta.get("url") or "")[0]
-    return number, core.recorded_pr_repo(entry)
-
-
-def _same_pr(key: tuple, number: int, repo: str) -> bool:
-    # 記録の側のリポジトリが分からないときは、同じ番号なら同じ PR とみなす
-    return key[0] == number and (not key[1] or key[1].lower() == repo.lower())
-
-
 def pr_sections(data: dict, prs: list | None) -> list:
-    """PR の節。``prs`` が None (= 確かめられなかった) なら、Beacon の記録だけで分かる節を返す。"""
-    entries = [(e, _recorded_key(e)) for e in _pr_entries(data)]
-    live = [(e, key) for e, key in entries if e.get("status") not in _TERMINAL]
-    unrecorded, finished, open_ids = [], [], set()
-    for pr in prs or []:
-        number, state = pr.get("number"), pr.get("state")
-        repo = core.extract_pr_repo_from_url(pr.get("url") or "")
-        if state == "OPEN":
-            if not any(_same_pr(key, number, repo) for _e, key in entries):
-                login = (pr.get("author") or {}).get("login") or "?"
-                unrecorded.append(f"  - PR#{number}: {pr.get('title')} (author: {login}) "
-                                  f"→ beacon pr add {pr.get('url')} で記録できます")
-            open_ids |= {e.get("id") for e, key in live if _same_pr(key, number, repo)}
-            continue
-        for e, key in live:
-            if _same_pr(key, number, repo):
-                finished.append(f"  - [{e.get('id')}] PR#{number}: {pr.get('title')} — "
-                                f"GitHub 上では {str(state).lower()}")
-    # この節は /review の即時起動につながるので、GitHub で開いている PR だけを出す。終わった PR のほか、
+    """PR の節。``prs`` が None (= 確かめていない) なら、Beacon の記録だけで分かる節を返す。
+
+    記録がどの PR を指すか、状態を進めるべきかは ``core.plan_pr_sync`` の答えを使う。案内する
+    ``beacon pr sync`` が実際に動かすものと、ここに出るものを食い違わせないため。"""
+    rows = {pr.get("number"): pr for pr in prs or []}
+    plan = core.plan_pr_sync(data, prs or [], fetched_floor=min(rows, default=None))
+    number_of = {a["entry_id"]: a["pr_number"] for a in plan if a["action"] != "duplicate"}
+    entries = [(e, number_of.get(e.get("id")), core.recorded_pr_repo(e).lower()) for e in _pr_entries(data)]
+    repos = {core.extract_pr_repo_from_url(pr.get("url") or "").lower() for pr in prs or []} - {""}
+
+    unrecorded = [
+        f"  - PR#{pr['number']}: {pr.get('title')} (author: {(pr.get('author') or {}).get('login') or '?'}) "
+        f"→ beacon pr add {pr.get('url')} で記録できます"
+        for pr in prs or [] if pr.get("state") == "OPEN"
+        # 記録の側のリポジトリが分からないときは、同じ番号なら同じ PR とみなす
+        and not any(number == pr["number"] and (not repo or repo in repos) for _e, number, repo in entries)]
+    finished = [f"  - [{a['entry_id']}] PR#{a['pr_number']}: {rows[a['pr_number']].get('title')} — "
+                f"GitHub 上では {str(rows[a['pr_number']].get('state')).lower()}"
+                for a in plan if a["action"] in ("merge", "close")]
+
+    # 「レビュー待ち」は /review の即時起動につながるので、GitHub で開いていると確かめた PR だけを出す。
     # 番号が読めない記録や GitHub に無い番号の記録も実在する (そちらは beacon pr sync が報告する)。
-    # GitHub に聞けなかったときは絞れないので、番号が読める記録をすべて出す
-    waiting = [f"  - [{e.get('id')}] PR#{key[0]}: {e.get('description')} "
-               f"[review: {(e.get('meta') or {}).get('review_status')}]"
-               for e, key in live
-               if (e.get("meta") or {}).get("review_status") in ("pending", "changes_requested")
-               and (e.get("id") in open_ids if prs is not None else key[0])]
+    # 確かめていないもの (別リポジトリ / GitHub に聞けなかった) は、消さずに別の節に出す
+    waiting, unchecked = [], []
+    for e, number, repo in entries:
+        review = (e.get("meta") or {}).get("review_status")
+        if review not in ("pending", "changes_requested") or not number or not work_model.is_open(e):
+            continue
+        line = f"  - [{e.get('id')}] PR#{number}: {e.get('description')} [review: {review}]"
+        if prs is None or (repo and repo not in repos):
+            unchecked.append(line + (f" ({repo})" if repo else ""))
+        elif (rows.get(number) or {}).get("state") == "OPEN":
+            waiting.append(line)
     sections = []
     if unrecorded:
         sections.append(["未記録のPR:", *unrecorded])
@@ -127,6 +124,8 @@ def pr_sections(data: dict, prs: list | None) -> list:
                          "  → beacon pr sync でまとめて更新できます (--dry-run で先に確認)"])
     if waiting:
         sections.append(["レビュー待ちのPR:", *waiting])
+    if unchecked:
+        sections.append(["レビュー待ちの記録（GitHub での状態は未確認）:", *unchecked])
     return sections
 
 
@@ -147,22 +146,23 @@ def report() -> str:
     root = _find_root()
     if not root:
         return ""
-    os.chdir(root)
-    if not _has_git_remote():
-        return ""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        asked_prs = pool.submit(_ask, gh_port.pr_list_all)
-        asked_issues = pool.submit(_ask, lambda: gh_port.issue_list("open"))
-        data, data_error = _ask(_load_project)
-        prs, pr_error = asked_prs.result()
-        issues, issue_error = asked_issues.result()
+    prs = issues = None
+    pr_error = issue_error = ""
+    if _uses_github(_remote_urls()):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            asked_prs = pool.submit(_ask, gh_port.pr_list_all)
+            asked_issues = pool.submit(_ask, lambda: gh_port.issue_list("open"))
+            prs, pr_error = asked_prs.result()
+            issues, issue_error = asked_issues.result()
+    # 記録を読むとフォルダを移るので、gh が終わってから読む
+    data, data_error = _ask(lambda: _load_project(root))
     if data is None:
         return f"⚠ Beacon の記録を読めず、PR と Issue の見落としを確認できませんでした: {data_error}"
     sections = pr_sections(data, prs)
     if issues is not None:
         sections.append(issue_section(data, issues))
     for what, why in (("PR", pr_error), ("Issue", issue_error)):
-        if why and not _not_github(why):
+        if why:
             sections.append([f"⚠ GitHub の {what} を確認できませんでした (見落としが無いとは限りません): {why}"])
     return "\n\n".join("\n".join(lines) for lines in sections if lines)
 

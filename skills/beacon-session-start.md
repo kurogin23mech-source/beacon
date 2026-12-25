@@ -291,6 +291,7 @@ python3 "$(beacon _install-root)/scripts/session-start-github.py"
 - `未記録のPR:` — GitHub で開いているのに、Beacon に記録が無い PR
 - `クローズ/マージ済みPR（beacon未更新）:` — GitHub では終わっているのに、Beacon では途中のままの PR
 - `レビュー待ちのPR:` — この節が出たら、Step 3 出力の後に `/review <pr_number>` を即時起動する（beacon trigger より優先）
+- `レビュー待ちの記録（GitHub での状態は未確認）:` — 別リポジトリの PR か、GitHub に聞けなかったもの。`/review` は即時起動せず、まだ開いているかをユーザーに確かめる
 - `未インポートのIssue:` — まだ取り込んでいない Issue
 - `⚠ … 確認できませんでした` — GitHub に聞けなかった。**「見落としは無い」とは言わず、この行を転記する**
 
