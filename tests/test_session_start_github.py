@@ -133,7 +133,7 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "sub").mkdir()
     monkeypatch.chdir(tmp_path / "sub")
     monkeypatch.setattr(mod, "_find_root", lambda: str(tmp_path))
-    monkeypatch.setattr(mod, "_load_project", lambda _root: _data())
+    monkeypatch.setattr(mod, "_load_project", lambda: _data())
     monkeypatch.setattr(mod, "_remote_urls", lambda: ["https://github.com/o/r"])
     monkeypatch.setattr(mod.gh_port, "pr_list_all", lambda: [])
     monkeypatch.setattr(mod.gh_port, "issue_list", lambda _state: [])
@@ -177,7 +177,7 @@ def test_github_is_not_asked_where_it_is_not_used(project, capsys, urls):
     mod.main()
     assert capsys.readouterr().out == ""
     # 記録で分かるレビュー待ちは、それでも出す
-    project.setattr(mod, "_load_project", lambda _root: _data(_entry("e-1", 1)))
+    project.setattr(mod, "_load_project", lambda: _data(_entry("e-1", 1)))
     mod.main()
     out = capsys.readouterr().out
     assert "[e-1]" in out and "確認していません" in out
@@ -193,12 +193,29 @@ def test_a_host_we_cannot_rule_out_is_asked_and_its_failure_is_said(project, cap
     assert "確認できませんでした" in capsys.readouterr().out
 
 
-def test_gh_runs_where_the_script_was_called(project, capsys, tmp_path):
-    """Beacon のルートの下に別のリポジトリがある配置で、ルートのほうを見に行かない。"""
+def test_gh_runs_at_the_project_root_like_the_commands_it_suggests(project, capsys, tmp_path):
+    """beacon issue import などはルートで動く。別のフォルダのリポジトリの番号を案内しない。"""
     seen = []
     project.setattr(mod.gh_port, "pr_list_all", lambda: seen.append(os.getcwd()) or [])
     mod.main()
-    assert seen == [str(tmp_path / "sub")]
+    assert seen == [str(tmp_path)]
+
+
+def test_every_sync_kind_has_a_decided_treatment():
+    assert mod.HANDLED_KINDS == set(mod.core.PR_SYNC_ACTION_KINDS) - {"duplicate"}
+
+
+def test_a_renamed_repository_does_not_invite_a_second_record():
+    text = _text(_data(_entry("e-1", 1, repo="o/old-name")), [_pr(1)])
+    assert "[e-1]" in text and "改名" in text and "beacon pr add" not in text
+
+
+def test_repository_names_ignore_case_everywhere():
+    import cmd_pr
+    assert mod.core.same_repo("O/R", "o/r") and not mod.core.same_repo("", "")
+    assert cmd_pr._classify_repo_match("O/R", "o/r") == cmd_pr.REPO_SAME
+    plan = mod.core.plan_pr_sync(_data(_entry("e-1", 7, repo="O/R"), _entry("e-2", 7)), [_pr(7, "MERGED")])
+    assert "duplicate" in {a["action"] for a in plan} and "merge" not in {a["action"] for a in plan}
 
 
 @pytest.mark.parametrize("path", ["skills/beacon-session-start.md", "shared/skills/beacon-session-start/SKILL.md"])

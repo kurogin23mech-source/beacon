@@ -2918,6 +2918,21 @@ def extract_pr_repo_from_url(url: str) -> str:
     return candidate
 
 
+def same_repo(a: str, b: str) -> bool:
+    """``owner/repo`` が同じリポジトリを指すか。GitHub は大文字と小文字を区別しない。
+
+    **リポジトリの一致はすべてここで決める。** 登録時の二重の検出と突合で規則が違うと、``O/R`` と ``o/r`` が
+    片方では同じ、もう片方では別になる。空 (= 分からない) どうしは同じとは言わない。"""
+    return bool(a and b) and a.lower() == b.lower()
+
+
+def pr_fetched_floor(gh_prs: list) -> int | None:
+    """取得した一覧の最小の PR 番号 (``plan_pr_sync`` の ``fetched_floor`` に渡す)。これより古い記録は
+    「GitHub に無い」ではなく「照合した範囲の外」— 混ぜると偽警報になる (ms-166 e-6871)。"""
+    return min((row["number"] for row in gh_prs or []
+                if isinstance(row, dict) and isinstance(row.get("number"), int)), default=None)
+
+
 def recorded_pr_repo(entry: dict) -> str:
     """この PR 記録が指すリポジトリ (``owner/repo``)。分からなければ空文字。
 
@@ -3164,8 +3179,7 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
         gh_by_number[num] = ((row.get("state") or "").upper(), row.get("url") or "")
 
     # 取得した一覧がどのリポジトリのものか (URL が無い一覧なら空 = 分からない)
-    gh_repos = {extract_pr_repo_from_url(url).lower()
-                for _state, url in gh_by_number.values()} - {""}
+    gh_repos = {extract_pr_repo_from_url(url) for _state, url in gh_by_number.values()} - {""}
 
     actions: list = []
     # 同じ PR が 2 つ以上の記録に入っている状態を検出するための台帳。
@@ -3205,7 +3219,7 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                 needs_repair = (not isinstance(meta.get("pr_number"), int)
                                 or _extract_pr_number_from_url(raw_url) is None)
                 seen_numbers.setdefault(pr_num, {}).setdefault(
-                    recorded_pr_repo(e), []).append(e.get("id", ""))
+                    recorded_pr_repo(e).lower(), []).append(e.get("id", ""))
                 gh_row = gh_by_number.get(pr_num)
                 gh_state, gh_url = gh_row if gh_row else ("", "")
                 # **別リポジトリの同じ番号の PR の状態を当てない** (PR #862 の独立 AX レビュー)。
@@ -3213,7 +3227,8 @@ def plan_pr_sync(data: dict, gh_prs: list, *, fetched_floor: int | None = None) 
                 # 記録まで done に進む。URL も当てない (下の canonical に混ぜない)。
                 # どちらかのリポジトリが分からないときは、従来どおり番号で合わせる。
                 _rec_repo = recorded_pr_repo(e)
-                _other_repo = bool(_rec_repo and gh_repos and _rec_repo.lower() not in gh_repos)
+                _other_repo = bool(_rec_repo and gh_repos
+                                   and not any(same_repo(_rec_repo, r) for r in gh_repos))
                 if _other_repo:
                     gh_state = gh_url = ""
                 # canonical が未判明なら GitHub が言う URL を採る (推測ではなく実値)。
@@ -3410,7 +3425,8 @@ def apply_pr_sync(data: dict, actions: list) -> dict:
                 raise ValueError(
                     f"apply_pr_sync が知らない action 種別: {a!r} "
                     f"(entry {eid})。PR_SYNC_ACTION_KINDS に足したら、"
-                    f"apply_pr_sync と cmd_pr._print_pr_sync_plan の両方を更新してください")
+                    f"apply_pr_sync と cmd_pr._print_pr_sync_plan と "
+                    f"scripts/session-start-github.py の pr_sections を更新してください")
         except ValueError as e:
             summary["errors"].append({"entry_id": eid, "error": str(e)})
     return summary

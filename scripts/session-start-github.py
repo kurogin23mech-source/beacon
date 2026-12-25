@@ -12,8 +12,8 @@ Output contract (読み取り専用。常に exit 0):
   * どちらも無ければ何も print しない (= 確かめたうえで、見落としが無い)。
   * GitHub に聞かずに済ませるのは、git の remote が無いか、remote がすべて GitHub 以外の
     サービスだと URL で分かるときだけ。PR の記録があるプロジェクトなら、聞いていないことも 1 行出す。
-  * git と gh は呼ばれたフォルダで動かす。Beacon のルートへ移るのは記録を読むときだけ
-    (ルートの下に別のリポジトリを置く配置があるため)。
+  * git と gh は Beacon のルートで動かす。案内する beacon のコマンドもルートへ移ってから動くので、
+    呼ばれたフォルダのリポジトリを見ると、別のリポジトリの番号を案内することになる。
 
 Call sites:
   * /beacon-session-start Skill (Step 1g)
@@ -44,6 +44,9 @@ _IDS_SHOWN = 5
 # 変えるときは手順書も変える (一致は試験が確かめる)
 WAITING_HEADING = "レビュー待ちのPR:"
 UNCHECKED_HEADING = "レビュー待ちの記録（GitHub での状態は未確認）:"
+#: pr_sections が扱いを決めている突合の種別。core.PR_SYNC_ACTION_KINDS に足したら、扱いを決めてここにも足す
+HANDLED_KINDS = frozenset({"merge", "close", "skip", "unreadable", "unmatched", "out_of_window", "other_repo",
+                           "blocked_by_duplicate", "duplicate_human_decided"})
 #: GitHub ではないと言い切れるホスト。SSH の別名や自社の GitHub はここに無いので、黙らずに理由を出す
 _OTHER_FORGES = frozenset({"gitlab.com", "bitbucket.org", "codeberg.org", "dev.azure.com", "ssh.dev.azure.com"})
 _HOST_RE = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)", re.IGNORECASE)
@@ -54,9 +57,8 @@ def _find_root() -> str:
     return subprocess.run(["beacon-find-root"], capture_output=True, text=True, timeout=10).stdout.strip()
 
 
-def _load_project(root: str) -> dict:
+def _load_project() -> dict:
     from commands_shared import load_project_unsafe
-    os.chdir(root)
     return load_project_unsafe()
 
 
@@ -94,13 +96,18 @@ def pr_sections(data: dict, prs: list | None) -> list:
     ``core.plan_pr_sync`` の答えを使う。ここで判定し直すと、案内する ``beacon pr sync`` が実際に
     動かすものと食い違う。"""
     rows = {pr.get("number"): pr for pr in prs or []}
-    plan = {a["entry_id"]: a for a in core.plan_pr_sync(data, prs or [], fetched_floor=min(rows, default=None))
+    plan = {a["entry_id"]: a for a in core.plan_pr_sync(data, prs or [], fetched_floor=core.pr_fetched_floor(prs))
             if a["action"] != "duplicate"}
+    if unknown := {a["action"] for a in plan.values()} - HANDLED_KINDS:
+        raise ValueError(f"知らない突合の種別です: {sorted(unknown)}")
     recorded = {a["pr_number"] for a in plan.values() if a["action"] != "other_repo"}
+    # リポジトリを改名すると、古い名前の記録は別リポジトリに見える。二重に登録させない
+    elsewhere = {a["pr_number"]: a["entry_id"] for a in plan.values() if a["action"] == "other_repo"}
 
     unrecorded = [
         f"  - PR#{pr['number']}: {pr.get('title')} (author: {(pr.get('author') or {}).get('login') or '?'}) "
-        f"→ beacon pr add {pr.get('url')} で記録できます"
+        + (f"→ 同じ番号の記録 [{elsewhere[pr['number']]}] が別のリポジトリ名であります。改名した同じ PR なら、記録は要りません"
+           if pr["number"] in elsewhere else f"→ beacon pr add {pr.get('url')} で記録できます")
         for pr in prs or [] if pr.get("state") == "OPEN" and pr["number"] not in recorded]
     finished, waiting, unchecked, unsettled = [], [], [], []
     for e in _pr_entries(data):
@@ -157,6 +164,7 @@ def report() -> str:
     root = _find_root()
     if not root:
         return ""
+    os.chdir(root)
     prs = issues = None
     pr_error = issue_error = ""
     asked = _uses_github(_remote_urls())
@@ -166,8 +174,7 @@ def report() -> str:
             asked_issues = pool.submit(_ask, lambda: gh_port.issue_list("open"))
             prs, pr_error = asked_prs.result()
             issues, issue_error = asked_issues.result()
-    # 記録を読むとフォルダを移るので、gh が終わってから読む
-    data, data_error = _ask(lambda: _load_project(root))
+    data, data_error = _ask(_load_project)
     if data is None:
         return f"⚠ Beacon の記録を読めず、PR と Issue の見落としを確認できませんでした: {data_error}"
     sections = pr_sections(data, prs)
@@ -176,7 +183,7 @@ def report() -> str:
     if not asked and _pr_entries(data):
         # PR を記録しているのだから、GitHub を使うプロジェクトである。聞いていないことを黙らない
         sections.append(["⚠ GitHub の PR と Issue は確認していません (見落としが無いとは限りません): "
-                         "このフォルダに GitHub の remote がありません"])
+                         "プロジェクトのフォルダに GitHub の remote がありません"])
     for what, why in (("PR", pr_error), ("Issue", issue_error)):
         if why:
             sections.append([f"⚠ GitHub の {what} を確認できませんでした (見落としが無いとは限りません): {why}"])

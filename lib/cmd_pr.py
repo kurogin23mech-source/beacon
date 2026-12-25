@@ -471,7 +471,7 @@ def _classify_repo_match(recorded_repo: str, new_repo: str) -> str:
     """
     if not recorded_repo or not new_repo:
         return REPO_UNKNOWN
-    return REPO_SAME if recorded_repo == new_repo else REPO_DIFFERENT
+    return REPO_SAME if core.same_repo(recorded_repo, new_repo) else REPO_DIFFERENT
 
 
 def _entries_for_pr_identity(data: dict, pr_number: str, pr_repo: str) -> list:
@@ -1491,7 +1491,7 @@ def _print_pr_sync_plan(actions: list) -> None:
               "(取得件数を増やせば照合できます)")
     if other_repo:
         print(f"⚠ 別リポジトリの PR なので照合していない記録 ({len(other_repo)} 件) "
-              "— そのリポジトリのフォルダで打ち直すと照合できます:")
+              "— このプロジェクトのリポジトリしか見ていません。GitHub で状態を確かめてください:")
         _lines(other_repo,
                lambda a: f"  [{a['entry_id']}] PR#{a['pr_number']}: {a['reason']}")
     if blocked:
@@ -1591,11 +1591,7 @@ def cmd_pr_sync():
         return
 
     data = load_project()
-    # 取得できた最小 PR 番号を渡す。これより古い記録は「GitHub に無い」ではなく
-    # 「照合した範囲の外」— 混ぜると偽警報になる (ms-166 e-6871)。
-    _nums = [r.get("number") for r in gh_prs if isinstance(r.get("number"), int)]
-    actions = core.plan_pr_sync(data, gh_prs,
-                                fetched_floor=(min(_nums) if _nums else None))
+    actions = core.plan_pr_sync(data, gh_prs, fetched_floor=core.pr_fetched_floor(gh_prs))
 
     # Sort actions so non-skip transitions surface first.
     actions_sorted = sorted(
