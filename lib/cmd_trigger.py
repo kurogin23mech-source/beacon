@@ -819,16 +819,11 @@ def _auto_fire_pr_open_review_triggers_for_open_prs() -> None:
     if not shutil.which("gh"):
         return
     try:
-        import subprocess
-        r = subprocess.run(
-            # ms-119 e-6859: headRefOid も聞く。同じ 1 リクエストなので追加費用は
-            # 無く、これで「いまの差分まで見たか」を促し側も判定できる。
-            ["gh", "pr", "list", "--state", "open", "--json",
-             "number,title,url,headRefOid"],
-            capture_output=True, text=True, timeout=15)
-        if r.returncode != 0 or not r.stdout.strip():
-            return
-        open_prs = json.loads(r.stdout)
+        # ms-119 e-6859: headRefOid も返る。これで「いまの差分まで見たか」を促し側も
+        # 判定できる。GraphQL が使えない環境 (クラウドの Claude Code) では port が
+        # REST に替える (e-7599)。
+        import gh_port
+        open_prs = gh_port.pr_list_open()
     except Exception:
         return None
     for pr in open_prs:

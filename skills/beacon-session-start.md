@@ -278,74 +278,25 @@ beacon doc list --scope spec --op <op-id> --json
 
 > SPEC 無し active MS の warning は Step 4 の `spec-needed-<ms-id>` トリガーが担う (MS 追加時 fire)。session-start 側で重ねてスキャンしない (= 重複表示を避ける)。
 
-## Step 1g: GitHub PR 自動検知（fail-safe）
+## Step 1g: GitHub の PR と Issue の見落とし検知（fail-safe）
 
-Bash ツールで **2つ並列に** 実行:
-
-```bash
-# 1. オープンPRの一覧（未記録PR検知に使用）
-gh pr list --json number,title,url,author,headRefName,state 2>/dev/null
-
-# 2. 全PR一覧（クローズ/マージ済み検知に使用）
-gh pr list --state all --json number,title,url,state,mergedAt 2>/dev/null
-```
-
-どちらも失敗した場合（gh未設定、リポジトリ外など）は無視してスキップする。
-
-取得できた場合、Step 1a または Step 2 の結果から beacon に記録済みの PR エントリ（`type == "pr"`）を収集し、以下の2つを照合する。
-
-### 未記録オープンPRの検知
-
-コマンド1の結果から、beacon に記録されていないオープンPRを特定する（URL照合）。
-
-**未記録PRがある場合**、Step 3 の出力に含める:
-```
-未記録のPR:
-  - PR#42: [title] (author: [login]) → beacon pr add で記録できます
-```
-
-### クローズ/マージ済みPRの検知（e-368）
-
-コマンド2の結果を使い、beacon に `status == "open"` または `status == "in_review"` で記録されているが、GitHub 上では `state == "CLOSED"` または `state == "MERGED"` になっているPRを特定する。
-
-beacon エントリの URL からPR番号を抽出し、コマンド2の結果と突き合わせる。
-
-**該当PRがある場合**、Step 3 の出力に含める:
-```
-クローズ/マージ済みPR（beacon未更新）:
-  - [e-xxx] PR#N: [title] — GitHub上では [closed / merged] → beacon pr close で更新できます
-```
-
-### レビュー待ちPRの検知
-
-beacon に `review_status == "pending"` または `review_status == "changes_requested"` の PR がある場合:
-```
-レビュー待ちのPR:
-  - [e-xxx] PR#N: [title] [in_review / review: pending]
-```
-→ この場合は Step 3 出力の後に `/review <pr_number>` を即時起動する（beacon trigger より優先）。
-
-この Step は **読み取り専用**。自動で `beacon pr add` や `beacon pr close` を実行してはならない。
-
-## Step 1h: GitHub Issue 自動検知（fail-safe）
-
-Step 1g と **並列に** Bash ツールで実行:
+Bash ツールで実行:
 
 ```bash
-beacon issue list --json 2>/dev/null
+python3 "$(beacon _install-root)/scripts/session-start-github.py"
 ```
 
-失敗した場合（gh未設定、リポジトリ外など）は無視してスキップする。
+出力が空なら見落としは無い。**空でなければ、Step 3 の出力にそのまま転記する。** 出る節は次の通りで、突き合わせと文面は script が所管する:
 
-結果が空でなければ、Step 3 の出力に含める:
-```
-未インポートのIssue:
-  - #42: [title] → beacon issue import 42 で取り込めます
-```
+- `未記録のPR:` — GitHub で開いているのに、Beacon に記録が無い PR
+- `クローズ/マージ済みPR（beacon未更新）:` — GitHub では終わっているのに、Beacon では途中のままの PR
+- `レビュー待ちのPR:` — この節が出たら、Step 3 出力の後に `/review <pr_number>` を即時起動する（beacon trigger より優先）
+- `未インポートのIssue:` — まだ取り込んでいない Issue
+- `⚠ … 確認できませんでした` — GitHub に聞けなかった。**「見落としは無い」とは言わず、この行を転記する**
 
-3件以上ある場合は先頭2件を表示し「他N件: beacon issue sync で一括インポート」と追記する。
+`gh pr list` や `gh issue list` を直接叩いて代わりにしない。クラウドの Claude Code では GitHub の GraphQL が使えず、必ず失敗する (script は REST に替えて聞く)。script が無い場合（古い版）は、確認していないことを 1 行伝えて先へ進む。
 
-この Step は **読み取り専用**。自動で `beacon issue import` や `beacon issue sync` を実行してはならない。
+この Step は **読み取り専用**。自動で `beacon pr add` / `beacon pr close` / `beacon pr sync` / `beacon issue import` / `beacon issue sync` を実行してはならない。
 
 ## Step 1i: beacon-bus channel install 検知（ms-54 e-1173）
 
@@ -609,6 +560,7 @@ python3 "$(beacon _install-root)/scripts/open-board.py" 2>/dev/null
 - `VIEWER_LAUNCH_FAILED=spawn (<理由>)`: `beacon view` を spawn できなかった (beacon 未検出等)。log が無いので理由を inline で運ぶ。
 - `VIEWER_LAUNCH_FAILED=exited-<rc> (log: <path>)`: 子プロセスが即終了した (起動失敗)。log path を添えて「盤の起動に失敗」と伝える。
 - `VIEWER_LAUNCH_UNCONFIRMED=alive (log: <path>)`: 生きているが待ち時間内に URL を確認できなかった。「起動したが URL 未確認」と伝える (成功と断定しない)。
+- `VIEWER_SKIPPED=cloud`: クラウドの Claude Code で動いているので、盤を開こうとしなかった (開いても見られる人がいない)。失敗ではないので、**何も表示しない**。
 - 何も出ない (marker 皆無): スクリプト自体が走らなかった (install-root 解決失敗 / python 不在 / 版ズレで script 不在)。best-effort、session-start を止めない。
 
 **cloud プロジェクトでもホスト型 Web UI (beacon-ai.dev) の自動オープンは行わない** (手動では従来どおり開ける。Go 同梱 + サーバ側統合が入るまでの暫定として、cloud の自動オープンは統合ビューワーに寄せている)。

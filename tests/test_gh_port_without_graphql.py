@@ -151,3 +151,68 @@ def test_run_stays_a_plain_pass_through(gh):
     argv = ["gh", "pr", "create", "--title", "t"]
     assert gh_port.SubprocessGhAdapter().run(argv).stderr == REFUSED
     assert asked == [argv]
+
+
+# --- 一覧と Issue (e-7599) -------------------------------------------------
+
+def _pr_row(n, **over):
+    return {"number": n, "title": f"t{n}", "html_url": f"https://github.com/o/r/pull/{n}", "state": "open",
+            "merged_at": None, "head": {"sha": SHA}, "user": {"login": "u"}, **over}
+
+
+def _issue_row(n, **over):
+    return {"number": n, "title": f"t{n}", "body": None, "html_url": f"https://github.com/o/r/issues/{n}",
+            "labels": [], "state": "open", **over}
+
+
+def test_pr_list_falls_back_to_rest(gh):
+    rows = [_pr_row(3), _pr_row(2, state="closed"), _pr_row(1, state="closed", merged_at="2026-01-01T00:00:00Z")]
+    asked = gh((1, "", REFUSED), (0, json.dumps(rows), ""))
+    got = gh_port.SubprocessGhAdapter().pr_list_all()
+    assert [(p["number"], p["state"]) for p in got] == [(3, "OPEN"), (2, "CLOSED"), (1, "MERGED")]
+    assert got[0]["headRefOid"] == SHA and got[0]["author"] == {"login": "u"}
+    assert set(got[0]) == set(gh_port.PR_LIST_FIELDS) == set(asked[0][-1].split(","))
+    assert asked[1] == ["gh", "api", "repos/{owner}/{repo}/pulls?state=all&per_page=100&page=1"]
+
+
+def test_open_pr_list_asks_only_for_open_ones(gh):
+    asked = gh((1, "", REFUSED), (0, "[]", ""))
+    assert gh_port.SubprocessGhAdapter().pr_list_open() == []
+    assert "state=open" in asked[1][-1] and asked[0][asked[0].index("--state") + 1] == "open"
+
+
+def test_rest_list_reads_every_page(gh):
+    asked = gh((1, "", REFUSED), (0, json.dumps([_pr_row(n) for n in range(150, 50, -1)]), ""),
+               (0, json.dumps([_pr_row(n) for n in range(50, 0, -1)]), ""))
+    assert len(gh_port.SubprocessGhAdapter().pr_list_all()) == 150
+    assert asked[2][-1].endswith("page=2") and len(asked) == 3
+
+
+def test_a_page_that_fails_fails_the_whole_list(gh):
+    """読めた分だけを返すと、欠けた PR が「GitHub に無い」に見える。"""
+    gh((1, "", REFUSED), (0, json.dumps([_pr_row(n) for n in range(100)]), ""), (1, "", "HTTP 502"))
+    with pytest.raises(RuntimeError, match="502"):
+        gh_port.SubprocessGhAdapter().pr_list_all()
+
+
+def test_issue_list_leaves_out_pull_requests(gh):
+    asked = gh((1, "", REFUSED), (0, json.dumps([_issue_row(5), _issue_row(4, pull_request={"url": "x"})]), ""))
+    got = gh_port.SubprocessGhAdapter().issue_list("open")
+    assert [i["number"] for i in got] == [5]
+    assert got[0]["state"] == "OPEN" and got[0]["body"] == ""
+    assert set(got[0]) == set(gh_port.ISSUE_FIELDS) == set(asked[0][-1].split(","))
+
+
+def test_issue_view_falls_back_to_rest(gh):
+    asked = gh((1, "", REFUSED), (0, json.dumps(_issue_row(5, state="closed")), ""))
+    assert gh_port.SubprocessGhAdapter().issue_view(5)["state"] == "CLOSED"
+    assert asked[1][-1] == "repos/{owner}/{repo}/issues/5"
+
+
+@pytest.mark.parametrize("call", [lambda a: a.pr_list_all(), lambda a: a.pr_list_open(),
+                                  lambda a: a.issue_list(), lambda a: a.issue_view(5)])
+def test_lists_do_not_retry_other_failures(gh, call):
+    asked = gh((1, "", "HTTP 401: Bad credentials"))
+    with pytest.raises(RuntimeError, match="401"):
+        call(gh_port.SubprocessGhAdapter())
+    assert len(asked) == 1

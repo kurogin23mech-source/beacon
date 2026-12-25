@@ -1545,18 +1545,18 @@ def _print_pr_sync_outcome(actions: list, summary: dict) -> None:
         _print_pr_sync_plan(actions)
 
 
-def _fetch_gh_pr_list_all() -> list:
-    """ms-61 / e-2005 — query `gh pr list --state all` and return a list
-    of dicts with at least `number`, `state`, `url`, `mergedAt`.
+def _fetch_gh_pr_list_all() -> tuple[list, str]:
+    """ms-61 / e-2005 — query `gh pr list --state all` and return
+    ``(rows, error)``; each row has at least `number`, `state`, `url`, `mergedAt`.
 
-    Returns [] if `gh` is unavailable, the repo isn't recognised, or the
-    output isn't parsable. Soft-fails so the caller can degrade gracefully.
+    Soft-fails so the caller can degrade gracefully, but keeps the reason
+    (e-7599): 「読めなかった」を「0 件だった」に畳まない。
     """
     try:
         rows = gh_port.pr_list_all()
-    except Exception:
-        return []
-    return rows if isinstance(rows, list) else []
+    except Exception as exc:
+        return [], " ".join(str(exc).split())[:200] or type(exc).__name__
+    return (rows, "") if isinstance(rows, list) else ([], "unexpected output from gh")
 
 def cmd_pr_sync():
     """ms-61 / e-2005 — sync beacon PR entries with GitHub state.
@@ -1572,10 +1572,10 @@ def cmd_pr_sync():
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     dry_run = os.environ.get("BEACON_DRY_RUN", "") == "1"
 
-    gh_prs = _fetch_gh_pr_list_all()
+    gh_prs, fetch_error = _fetch_gh_pr_list_all()
     if not gh_prs:
-        msg = ("Warning: could not fetch GitHub PR list "
-               "(gh not configured / outside repo / no PRs).")
+        msg = (f"Warning: could not fetch GitHub PR list: {fetch_error}" if fetch_error
+               else "Warning: GitHub has no PRs for this repository.")
         if json_mode:
             print(json.dumps({"actions": [], "summary": {
                 "merged": 0, "closed": 0, "skipped": 0, "errors": []

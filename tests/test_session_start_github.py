@@ -1,0 +1,156 @@
+"""scripts/session-start-github.py — PR と Issue の見落としを、黙らずに知らせる (ms-67 e-7599)。"""
+
+import importlib.util
+import os
+
+import pytest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SPEC = importlib.util.spec_from_file_location(
+    "ss_github", os.path.join(REPO, "scripts", "session-start-github.py"))
+mod = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(mod)
+
+
+def _entry(eid, number, status="in_review", review="pending", repo="o/r"):
+    url = f"https://github.com/{repo}/pull/{number}" if repo else str(number)
+    return {"id": eid, "type": "pr", "status": status, "description": f"d-{eid}",
+            "meta": {"url": url, "pr_number": number, "review_status": review}}
+
+
+def _data(*entries):
+    # PR の記録はタスクの下に入ることもある
+    return {"milestones": [{"id": "ms-1", "entries": [{"id": "e-0", "type": "task", "entries": list(entries)}]}]}
+
+
+def _pr(number, state="OPEN", repo="o/r"):
+    return {"number": number, "title": f"t{number}", "state": state, "author": {"login": "u"},
+            "url": f"https://github.com/{repo}/pull/{number}"}
+
+
+def _text(data, prs):
+    return "\n".join(line for section in mod.pr_sections(data, prs) for line in section)
+
+
+def test_unrecorded_open_pr():
+    text = _text(_data(_entry("e-1", 1, review="approved")), [_pr(1), _pr(2)])
+    assert "未記録のPR" in text and "PR#2" in text and "PR#1:" not in text
+
+
+def test_same_number_in_another_repository_is_not_recorded():
+    assert "未記録のPR" in _text(_data(_entry("e-1", 1, repo="o/other")), [_pr(1)])
+    assert "未記録のPR" not in _text(_data(_entry("e-1", 1, repo="")), [_pr(1)])
+
+
+def test_finished_on_github_is_reported_and_not_sent_to_review():
+    text = _text(_data(_entry("e-1", 1), _entry("e-2", 2), _entry("e-3", 3, status="done")),
+                 [_pr(1, "MERGED"), _pr(2, "CLOSED"), _pr(3, "MERGED")])
+    assert "[e-1]" in text and "merged" in text and "[e-2]" in text and "closed" in text
+    assert "e-3" not in text and "レビュー待ち" not in text
+
+
+def test_waiting_for_review_only_when_open_on_github():
+    broken = _entry("e-9", None)
+    data = _data(_entry("e-1", 1), _entry("e-2", 999), broken, _entry("e-3", 3, status="cancelled"))
+    text = _text(data, [_pr(1), _pr(3)])
+    assert "レビュー待ち" in text and "[e-1]" in text
+    assert not any(eid in text for eid in ("e-2", "e-9", "e-3"))
+
+
+def test_waiting_is_still_shown_when_github_could_not_be_asked():
+    text = _text(_data(_entry("e-1", 1), _entry("e-9", None)), None)
+    assert "[e-1]" in text and "e-9" not in text and "未記録" not in text
+
+
+def test_issues_are_capped():
+    data = {"milestones": [{"entries": [{"id": "e-1", "type": "task", "meta": {"issue_number": 1}}]}]}
+    lines = mod.issue_section(data, [{"number": n, "title": "x"} for n in range(1, 6)])
+    assert len(lines) == 4 and "#2" in lines[1] and "他2件" in lines[-1]
+    assert mod.issue_section(data, [{"number": 1, "title": "x"}]) == []
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    (tmp_path / ".beacon").mkdir()
+    (tmp_path / ".beacon" / "project.json").write_text("{}")
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    monkeypatch.setattr(mod, "_load_project", lambda: _data())
+    monkeypatch.setattr(mod, "_has_git_remote", lambda: True)
+    monkeypatch.setattr(mod.gh_port, "pr_list_all", lambda: [])
+    monkeypatch.setattr(mod.gh_port, "issue_list", lambda _state: [])
+    return monkeypatch
+
+
+def _raise(exc):
+    def fail(*_a):
+        raise exc
+    return fail
+
+
+def test_nothing_missed_prints_nothing(project, capsys):
+    assert mod.main() == 0 and capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("name,what", [("pr_list_all", "PR"), ("issue_list", "Issue")])
+def test_a_failure_is_said_not_hidden(project, capsys, name, what):
+    project.setattr(mod.gh_port, name, _raise(RuntimeError("HTTP 502\nsecond line")))
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert f"GitHub の {what} を確認できませんでした" in out and "HTTP 502 second line" in out
+
+
+def test_missing_gh_is_said(project, capsys):
+    project.setattr(mod.gh_port, "pr_list_all", _raise(FileNotFoundError("gh")))
+    mod.main()
+    assert "gh コマンドが見つかりません" in capsys.readouterr().out
+
+
+def test_unreadable_project_is_said(project, capsys):
+    project.setattr(mod, "_load_project", _raise(ValueError("boom")))
+    assert mod.main() == 0 and "boom" in capsys.readouterr().out
+
+
+def test_quiet_where_github_is_not_used(project, capsys):
+    why = "none of the git remotes configured for this repository point to a known GitHub host"
+    project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError(why)))
+    project.setattr(mod.gh_port, "issue_list", _raise(RuntimeError(why)))
+    mod.main()
+    assert capsys.readouterr().out == ""
+    project.setattr(mod, "_has_git_remote", lambda: False)
+    project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError("HTTP 502")))
+    mod.main()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("path", ["skills/beacon-session-start.md", "shared/skills/beacon-session-start/SKILL.md"])
+def test_skill_calls_the_script_and_never_gh_directly(path):
+    with open(os.path.join(REPO, path), encoding="utf-8") as f:
+        text = f.read()
+    assert "scripts/session-start-github.py" in text
+    assert "\ngh pr list" not in text and "\ngh issue list" not in text
+
+
+def test_review_nudges_read_open_prs_through_the_port(monkeypatch):
+    """促しの側も同じ port を通るので、GraphQL が使えない環境でも動く。"""
+    import cmd_trigger
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BEACON_TEST_MODE", raising=False)
+    monkeypatch.setattr(cmd_trigger.shutil, "which", lambda _name: "/usr/bin/gh")
+    monkeypatch.setattr(mod.gh_port, "pr_list_open", lambda: [{**_pr(7), "headRefOid": "a" * 40}])
+    monkeypatch.setattr(cmd_trigger, "_get_triggers_dir", lambda: "/nonexistent")
+    monkeypatch.setattr(cmd_trigger, "nudge_types_to_fire_for_pr", lambda *_a: [("ax", "AX")])
+    fired = []
+    monkeypatch.setattr(cmd_trigger, "_fire_review_due_for_pr",
+                        lambda tid, _label, num, *_a, pr_repo: fired.append((tid, num, pr_repo)))
+    cmd_trigger._auto_fire_pr_open_review_triggers_for_open_prs()
+    assert fired == [("ax", "7", "o/r")]
+
+
+@pytest.mark.parametrize("fetch,says", [(_raise(RuntimeError("HTTP 502")), "HTTP 502"), (lambda: [], "no PRs")])
+def test_pr_sync_tells_a_failure_from_an_empty_list(monkeypatch, capsys, fetch, says):
+    import cmd_pr
+    monkeypatch.delenv("BEACON_JSON", raising=False)
+    monkeypatch.setattr(mod.gh_port, "pr_list_all", fetch)
+    cmd_pr.cmd_pr_sync()
+    assert says in capsys.readouterr().err
