@@ -471,7 +471,7 @@ def _classify_repo_match(recorded_repo: str, new_repo: str) -> str:
     """
     if not recorded_repo or not new_repo:
         return REPO_UNKNOWN
-    return REPO_SAME if recorded_repo == new_repo else REPO_DIFFERENT
+    return REPO_SAME if core.same_repo(recorded_repo, new_repo) else REPO_DIFFERENT
 
 
 def _entries_for_pr_identity(data: dict, pr_number: str, pr_repo: str) -> list:
@@ -1441,6 +1441,7 @@ def _print_pr_sync_plan(actions: list) -> None:
     unreadable = by_kind.get("unreadable", [])
     unmatched = by_kind.get("unmatched", [])
     outside = by_kind.get("out_of_window", [])
+    other_repo = by_kind.get("other_repo", [])
     blocked = by_kind.get("blocked_by_duplicate", [])
     # 人が既に取り消し済みの二重登録 (ms-166 e-6941)。報告はするが「決める必要が
     # ある件数」には入れない — 混ぜると整理しても数字が減らず、何件残っているのかを
@@ -1459,7 +1460,7 @@ def _print_pr_sync_plan(actions: list) -> None:
             print(out)
 
     if not (moves or unreadable or unmatched or dups or repairs or blocked
-            or human_decided_dups):
+            or human_decided_dups or other_repo):
         tail = (f"、照合した範囲の外 {len(outside)} 件" if outside else "")
         print("beacon の PR 記録は GitHub と整合しています "
               f"(照合した記録 {len(actions or []) - len(outside)} 件、"
@@ -1488,6 +1489,11 @@ def _print_pr_sync_plan(actions: list) -> None:
         # 警告ではない (⚠ を付けない)。取得範囲を広げれば照合できる、ただの事実。
         print(f"照合した範囲の外にある記録: {len(outside)} 件 "
               "(取得件数を増やせば照合できます)")
+    if other_repo:
+        print(f"⚠ 別リポジトリの PR なので照合していない記録 ({len(other_repo)} 件) "
+              "— このプロジェクトのリポジトリしか見ていません。GitHub で状態を確かめてください:")
+        _lines(other_repo,
+               lambda a: f"  [{a['entry_id']}] PR#{a['pr_number']}: {a['reason']}")
     if blocked:
         print(f"⚠ 二重登録のため自動では動かさなかった記録 ({len(blocked)} 件) "
               "— 人が下した判断 (重複として捨てた等) を上書きしないため:")
@@ -1524,7 +1530,7 @@ def _print_pr_sync_outcome(actions: list, summary: dict) -> None:
     反転で実測した)。
     """
     unresolved = [a for a in actions
-                  if a.get("action") in ("unreadable", "unmatched",
+                  if a.get("action") in ("unreadable", "unmatched", "other_repo",
                                          "duplicate", "blocked_by_duplicate",
                                          "duplicate_human_decided")]
     if summary["merged"] == 0 and summary["closed"] == 0 and not unresolved:
@@ -1545,18 +1551,18 @@ def _print_pr_sync_outcome(actions: list, summary: dict) -> None:
         _print_pr_sync_plan(actions)
 
 
-def _fetch_gh_pr_list_all() -> list:
-    """ms-61 / e-2005 — query `gh pr list --state all` and return a list
-    of dicts with at least `number`, `state`, `url`, `mergedAt`.
+def _fetch_gh_pr_list_all() -> tuple[list, str]:
+    """ms-61 / e-2005 — query `gh pr list --state all` and return
+    ``(rows, error)``; each row has at least `number`, `state`, `url`, `mergedAt`.
 
-    Returns [] if `gh` is unavailable, the repo isn't recognised, or the
-    output isn't parsable. Soft-fails so the caller can degrade gracefully.
+    Soft-fails so the caller can degrade gracefully, but keeps the reason
+    (e-7599): 「読めなかった」を「0 件だった」に畳まない。
     """
     try:
         rows = gh_port.pr_list_all()
-    except Exception:
-        return []
-    return rows if isinstance(rows, list) else []
+    except Exception as exc:
+        return [], " ".join(str(exc).split())[:200] or type(exc).__name__
+    return (rows, "") if isinstance(rows, list) else ([], "unexpected output from gh")
 
 def cmd_pr_sync():
     """ms-61 / e-2005 — sync beacon PR entries with GitHub state.
@@ -1572,10 +1578,10 @@ def cmd_pr_sync():
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     dry_run = os.environ.get("BEACON_DRY_RUN", "") == "1"
 
-    gh_prs = _fetch_gh_pr_list_all()
+    gh_prs, fetch_error = _fetch_gh_pr_list_all()
     if not gh_prs:
-        msg = ("Warning: could not fetch GitHub PR list "
-               "(gh not configured / outside repo / no PRs).")
+        msg = (f"Warning: could not fetch GitHub PR list: {fetch_error}" if fetch_error
+               else "Warning: GitHub has no PRs for this repository.")
         if json_mode:
             print(json.dumps({"actions": [], "summary": {
                 "merged": 0, "closed": 0, "skipped": 0, "errors": []
@@ -1585,11 +1591,7 @@ def cmd_pr_sync():
         return
 
     data = load_project()
-    # 取得できた最小 PR 番号を渡す。これより古い記録は「GitHub に無い」ではなく
-    # 「照合した範囲の外」— 混ぜると偽警報になる (ms-166 e-6871)。
-    _nums = [r.get("number") for r in gh_prs if isinstance(r.get("number"), int)]
-    actions = core.plan_pr_sync(data, gh_prs,
-                                fetched_floor=(min(_nums) if _nums else None))
+    actions = core.plan_pr_sync(data, gh_prs, fetched_floor=core.pr_fetched_floor(gh_prs))
 
     # Sort actions so non-skip transitions surface first.
     actions_sorted = sorted(

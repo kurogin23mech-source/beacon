@@ -24,6 +24,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
@@ -231,6 +233,14 @@ def test_view_unconfirmed_when_alive_but_no_url(tmp_path, monkeypatch):
     assert not marker.startswith("VIEWER_URL")
 
 
+def test_cloud_container_does_not_try_to_open_a_board(monkeypatch, capsys):
+    """クラウドの Claude Code では盤を開いても見られないので、起動を試さない (e-7599)。"""
+    monkeypatch.setenv("CLAUDE_CODE_REMOTE", "true")
+    monkeypatch.setattr(BOARD, "launch_and_observe", lambda *_a: pytest.fail("起動を試した"))
+    assert BOARD.main() == 0
+    assert capsys.readouterr().out == "VIEWER_SKIPPED=cloud\n"
+
+
 def test_view_reports_spawn_failure_inline(tmp_path, monkeypatch, capsys):
     """Can't even spawn -> inline VIEWER_LAUNCH_FAILED=spawn, not silence.
 
@@ -244,6 +254,7 @@ def test_view_reports_spawn_failure_inline(tmp_path, monkeypatch, capsys):
         raise OSError("no such binary")
 
     monkeypatch.setattr(BOARD, "_spawn", _boom)
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
     rc = BOARD.main()
     assert rc == 0
     out = capsys.readouterr().out.strip()

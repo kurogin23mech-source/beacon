@@ -43,6 +43,8 @@ class GhAdapter(Protocol):
 
     def pr_list_all(self) -> list: ...
 
+    def pr_list_open(self) -> list: ...
+
     def run(self, argv: list) -> "subprocess.CompletedProcess": ...
 
 
@@ -53,8 +55,9 @@ class GhAdapter(Protocol):
 # なり、レビュー済みの PR も取り込めない。**断りの理由が GraphQL のときだけ**、同じことを
 # REST (``gh api``) で行う。ほかの失敗 (認証・権限・head が動いた等) は言い換えない。
 #
-# **REST に替わるのは、関門が要る ``pr_head`` と ``pr_merge`` の 2 つだけ。** ほかの gh の呼び出しは
-# (このポートの中も外も) 替わらず、断られたままになる。
+# **REST に替わるのは、関門が要る ``pr_head`` / ``pr_merge`` と、見落としの確認が要る一覧と Issue の
+# ``pr_list_all`` / ``pr_list_open`` / ``issue_list`` / ``issue_view`` (e-7599) だけ。** ほかの gh の呼び出し
+# (``pr_view``、``run`` で渡される ``gh pr create`` など) は替わらず、断られたままになる。
 
 # **「graphql」の語だけで見分けない。** gh は権限・SSO・回数制限の 403 にも、頼んだ先の URL
 # (https://api.github.com/graphql) を付けるので、別の理由の断りまで言い換えてしまう。
@@ -95,6 +98,60 @@ def _rest_pull(number: str, repo: str) -> str:
 PR_HEAD_FIELDS = ("headRefOid", "state", "url")
 
 
+#: REST の 1 ページの件数 (GitHub の上限)
+_REST_PAGE = 100
+
+
+def _rest_list(path: str, limit: int, keep=lambda row: True) -> list:
+    """いまの作業フォルダのリポジトリの一覧を、REST で新しい順に ``limit`` 件まで読む。
+
+    **途中のページで失敗したら、読めた分だけを返さずに失敗する。** 欠けた一覧を返すと、呼び手は
+    載っていないものを「GitHub に無い」と読む。``gh api --paginate`` に任せないのは、中継によっては
+    1 ページ目で黙って止まるため。"""
+    rows: list = []
+    page = 1
+    while len(rows) < limit:
+        sep = "&" if "?" in path else "?"
+        result = subprocess.run(
+            ["gh", "api", f"repos/{{owner}}/{{repo}}/{path}{sep}per_page={_REST_PAGE}&page={page}"],
+            capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or f"gh api {path} failed")
+        got = json.loads(result.stdout or "[]")
+        rows += [row for row in got if keep(row)]
+        if len(got) < _REST_PAGE:
+            break
+        page += 1
+    return rows[:limit]
+
+
+def _issue_from_rest(row: dict) -> dict:
+    return {"number": row.get("number"), "title": row.get("title") or "", "body": row.get("body") or "",
+            "url": row.get("html_url") or "", "labels": row.get("labels") or [],
+            "state": str(row.get("state") or "").upper()}
+
+
+def _pr_from_rest(row: dict) -> dict:
+    # 一覧の REST には merged が無い。取り込み済みかは merged_at で分かる
+    return {"number": row.get("number"), "title": row.get("title") or "", "url": row.get("html_url") or "",
+            "state": "MERGED" if row.get("merged_at") else str(row.get("state") or "").upper(),
+            "mergedAt": row.get("merged_at"),
+            "headRefOid": (row.get("head") or {}).get("sha") or "",
+            "author": {"login": (row.get("user") or {}).get("login") or ""}}
+
+
+#: Issue / PR の一覧が返す鍵。足すときは REST の組み立て (上の 2 つ) にも足す (一致は試験が確かめる)
+ISSUE_FIELDS = ("number", "title", "body", "url", "labels", "state")
+PR_LIST_FIELDS = ("number", "title", "url", "state", "mergedAt", "headRefOid", "author")
+_ISSUE_LIMIT = 200
+_OPEN_PR_LIMIT = 200
+# limit は 100 では足りない。突合の対象は beacon に記録された全 PR で、このリポジトリは既に 780 件を
+# 超えている。100 件 (= 最新のみ) だと窓の外になった記録が「GitHub に無い」と誤報される (実測 2026-10-07:
+# 562 件が偽警報、ms-166 e-6871)。窓が足りない場合の扱いは plan_pr_sync 側が fetched_floor で表現する
+# ので、ここは「十分広く取る」だけを担う。
+_ALL_PR_LIMIT = 1000
+
+
 class SubprocessGhAdapter:
     """Default adapter: shells out to the `gh` CLI. Moved verbatim from
     cmd_issue._gh_issue_fetch / _gh_issues_list (behavior unchanged)."""
@@ -102,19 +159,28 @@ class SubprocessGhAdapter:
     def issue_view(self, number: int) -> dict:
         result = subprocess.run(
             ["gh", "issue", "view", str(number),
-             "--json", "number,title,body,url,labels,state"],
+             "--json", ",".join(ISSUE_FIELDS)],
             capture_output=True, text=True,
         )
+        if _graphql_refused(result):
+            result = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{number}"],
+                                    capture_output=True, text=True, timeout=30)
+            if result.returncode == 0:
+                return _issue_from_rest(json.loads(result.stdout))
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or f"gh issue view {number} failed")
         return json.loads(result.stdout)
 
     def issue_list(self, state: str = "open") -> list:
         result = subprocess.run(
-            ["gh", "issue", "list", "--state", state, "--limit", "200",
-             "--json", "number,title,body,url,labels,state"],
+            ["gh", "issue", "list", "--state", state, "--limit", str(_ISSUE_LIMIT),
+             "--json", ",".join(ISSUE_FIELDS)],
             capture_output=True, text=True,
         )
+        if _graphql_refused(result):
+            # REST の Issue の一覧には PR も混ざる
+            return [_issue_from_rest(row) for row in _rest_list(
+                f"issues?state={state}", _ISSUE_LIMIT, keep=lambda row: not row.get("pull_request"))]
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "gh issue list failed")
         return json.loads(result.stdout)
@@ -186,16 +252,19 @@ class SubprocessGhAdapter:
         return "unknown", ""                                       # pragma: no cover - 上の輪が必ず返す
 
     def pr_list_all(self) -> list:
+        return self._pr_list("all", _ALL_PR_LIMIT)
+
+    def pr_list_open(self) -> list:
+        return self._pr_list("open", _OPEN_PR_LIMIT)
+
+    def _pr_list(self, state: str, limit: int) -> list:
         result = subprocess.run(
-            # limit は 100 では足りない。突合の対象は beacon に記録された全 PR で、
-            # このリポジトリは既に 780 件を超えている。100 件 (= 最新のみ) だと窓の外に
-            # なった記録が「GitHub に無い」と誤報される (実測 2026-10-07: 562 件が
-            # 偽警報、ms-166 e-6871)。窓が足りない場合の扱いは plan_pr_sync 側が
-            # fetched_floor で表現するので、ここは「十分広く取る」だけを担う。
-            ["gh", "pr", "list", "--state", "all", "--limit", "1000",
-             "--json", "number,state,url,mergedAt,title"],
-            capture_output=True, text=True, timeout=15,
+            ["gh", "pr", "list", "--state", state, "--limit", str(limit),
+             "--json", ",".join(PR_LIST_FIELDS)],
+            capture_output=True, text=True, timeout=30,
         )
+        if _graphql_refused(result):
+            return [_pr_from_rest(row) for row in _rest_list(f"pulls?state={state}", limit)]
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "gh pr list failed")
         return json.loads(result.stdout or "[]")
@@ -262,8 +331,13 @@ def pr_merge(number: str, repo: str, sha: str) -> subprocess.CompletedProcess:
 
 
 def pr_list_all() -> list:
-    """List all PRs (number/state/url/mergedAt/title). Returns list, raises on failure."""
+    """List all PRs (the keys are PR_LIST_FIELDS). Returns list, raises on failure."""
     return _adapter.pr_list_all()
+
+
+def pr_list_open() -> list:
+    """List OPEN PRs (the keys are PR_LIST_FIELDS). Returns list, raises on failure."""
+    return _adapter.pr_list_open()
 
 
 def run(argv: list) -> subprocess.CompletedProcess:

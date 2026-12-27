@@ -35,6 +35,10 @@ Contract of THIS launcher (only):
       * ``VIEWER_LAUNCH_FAILED=exited-<rc> (log: <path>)`` — child died at start
       * ``VIEWER_LAUNCH_UNCONFIRMED=alive (log: <path>)``  — alive but no URL
         seen within the wait
+      * ``VIEWER_SKIPPED=cloud``                      — not attempted: this is a
+        Claude Code cloud container, where nobody can open a localhost board
+        (e-7599). This is about where we RUN, not how the project is backed — a
+        cloud project on the user's own machine still opens the board.
 
     The launcher always prints exactly one marker (it does not fall silent).
     True silence therefore means the *script itself* never ran (install-root
@@ -218,7 +222,14 @@ def launch_and_observe(
     return f"VIEWER_LAUNCH_UNCONFIRMED=alive (log: {log_path})"
 
 
+def _in_cloud_container() -> bool:
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+
+
 def main() -> int:
+    if _in_cloud_container():
+        print("VIEWER_SKIPPED=cloud")
+        return 0
     marker = launch_and_observe(_beacon_bin(), _log_path())
     if marker:
         print(marker)
