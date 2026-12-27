@@ -163,10 +163,10 @@ class TestThePrContractGuardActuallyFails:
         before = fronts["beacon_cli/dispatch.py"]
         fronts["beacon_cli/dispatch.py"] = before.replace(
             '            root, "pr_merge",\n'
-            '            {"BEACON_ENTRY_ID": args.entry_id, "BEACON_JSON": json_env},',
+            '            {"BEACON_ENTRY_ID": args.entry_id, "BEACON_JSON": json_env,',
             '            root, "pr_merge",\n'
             '            {"BEACON_ENTRY_ID": args.entry_id, '
-            '"BEACON_RATIONALE": args.rationale or "", "BEACON_JSON": json_env},', 1)
+            '"BEACON_RATIONALE": args.rationale or "", "BEACON_JSON": json_env,', 1)
         assert fronts["beacon_cli/dispatch.py"] != before, (
             "変異が当たっていない (dispatch.py の pr_merge 起動の書き方が変わったなら"
             "この変異も直すこと)")
