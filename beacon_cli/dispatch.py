@@ -2205,6 +2205,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pr_merge = pr_sub.add_parser("merge", add_help=False)
     p_pr_merge.add_argument("entry_id", nargs="?", default="")
+    p_pr_merge.add_argument("--skip-reviews", dest="skip_reviews", default="")
     p_pr_merge.add_argument("--json", action="store_true")
 
     # ---- issue import / sync / list ----
@@ -4772,11 +4773,12 @@ def _handle_pr(root: Path, args: argparse.Namespace) -> int:
         return 0
     if cmd == "merge":
         if not args.entry_id:
-            print("Usage: beacon pr merge <entry-id> [--json]")
+            print("Usage: beacon pr merge <entry-id> [--skip-reviews \"理由\"] [--json]")
             return 1
         return _run_commands_py(
             root, "pr_merge",
-            {"BEACON_ENTRY_ID": args.entry_id, "BEACON_JSON": json_env},
+            {"BEACON_ENTRY_ID": args.entry_id, "BEACON_JSON": json_env,
+             "BEACON_SKIP_REVIEWS_REASON": args.skip_reviews},
         )
     print(f"Unknown pr subcommand: {cmd}")
     return 1

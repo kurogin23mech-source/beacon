@@ -14,6 +14,7 @@ import urllib.parse
 from typing import Optional, Tuple
 
 from store import get_store
+import gh_port  # ms-142 e-5527: gh の呼び出しは port を通す
 import core
 import transition_approval as _ta  # ms-119 e-3912: 目的達成レビュー primitive
 import work_model  # ms-109 e-3559: 職種非依存の Target 正準ラベルアクセサ
@@ -507,6 +508,9 @@ from commands_shared import (  # noqa: F401
     is_commit_sha_shaped,
     resolve_full_commit_sha,
     review_blocking_types,
+    REVIEW_GATE_SCRIPT,
+    post_review_gate_mark,
+    review_gate_ci_description,
     # ms-119 e-6859 (独立保守性レビュー): 文面は純粋な builder に切り出す。
     format_review_sha_unpinned_warning,
     decide_review_done_report,
@@ -2113,6 +2117,10 @@ def _resolve_move_range(*, pr: str = "", pr_repo: str = "",
         if pr_repo:
             argv += ["--repo", pr_repo]
         ok, out = _git_ok(argv)
+        if not ok:
+            # GraphQL が使えない環境 (クラウドの Claude Code) では REST で読む
+            ok, out = _git_ok(["gh", "api", f"repos/{pr_repo or '{owner}/{repo}'}/pulls/{pr}", "--jq",
+                               "{baseRefOid: .base.sha, headRefOid: .head.sha}"])
         if ok:
             try:
                 payload = json.loads(out or "{}")
@@ -2269,13 +2277,9 @@ def _resolve_review_pr_repo(explicit: str, gaps: list) -> str:
             sys.exit(1)
         return explicit
     try:
-        proc = subprocess.run(
-            ["gh", "repo", "view", "--json", "nameWithOwner",
-             "-q", ".nameWithOwner"],
-            capture_output=True, text=True)
-    except OSError:
-        proc = None
-    resolved = (proc.stdout.strip() if proc and proc.returncode == 0 else "")
+        resolved = gh_port.repo_slug()
+    except (OSError, subprocess.SubprocessError):
+        resolved = ""
     if resolved and core.is_repo_slug(resolved):
         return resolved
     gaps.append("レビュー対象 PR のリポジトリを特定できませんでした "
@@ -4323,9 +4327,7 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
               "この PR がゲート必須なら push 済の head に対して "
               "BEACON_REVIEW_GATE_CI=1 を付けて再実行してください)", file=sys.stderr)
         return False
-    script = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "scripts", "review-gate-ci.py")
+    script = REVIEW_GATE_SCRIPT
 
     reviewed_sha = str(reviewed_sha or "").strip()
     if not reviewed_sha:
@@ -4388,44 +4390,13 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
             file=sys.stderr)
         return False
 
-    try:
-        r = subprocess.run(["python3", script, "set", "--state", "success",
-                            "--sha", reviewed_sha, "--pr", pr_number,
-                            "--desc", _desc],
-                           capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"  ⚠ ゲートの印を押せませんでした ({e})。手で押す: {_manual}",
+    error = post_review_gate_mark(pr_number, pr_repo, reviewed_sha, _desc)
+    if error:
+        print(f"  ⚠ ゲートの印を押せませんでした ({error})。手で押す: {_manual}",
               file=sys.stderr)
-        return False
-    if r.returncode != 0:
-        detail = (r.stderr or r.stdout or "").strip().splitlines()
-        print(f"  ⚠ ゲートの印を押せませんでした "
-              f"({detail[-1] if detail else f'exit {r.returncode}'})。"
-              f"手で押す: {_manual}", file=sys.stderr)
         return False
     print(f"  ✓ ゲートの印を success に押しました ({reviewed_sha[:12]}: {_desc})")
     return True
-
-
-def review_gate_ci_description(obligations: dict) -> str:
-    """beacon-review-gate の success に添える説明文 (ms-119 e-7462)。純粋。
-
-    免除 (``review skip``) で通った種別があれば、それを **「人間の理由付き免除
-    (未実施)」** と名指す。GitHub の check の説明は PR の画面に出る唯一の文で、
-    ここが「記録済み」だけだと、免除で通った PR がレビュー済みに見える。
-    """
-    skipped = []
-    for s in obligations.get("skipped") or []:
-        name = s.get("review") if isinstance(s, dict) else s
-        if name and name not in skipped:
-            skipped.append(str(name))
-    done = [t for t in (obligations.get("satisfied") or []) if t not in skipped]
-    parts = []
-    if done:
-        parts.append("実施: " + ", ".join(done))
-    if skipped:
-        parts.append("人間の理由付き免除 (未実施): " + ", ".join(skipped))
-    return "独立レビュー " + (" / ".join(parts) if parts else "充足")
 
 
 def cmd_review_status():
@@ -8182,7 +8153,7 @@ def _help_registry():
         {"command": "beacon pr add <github-url>", "flags": ["-m <ms-id>", "--intent <text>", "--author <user>", "--json"], "description": "Record a PR entry"},
         {"command": "beacon pr approve <entry-id>", "flags": ["--rationale <text>", "--no-auto-done", "--json"], "description": "Approve a PR (auto-dones bound tasks at HIGH confidence; --no-auto-done to opt out)"},
         {"command": "beacon pr reject <entry-id>", "flags": [], "description": "Reject a PR"},
-        {"command": "beacon pr merge <entry-id>", "flags": [], "description": "レビューの関門と AI セッション禁止を確かめたあと、GitHub で PR を取り込み (gh pr merge --merge)、MERGED を確かめてから記録する (ms-119 e-7463)。取り込めない / 確かめられないときは記録を変えずに非 0。GitHub で既に取り込み済みなら記録だけ揃える"},
+        {"command": "beacon pr merge <entry-id>", "flags": ["--skip-reviews <理由>", "--json"], "description": "レビューの関門と AI セッション禁止を確かめたあと、GitHub で PR を取り込み (gh pr merge --merge)、MERGED を確かめてから記録する (ms-119 e-7463)。取り込めない / 確かめられないときは記録を変えずに非 0。GitHub で既に取り込み済みなら記録だけ揃える。--skip-reviews は、まだ要るレビューを人間の判断として理由付きで免除してから取り込む (AI セッションでは BEACON_REVIEW_SKIP_USER_OVERRIDE=1 も要る。e-7606)"},
         {"command": "beacon pr sync", "flags": ["--dry-run", "--json"], "description": "Align beacon PR entries with GitHub state (merged/closed) — ms-61 / e-2005"},
         {"command": "beacon retro", "flags": [], "description": "Start weekly retrospective (interactive)"},
         {"command": "beacon trigger check", "flags": [], "description": "Check pending triggers (JSON array)。**これは促し (トリガーファイルの有無) の面であって関門ではない** — 空配列は「関門が開いている」を意味しない (実施後にコミットを積むと促しは出ないが関門は閉じる)。PR の独立レビュー義務の確定判定は `beacon review status --pr <n>` を使う (ms-119 e-6859)"},
@@ -9928,7 +9899,11 @@ _DEFAULT_CLI_MAX_SECONDS = 60
 # Subcommands that wait for a person, so the default budget would kill them
 # mid-wait. ``auth_login`` waits up to ``auth.LOGIN_WAIT_SECONDS``; the budget
 # sits above that so login reports its own timeout message.
-_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360}
+#
+# The review-gate verbs can wait for GitHub Actions to post the mark
+# (``commands_shared.post_review_gate_mark``, up to 2 minutes).
+_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360, "review_done": 180, "review_skip": 180,
+                               "pr_merge": 300}
 
 
 def _install_wall_clock_timeout(cmd_name: str) -> None:

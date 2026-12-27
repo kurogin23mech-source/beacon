@@ -217,6 +217,21 @@ GitHub UI 経路の構造防御 (= repo admin 操作、別 task) は Settings > 
 
 詳細: CORE doc `0KqFUbmJ7V0lmJZcW230` (= PR の取り込み戦略: hash 保持と beacon entry 整合)。
 
+## 人に頼まれて取り込むとき (ms-67 e-7606)
+
+**取り込みとレビューの省略は、どちらも人の判断。** 会話で頼まれたときだけ実行し、言われていないことを推測で足さない。
+
+| 人が言ったこと | 実行するもの |
+|---|---|
+| 「取り込んで」 | `BEACON_PR_MERGE_USER_OVERRIDE=1 beacon pr merge <entry-id>` |
+| 「レビューは省略して取り込んで」 | `BEACON_PR_MERGE_USER_OVERRIDE=1 BEACON_REVIEW_SKIP_USER_OVERRIDE=1 beacon pr merge <entry-id> --skip-reviews "<人が言った理由。無ければ、言われた言葉と日付>"` |
+
+- 「取り込んで」とだけ言われ、レビューが済んでいなければ、省略してよいかを聞く。`BEACON_REVIEW_SKIP_USER_OVERRIDE=1` を自分の判断で付けない
+- どちらも、GitHub の必須チェック (`beacon-review-gate`) の印が付いていなければ、取り込む前に付ける。クラウドの Claude Code では GitHub Actions に頼むので、1〜2 分かかることがある
+- CI が終わっていない、または落ちているときは、先にそれを伝える
+
+クラウドの Claude Code でも `beacon pr create` は使える。ただし GitHub の GraphQL が使えないため、渡せるのは `--title` / `--body` / `--body-file` / `--base` / `--head` / `--repo` / `--draft` だけで、先にブランチを push しておく。
+
 ## Reviewer 任命動線 (= ms-80 e-1819)
 
 Step 6 で PR が作成された後、reviewer の任命を 1 度の対話で完結させる。1 名・複数名の両対応、Beacon DM 通知の有無を選択可能。

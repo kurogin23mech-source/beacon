@@ -360,7 +360,7 @@ def test_an_unresolvable_repository_is_disclosed_not_guessed(monkeypatch):
 
     class _Fail:
         returncode = 1
-        stdout = ""
+        stdout = stderr = ""
     monkeypatch.setattr(commands.subprocess, "run",
                         lambda *a, **k: _Fail())
     # sha の解決は決め打ち (主題はリポジトリの解決)。

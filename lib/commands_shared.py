@@ -4549,6 +4549,55 @@ def pr_review_obligations(pr_number: str, pr_repo: str = "", *,
     return out
 
 
+#: GitHub の必須チェックの名前と、その印を付けるスクリプト (ms-119 e-4073)
+REVIEW_GATE_CONTEXT = "beacon-review-gate"
+REVIEW_GATE_SCRIPT = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "scripts", "review-gate-ci.py")
+
+
+def post_review_gate_mark(pr_number: str, pr_repo: str, sha: str, description: str) -> str:
+    """関門の印を ``sha`` に success で付ける。付いたら ""、だめなら理由を返す。
+
+    **レビューが充足しているかは見ない** — 呼び手が ``pr_review_obligations`` で確かめてから呼ぶ。
+    直に付けられない環境では、スクリプトが GitHub Actions に頼んで付くまで待つ (e-7606)。
+    """
+    env = dict(os.environ)
+    if pr_repo:
+        env["GITHUB_REPOSITORY"] = pr_repo
+    try:
+        r = subprocess.run(["python3", REVIEW_GATE_SCRIPT, "set", "--state", "success",
+                            "--sha", sha, "--pr", pr_number, "--desc", description],
+                           capture_output=True, text=True, timeout=150, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    if r.returncode == 0:
+        return ""
+    detail = (r.stderr or r.stdout or "").strip().splitlines()
+    return detail[-1] if detail else f"exit {r.returncode}"
+
+
+def review_gate_ci_description(obligations: dict) -> str:
+    """beacon-review-gate の success に添える説明文 (ms-119 e-7462)。純粋。
+
+    免除 (``review skip``) で通った種別があれば、それを **「人間の理由付き免除
+    (未実施)」** と名指す。GitHub の check の説明は PR の画面に出る唯一の文で、
+    ここが「記録済み」だけだと、免除で通った PR がレビュー済みに見える。
+    """
+    skipped = []
+    for s in obligations.get("skipped") or []:
+        name = s.get("review") if isinstance(s, dict) else s
+        if name and name not in skipped:
+            skipped.append(str(name))
+    done = [t for t in (obligations.get("satisfied") or []) if t not in skipped]
+    parts = []
+    if done:
+        parts.append("実施: " + ", ".join(done))
+    if skipped:
+        parts.append("人間の理由付き免除 (未実施): " + ", ".join(skipped))
+    return "独立レビュー " + (" / ".join(parts) if parts else "充足")
+
+
 def review_blocking_types(ob: dict) -> list:
     """**実際に関門を止めている種別**。``passed`` なら必ず空 (ms-119 e-6859)。
 

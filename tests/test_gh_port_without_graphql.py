@@ -148,7 +148,7 @@ def test_merge_never_guesses_what_is_missing(gh, args):
 
 def test_run_stays_a_plain_pass_through(gh):
     asked = gh((1, "", REFUSED))
-    argv = ["gh", "pr", "create", "--title", "t"]
+    argv = ["gh", "pr", "edit", "7"]           # REST に替わるのは gh pr create だけ (test_cloud_pr_flow_e7606)
     assert gh_port.SubprocessGhAdapter().run(argv).stderr == REFUSED
     assert asked == [argv]
 
