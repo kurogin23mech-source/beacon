@@ -14,6 +14,7 @@ import urllib.parse
 from typing import Optional, Tuple
 
 from store import get_store
+import gh_port  # ms-142 e-5527: gh の呼び出しは port を通す
 import core
 import transition_approval as _ta  # ms-119 e-3912: 目的達成レビュー primitive
 import work_model  # ms-109 e-3559: 職種非依存の Target 正準ラベルアクセサ
@@ -507,6 +508,12 @@ from commands_shared import (  # noqa: F401
     is_commit_sha_shaped,
     resolve_full_commit_sha,
     review_blocking_types,
+    REVIEW_GATE_SCRIPT,
+    post_review_gate_mark,
+    review_gate_ci_description,
+    HUMAN_WAIVER_SIGNALS,
+    _review_skip_gate_record,
+    review_gate_mark_refusal,
     # ms-119 e-6859 (独立保守性レビュー): 文面は純粋な builder に切り出す。
     format_review_sha_unpinned_warning,
     decide_review_done_report,
@@ -2109,17 +2116,10 @@ def _resolve_move_range(*, pr: str = "", pr_repo: str = "",
     three_dot = False
     if pr:
         three_dot = True
-        argv = ["gh", "pr", "view", str(pr), "--json", "baseRefOid,headRefOid"]
-        if pr_repo:
-            argv += ["--repo", pr_repo]
-        ok, out = _git_ok(argv)
-        if ok:
-            try:
-                payload = json.loads(out or "{}")
-                base = str(payload.get("baseRefOid") or "")
-                head = str(payload.get("headRefOid") or "")
-            except BaseException:
-                base = head = ""
+        try:
+            base, head = gh_port.pr_base_head(str(pr), pr_repo)
+        except Exception:
+            base = head = ""
         # **差分を採ったのと同じ sha を基準にする** (独立 AX レビュー silent)。
         # 初版はここで引いた head をそのまま使っていたので、差分採取 (gh pr diff)
         # とこの問い合わせの間に push が入ると、**judge に渡る差分は古い head の
@@ -2269,13 +2269,9 @@ def _resolve_review_pr_repo(explicit: str, gaps: list) -> str:
             sys.exit(1)
         return explicit
     try:
-        proc = subprocess.run(
-            ["gh", "repo", "view", "--json", "nameWithOwner",
-             "-q", ".nameWithOwner"],
-            capture_output=True, text=True)
-    except OSError:
-        proc = None
-    resolved = (proc.stdout.strip() if proc and proc.returncode == 0 else "")
+        resolved = gh_port.repo_slug()
+    except (OSError, subprocess.SubprocessError):
+        resolved = ""
     if resolved and core.is_repo_slug(resolved):
         return resolved
     gaps.append("レビュー対象 PR のリポジトリを特定できませんでした "
@@ -4153,36 +4149,6 @@ def cmd_save():
 # resolve via commands.py's cmd_trigger re-import at top.
 # ---------------------------------------------------------------------------
 
-def _review_skip_gate_record() -> dict:
-    """Capture HOW a review skip passed the human-intent guard (ms-119 e-4124).
-
-    Mirrors _approval_gate_record (e-4006): the skip is meant to be a human's
-    deliberate waiver, but the env signal is a self-report — so record which
-    signal opened it (explicit user override vs human session) rather than
-    trusting it. An AI-recorded skip then leaves a grep-able footprint (an
-    ``ai-session-unguarded`` signal) instead of looking identical to a human's.
-    This is a DIFFERENT env var from the AI-ban / merge-override flags on
-    purpose: skipping a review is a distinct act from forcing a merge past one
-    that is still owed (BEACON_PR_REVIEW_OVERRIDE)."""
-    override = os.environ.get("BEACON_REVIEW_SKIP_USER_OVERRIDE", "") == "1"
-    _prov = None
-    if override:
-        signal = "user-override"
-    elif _session_kind_is_human():
-        # ms-119 e-7442: 申告だけなら human-session-unverified (人間の承認と
-        # 同形で残さない)。signal と材料は同じ測定から取る。
-        _prov = human_claim_provenance()
-        signal = _prov["signal"]
-    else:
-        signal = "ai-session-unguarded"
-    return {
-        "signal": signal,
-        "session_kind": (os.environ.get("BEACON_SESSION_KIND", "") or "").strip() or "unset",
-        # ms-119 e-7442: 申告以外の材料 (signal と同じ測定)。
-        **({k: v for k, v in _prov.items() if k != "signal"} if _prov else {}),
-    }
-
-
 def _fire_ax_review_due_trigger(pr_number: str, pr_title: str, pr_url: str,
                                 pr_repo: str = "") -> None:
     _fire_review_due_for_pr("ax", "AX (AI-Experience interface drift)",
@@ -4323,9 +4289,7 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
               "この PR がゲート必須なら push 済の head に対して "
               "BEACON_REVIEW_GATE_CI=1 を付けて再実行してください)", file=sys.stderr)
         return False
-    script = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "scripts", "review-gate-ci.py")
+    script = REVIEW_GATE_SCRIPT
 
     reviewed_sha = str(reviewed_sha or "").strip()
     if not reviewed_sha:
@@ -4357,6 +4321,10 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
     # 名乗ると、GitHub 側の監査で「レビューした」と「人間が理由付きで省いた」の
     # 区別が付かない。種別の内訳は関門と同じ導出 (_ob) から取る。
     _desc = review_gate_ci_description(_ob)
+    _refusal = review_gate_mark_refusal(_ob)
+    if _refusal:
+        print(f"  (ゲートの印は押していません: {_refusal})", file=sys.stderr)
+        return False
     # 手で押す案内にも同じ説明文を付ける (PR #853 独立 AX): --desc を付けずに
     # 案内すると、スクリプト既定の「記録済み」が付き、免除がレビュー済みに見える。
     _manual = (f"python3 {script} set --state success --sha {reviewed_sha} "
@@ -4388,44 +4356,13 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
             file=sys.stderr)
         return False
 
-    try:
-        r = subprocess.run(["python3", script, "set", "--state", "success",
-                            "--sha", reviewed_sha, "--pr", pr_number,
-                            "--desc", _desc],
-                           capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"  ⚠ ゲートの印を押せませんでした ({e})。手で押す: {_manual}",
+    error = post_review_gate_mark(pr_number, pr_repo, reviewed_sha, _desc)
+    if error:
+        print(f"  ⚠ ゲートの印を押せませんでした ({error})。手で押す: {_manual}",
               file=sys.stderr)
-        return False
-    if r.returncode != 0:
-        detail = (r.stderr or r.stdout or "").strip().splitlines()
-        print(f"  ⚠ ゲートの印を押せませんでした "
-              f"({detail[-1] if detail else f'exit {r.returncode}'})。"
-              f"手で押す: {_manual}", file=sys.stderr)
         return False
     print(f"  ✓ ゲートの印を success に押しました ({reviewed_sha[:12]}: {_desc})")
     return True
-
-
-def review_gate_ci_description(obligations: dict) -> str:
-    """beacon-review-gate の success に添える説明文 (ms-119 e-7462)。純粋。
-
-    免除 (``review skip``) で通った種別があれば、それを **「人間の理由付き免除
-    (未実施)」** と名指す。GitHub の check の説明は PR の画面に出る唯一の文で、
-    ここが「記録済み」だけだと、免除で通った PR がレビュー済みに見える。
-    """
-    skipped = []
-    for s in obligations.get("skipped") or []:
-        name = s.get("review") if isinstance(s, dict) else s
-        if name and name not in skipped:
-            skipped.append(str(name))
-    done = [t for t in (obligations.get("satisfied") or []) if t not in skipped]
-    parts = []
-    if done:
-        parts.append("実施: " + ", ".join(done))
-    if skipped:
-        parts.append("人間の理由付き免除 (未実施): " + ", ".join(skipped))
-    return "独立レビュー " + (" / ".join(parts) if parts else "充足")
 
 
 def cmd_review_status():
@@ -4690,7 +4627,7 @@ def cmd_review_skip():
         # (stdout / stderr のどちらに出しても Bash tool が流れを結合して JSON を
         # 壊すため。押さない形にすると「JSON で打つと黙って進まない」穴になる)。
         _push_refusal = ""
-        if gate["signal"] not in ("human-session", "user-override"):
+        if gate["signal"] not in HUMAN_WAIVER_SIGNALS:
             _push_refusal = (
                 "  (ゲートの印は押していません: 人間と申告していないセッションの"
                 "免除だからです (signal=ai-session-unguarded)。免除で GitHub の"
@@ -8182,7 +8119,7 @@ def _help_registry():
         {"command": "beacon pr add <github-url>", "flags": ["-m <ms-id>", "--intent <text>", "--author <user>", "--json"], "description": "Record a PR entry"},
         {"command": "beacon pr approve <entry-id>", "flags": ["--rationale <text>", "--no-auto-done", "--json"], "description": "Approve a PR (auto-dones bound tasks at HIGH confidence; --no-auto-done to opt out)"},
         {"command": "beacon pr reject <entry-id>", "flags": [], "description": "Reject a PR"},
-        {"command": "beacon pr merge <entry-id>", "flags": [], "description": "レビューの関門と AI セッション禁止を確かめたあと、GitHub で PR を取り込み (gh pr merge --merge)、MERGED を確かめてから記録する (ms-119 e-7463)。取り込めない / 確かめられないときは記録を変えずに非 0。GitHub で既に取り込み済みなら記録だけ揃える"},
+        {"command": "beacon pr merge <entry-id>", "flags": ["--skip-reviews <理由>", "--json"], "description": "レビューの関門と AI セッション禁止を確かめたあと、GitHub で PR を取り込み (gh pr merge --merge)、MERGED を確かめてから記録する (ms-119 e-7463)。取り込めない / 確かめられないときは記録を変えずに非 0。GitHub で既に取り込み済みなら記録だけ揃える。--skip-reviews は、まだ要るレビューを人間の判断として理由付きで免除してから取り込む (AI セッションでは BEACON_REVIEW_SKIP_USER_OVERRIDE=1 も要る。e-7606)"},
         {"command": "beacon pr sync", "flags": ["--dry-run", "--json"], "description": "Align beacon PR entries with GitHub state (merged/closed) — ms-61 / e-2005"},
         {"command": "beacon retro", "flags": [], "description": "Start weekly retrospective (interactive)"},
         {"command": "beacon trigger check", "flags": [], "description": "Check pending triggers (JSON array)。**これは促し (トリガーファイルの有無) の面であって関門ではない** — 空配列は「関門が開いている」を意味しない (実施後にコミットを積むと促しは出ないが関門は閉じる)。PR の独立レビュー義務の確定判定は `beacon review status --pr <n>` を使う (ms-119 e-6859)"},
@@ -9928,7 +9865,12 @@ _DEFAULT_CLI_MAX_SECONDS = 60
 # Subcommands that wait for a person, so the default budget would kill them
 # mid-wait. ``auth_login`` waits up to ``auth.LOGIN_WAIT_SECONDS``; the budget
 # sits above that so login reports its own timeout message.
-_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360}
+#
+# The review-gate verbs can wait for GitHub Actions to post the mark
+# (``commands_shared.REVIEW_GATE_MARK_TIMEOUT``); ``pr_create`` can make several
+# REST calls. tests/test_cloud_pr_flow_e7606.py checks the order of the limits.
+_CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360, "review_done": 180, "review_skip": 180,
+                               "pr_merge": 300, "pr_create": 180}
 
 
 def _install_wall_clock_timeout(cmd_name: str) -> None:

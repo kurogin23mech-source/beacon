@@ -29,6 +29,8 @@ Usage:
   review-gate-ci.py plan  [--pr N]                 # print the pending-status payload (pure)
   review-gate-ci.py set   --state <pending|success|failure> --sha <SHA> [--pr N] [--desc ...]
                                                     # post the commit status via gh (best-effort)
+                                                    # refused with 403 -> ask Actions to post it
+  review-gate-ci.py apply-request                  # Actions side of that ask (reads $GATE_REQUEST)
   review-gate-ci.py status [--branch main]         # report activation state (repo var + required check)
   review-gate-ci.py activate [--branch main] [--dry-run] [--enforce-admins] [--require-pr-reviews N]
                                                     # ms-160 e-5805: do the two repo-admin steps in one command
@@ -38,11 +40,14 @@ Usage:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+import gh_port  # noqa: E402
 import review_spine  # noqa: E402
 
 GATE_CONTEXT = "beacon-review-gate"
@@ -82,24 +87,106 @@ def status_payload(state, *, pr="", description=""):
     }
 
 
-def _post_status(sha, payload):
-    """Best-effort POST of the commit status via gh. Returns True on success,
-    False otherwise (never raises — a CI/local status flip must not break the
-    caller)."""
-    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+def _post_status(sha, payload, target_url=""):
+    """Best-effort POST of the commit status via gh. Returns "" on success, else
+    the reason (never raises — a CI/local status flip must not break the caller)."""
     # With GITHUB_REPOSITORY set (CI), address the repo explicitly; otherwise let
     # gh resolve {owner}/{repo} from the cwd remote (local `beacon review done`).
-    endpoint = (f"/repos/{repo}/statuses/{sha}" if repo
-                else f"repos/{{owner}}/{{repo}}/statuses/{sha}")
-    argv = ["gh", "api", "-X", "POST", endpoint]
+    argv = ["gh", "api", "-X", "POST", _api_path(f"/statuses/{sha}")]
     argv += ["-f", f"state={payload['state']}",
              "-f", f"context={payload['context']}",
              "-f", f"description={payload['description']}"]
+    if target_url:
+        argv += ["-f", f"target_url={target_url}"]
+    rc, out, err = _run_gh(argv)
+    return "" if rc == 0 else _one_line(err or out or f"gh exited {rc}")
+
+
+# --- 印を直に付けられない環境 (クラウドの Claude Code など、e-7606) --------
+#
+# クラウドの中継は commit status への書き込みを 403 で断るが、リポジトリへの合図
+# (repository_dispatch) は通す。そこで合図を送り、`.github/workflows/review-gate.yml` に
+# 代わりに付けてもらう。合図を送れるのはリポジトリに書き込める人だけで、その人は元から
+# 印を直に付けられる —— 新しい権限は増えない。だれの合図かは、印の行き先 (Actions の実行) に残る。
+
+DISPATCH_EVENT = "beacon-review-gate"
+_MARK_WAIT_SECONDS = 90
+_MARK_POLL_SECONDS = 3
+
+
+def _one_line(text):
+    return " ".join(str(text).split())[:300]
+
+
+def _request_mark(sha, payload):
+    """Actions に印を頼み、付くまで待つ。付いたら ""、だめなら理由を返す。"""
+    argv = ["gh", "api", "-X", "POST", _api_path("/dispatches"),
+            "-f", f"event_type={DISPATCH_EVENT}",
+            "-f", f"client_payload[pr]={payload['pr']}",
+            "-f", f"client_payload[sha]={sha}",
+            "-f", f"client_payload[description]={payload['description']}"]
+    rc, out, err = _run_gh(argv)
+    if rc != 0:
+        return f"Actions への合図も送れませんでした: {_one_line(err or out)}"
+    deadline = time.monotonic() + _MARK_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(_MARK_POLL_SECONDS)
+        if _mark_state(sha) == "success":
+            return ""
+    return (f"Actions に合図を送りましたが、{_MARK_WAIT_SECONDS} 秒待っても印が付きません。"
+            f"GitHub の Actions の画面で「Review gate」の実行を確かめてください。実行が無いか "
+            f"skipped なら、既定のブランチの review-gate.yml に apply-request が無いか、リポジトリの変数 "
+            f"BEACON_REVIEW_GATE_CI が 1 ではありません")
+
+
+def _mark_state(sha):
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return proc.returncode == 0
+        return gh_port.commit_status(os.environ.get("GITHUB_REPOSITORY", "").strip(), sha, GATE_CONTEXT)
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _not_reviewed(pr, sha):
+    """この版に印を付けてはいけない理由 (付けてよければ "")。手で ``set`` を打っても、
+    レビューが済んでいない PR を Actions 経由で緑にできないようにする。"""
+    import commands_shared  # 重いので、Actions に頼むときだけ読む
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or gh_port.repo_slug()
+    return commands_shared.review_gate_mark_refusal(
+        commands_shared.pr_review_obligations(pr, repo, head_sha=sha))
+
+
+def set_mark(state, sha, payload):
+    """印を付ける。``(付いたか, 経路, 付かなかった理由)`` を返す。"""
+    error = _post_status(sha, payload)
+    if not error:
+        return True, "direct", ""
+    # Actions の中から合図を送ると、自分をまた呼ぶだけになる
+    if state != "success" or "403" not in error or not payload["pr"] \
+            or os.environ.get("GITHUB_ACTIONS") == "true":
+        return False, "direct", error
+    error = _not_reviewed(payload["pr"], sha)
+    if error:
+        return False, "actions", error
+    error = _request_mark(sha, payload)
+    return not error, "actions", error
+
+
+def apply_request(request):
+    """合図を受けた Actions の側。頼まれた版が、いまの PR の先頭のときだけ印を付ける。
+    付けたら ""、だめなら理由を返す。"""
+    pr, sha = str(request.get("pr") or ""), str(request.get("sha") or "")
+    if not re.fullmatch(r"[0-9]+", pr) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return f"合図の形が違います (pr={pr[:20]!r}, sha={sha[:50]!r})"
+    rc, out, err = _run_gh(["gh", "api", _api_path(f"/pulls/{pr}")])
+    if rc != 0:
+        return f"PR #{pr} を読めませんでした: {_one_line(err)}"
+    pull = json.loads(out)
+    head = (pull.get("head") or {}).get("sha")
+    if pull.get("state") != "open" or head != sha:
+        return (f"PR #{pr} の先頭は {str(head)[:12]} ({pull.get('state')}) で、頼まれた {sha[:12]} と"
+                f"違います。レビューしていない版には印を付けません")
+    payload = status_payload("success", pr=pr, description=_one_line(request.get("description") or ""))
+    return _post_status(sha, payload, target_url=os.environ.get("GATE_RUN_URL", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +367,7 @@ def main(argv=None):
     p_set.add_argument("--sha", required=True)
     p_set.add_argument("--pr", default="")
     p_set.add_argument("--desc", default="")
+    sub.add_parser("apply-request")
     p_status = sub.add_parser("status")
     p_status.add_argument("--branch", default="main")
     p_activate = sub.add_parser("activate")
@@ -299,9 +387,16 @@ def main(argv=None):
         return 0
     if args.cmd == "set":
         payload = status_payload(args.state, pr=args.pr, description=args.desc)
-        ok = _post_status(args.sha, payload)
-        print(json.dumps({**payload, "posted": ok}, ensure_ascii=False))
+        ok, via, error = set_mark(args.state, args.sha, payload)
+        print(json.dumps({**payload, "posted": ok, "via": via}, ensure_ascii=False))
+        if error:
+            print(error, file=sys.stderr)
         return 0 if ok else 1
+    if args.cmd == "apply-request":
+        error = apply_request(json.loads(os.environ.get("GATE_REQUEST") or "{}"))
+        if error:
+            print(error, file=sys.stderr)
+        return 1 if error else 0
     if args.cmd == "status":
         print(json.dumps(gate_status(args.branch), ensure_ascii=False))
         return 0

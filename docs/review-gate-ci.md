@@ -88,6 +88,25 @@ Optional, for the local flow to flip the check green automatically: export
 (otherwise flip it manually with `scripts/review-gate-ci.py set --state success
 --sha <PR head sha>`).
 
+### Where commit statuses cannot be written (Claude Code on the web)
+
+Cloud sessions reach GitHub through a proxy that refuses writes to commit
+statuses (403). There, `review-gate-ci.py set --state success` sends a
+`repository_dispatch` (`beacon-review-gate`) instead, and the `apply-request` job
+in `review-gate.yml` posts the status — only if the requested sha is still the
+head of that open PR. The script then waits until the mark appears. It sends the
+event only when the reviews are recorded for that sha, or a human waived them for
+that sha.
+
+This adds no new authority: sending the event needs write access to the
+repository, which already allows posting the status directly. The status links to
+the Actions run, which shows who sent the event.
+
+`beacon pr merge` posts the mark itself when the reviews are recorded (or waived)
+but the check is still pending, so the *local environment variable*
+`BEACON_REVIEW_GATE_CI=1` is not needed there. The *repository variable* of the same
+name is still required: without it the workflow job is skipped.
+
 ## Deferred: LLM judge in CI (the "別の塊")
 
 Running the judge itself in CI (so a review happens even with no AI session

@@ -25,7 +25,6 @@ judge の読みは **渡された差分に対しては正しかった**。欠け
 (2) 注記が bundle の judge 向け参照に実際に載ること。
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -290,16 +289,7 @@ def test_note_uses_the_sha_the_diff_was_pinned_to(monkeypatch, repo):
     base, head = _base_head(path)
 
     # gh は「別の head」を返す (= 読んでいる間に push された状況)。
-    def fake_git_ok(argv):
-        if argv[:3] == ["gh", "pr", "view"]:
-            return True, json.dumps({"baseRefOid": base,
-                                     "headRefOid": "f" * 40})
-        return commands._git_ok(argv)
-
-    real = commands._git_ok
-    monkeypatch.setattr(commands, "_git_ok",
-                        lambda argv: fake_git_ok(argv) if argv[:3] == ["gh", "pr", "view"]
-                        else real(argv))
+    monkeypatch.setattr(commands.gh_port, "pr_base_head", lambda *a: (base, "f" * 40))
     gaps = []
     ref = commands._artifact_move_reference(pr="1", head_sha=head, gaps=gaps)
     # 注記は **渡された sha** を基準に組まれる (= 差分と同じものを見ている)。
@@ -318,11 +308,7 @@ def test_no_gap_when_the_two_shas_agree(monkeypatch, repo):
     git("mv", "tests/y.py", "y.py")
     git("commit", "-q", "-m", "move")
     base, head = _base_head(path)
-    real = commands._git_ok
-    monkeypatch.setattr(
-        commands, "_git_ok",
-        lambda argv: ((True, json.dumps({"baseRefOid": base, "headRefOid": head}))
-                      if argv[:3] == ["gh", "pr", "view"] else real(argv)))
+    monkeypatch.setattr(commands.gh_port, "pr_base_head", lambda *a: (base, head))
     gaps = []
     ref = commands._artifact_move_reference(pr="1", head_sha=head, gaps=gaps)
     assert ref is not None, ref
@@ -820,12 +806,7 @@ def test_pr_path_measures_against_the_fork_point_too(monkeypatch, repo):
     gh の baseRefOid は本流の **いまの先端** で、分岐点ではない。
     """
     _fork, mainline, feature = _diverged_with_independent_add(repo)
-    real = commands._git_ok
-    monkeypatch.setattr(
-        commands, "_git_ok",
-        lambda argv: ((True, json.dumps({"baseRefOid": mainline,
-                                         "headRefOid": feature}))
-                      if argv[:3] == ["gh", "pr", "view"] else real(argv)))
+    monkeypatch.setattr(commands.gh_port, "pr_base_head", lambda *a: (mainline, feature))
     gaps = []
     ref = commands._artifact_move_reference(pr="1", head_sha=feature, gaps=gaps)
     assert ref is not None and "tests/y.py" in ref["content"], (ref, gaps)
@@ -1042,10 +1023,9 @@ def test_an_unmeasurable_resolution_is_disclosed(monkeypatch, repo):
 
 def test_gh_failure_is_disclosed(monkeypatch, repo):
     """gh が落ちた PR で注記を黙って消さない。"""
-    real = commands._git_ok
-    monkeypatch.setattr(
-        commands, "_git_ok",
-        lambda argv: (False, "") if argv[:3] == ["gh", "pr", "view"] else real(argv))
+    def boom(*_a):
+        raise RuntimeError("HTTP 401")
+    monkeypatch.setattr(commands.gh_port, "pr_base_head", boom)
     gaps = []
     assert commands._artifact_move_reference(pr="1", head_sha="", gaps=gaps) is None
     assert any("gh から解決できません" in g for g in gaps), gaps

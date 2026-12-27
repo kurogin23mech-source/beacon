@@ -40,6 +40,9 @@ class FakeGhHead:
         return {"headRefOid": sha, "state": self.state,
                 "url": f"https://github.com/{repo or 'o/r'}/pull/{ref}"}
 
+    def repo_slug(self) -> str:
+        return ""                    # いまの作業フォルダのリポジトリは「分からない」
+
     # 他の port 動詞は試験で使わない。呼ばれたら黙らずに落とす。
     def __getattr__(self, name):
         raise AttributeError(

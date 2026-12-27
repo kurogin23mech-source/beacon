@@ -53,6 +53,7 @@ import os
 import sys
 import json
 import re
+import subprocess
 
 import core  # noqa: F401
 import gh_port
@@ -70,6 +71,14 @@ import work_model
 
 from commands_shared import (  # noqa: F401
     _session_kind_is_human,
+    HUMAN_WAIVER_SIGNALS,
+    _review_skip_gate_record,
+    review_gate_mark_refusal,
+    read_pr_review_skips,
+    _fire_review_due_for_pr,
+    REVIEW_GATE_CONTEXT,
+    post_review_gate_mark,
+    review_gate_ci_description,
     resolve_pr_head,
     _check_ms_status_for_write,
     _clear_pr_open_review_triggers,
@@ -198,7 +207,10 @@ def _fetch_gh_pr_info(url: str) -> dict:
     this keeps the soft-fail-to-{} policy the callers rely on."""
     try:
         return gh_port.pr_view(url)
-    except Exception:
+    except Exception as exc:
+        # 黙ると、題名が「PR#番号」だけの記録が残ったことに誰も気づかない (e-7606)
+        print(f"Warning: PR の題名とコミットを GitHub から取れませんでした "
+              f"({' '.join(str(exc).split())[:200]})", file=sys.stderr)
         return {}
 
 def cmd_pr_add():
@@ -1306,7 +1318,8 @@ def cmd_pr_merge():
             "    1. BEACON_PR_MERGE_USER_OVERRIDE=1 — explicit user "
             "opt-in for one-off merges.\n"
             "    2. BEACON_SESSION_KIND=human — declare the calling "
-            "session is human-driven (= straight terminal use).",
+            "session is human-driven (= straight terminal use).\n"
+            "  1 は、人間が会話でこの PR の取り込みをはっきり頼んだときに付けます。",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -1324,7 +1337,11 @@ def cmd_pr_merge():
     # are orthogonal (they gate the AI-merge-autonomy boundary, not the review).
     _pr_num = _pr_number_from_url(entry.get("meta", {}).get("url", ""))
     _pr_repo = _recorded_pr_repo(entry)
+    _skip_reason = (os.environ.get("BEACON_SKIP_REVIEWS_REASON", "") or "").strip()
+    if _skip_reason:
+        _skip_owed_reviews(_pr_num, _pr_repo, entry, _skip_reason)
     _gated_head = _review_gate_check(_pr_num, pr_repo=_pr_repo, action="merge")
+    _ensure_review_gate_mark(_pr_num, _pr_repo, _gated_head)
     # ms-119 e-7463: **GitHub で実際に取り込んでから** 記録する。以前は動詞名も
     # 出力も「Merged」と言うのに、実体は beacon の記録を merged にするだけで
     # GitHub では何も起きなかった (PR #846 で実踏: 記録は merged、GitHub は OPEN /
@@ -1344,6 +1361,87 @@ def cmd_pr_merge():
                 else "GitHub では既に取り込み済みだったので、記録を揃えました")
         print(f"Merged PR [{entry_id}]: {entry.get('description', '')}")
         print(f"  ({_how}。GitHub 上で MERGED を確認済み)")
+
+
+#: 別プロセスで呼ぶときの入口 (commands.py はこの module を import するので、逆には import できない)
+_COMMANDS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands.py")
+
+
+def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -> None:
+    """``pr merge --skip-reviews``: まだ要るレビューを、人間の判断として理由付きで免除する (e-7606)。
+
+    免除の規則と記録は ``beacon review skip`` が持つので、それを種別ごとに呼ぶ。ここで足すのは
+    「人間の合図が無ければ何も書かずに止まる」ことだけ。取り込みの許可
+    (``BEACON_PR_MERGE_USER_OVERRIDE``) では代えられない — 「取り込んで」は「見なくてよい」ではない。
+    """
+    if _review_skip_gate_record()["signal"] not in HUMAN_WAIVER_SIGNALS:
+        print("Error: --skip-reviews (レビューの免除) は人間の判断です。何も記録せず、取り込んでもいません。\n"
+              "  人間がこの PR のレビューを省くと言ったときだけ、BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を付けて"
+              "打ち直してください。\n"
+              "  言われていなければ、レビューを実行してください: /beacon-review-run", file=sys.stderr)
+        sys.exit(2)
+    obligations = pr_review_obligations(pr_number, pr_repo)
+    if not obligations.get("resolved"):
+        return                      # head が不明。すぐ後の関門が、理由を言って止める
+    # 手元の関門は、前の版への免除や、人間の合図が無い免除も数える。それらは GitHub の印には
+    # 使えないので、いま人間が決めた免除として取り直す
+    head = obligations.get("head_sha")
+    usable = {r["review_type"] for r in read_pr_review_skips(pr_number, pr_repo)
+              if r["signal"] in HUMAN_WAIVER_SIGNALS and r["skipped_at_sha"] == head}
+    owed = review_blocking_types(obligations) + [
+        s["review"] for s in obligations.get("skipped") or [] if s["review"] not in usable]
+    if not owed:
+        print("ℹ 免除するレビューはありません (いまの版に必要なものは済んでいます)。", file=sys.stderr)
+        return
+    for review_type in owed:
+        # skip は「review-due の印が在るか」で義務の有無を見る。別のコンテナで作った PR には印が
+        # 無く、免除が空振りになるので、導出で要ると分かっている種別の印を先に置く
+        _fire_review_due_for_pr(review_type, review_type, pr_number, entry.get("description", ""),
+                                entry.get("meta", {}).get("url", ""), pr_repo=pr_repo)
+        env = {**os.environ, "BEACON_REVIEW_TYPE": review_type, "BEACON_PR_NUMBER": pr_number,
+               "BEACON_PR_REPO": pr_repo, "BEACON_TARGET_ID": "", "BEACON_REASON": reason,
+               "BEACON_JSON": "",
+               # GitHub の印は、全種別がそろってから _ensure_review_gate_mark が 1 回で付ける
+               "BEACON_REVIEW_GATE_CI": ""}
+        done = subprocess.run([sys.executable, _COMMANDS_PY, "review_skip"], env=env,
+                              capture_output=True, text=True)
+        if done.returncode != 0:
+            print(done.stdout + done.stderr, file=sys.stderr)
+            earlier = owed[:owed.index(review_type)]
+            print(f"Error: {review_type} の免除を記録できなかったので、取り込んでいません。"
+                  + (f"先に記録した {', '.join(earlier)} の免除は残っています。" if earlier else ""),
+                  file=sys.stderr)
+            sys.exit(done.returncode)
+    print(f"レビューを免除しました (未実施: {', '.join(owed)})。理由: {reason}\n"
+          f"  この後の取り込みに失敗しても、免除の記録は残ります。コミットを積んだら、GitHub の印には"
+          f"使えなくなるので、もう一度人間に確かめてください。", file=sys.stderr)
+
+
+def _ensure_review_gate_mark(pr_number: str, pr_repo: str, head: str) -> None:
+    """関門を通ったのに GitHub の必須チェックの印が付いていなければ、取り込む前に付ける (e-7606)。
+
+    印が付いていないリポジトリ (関門を GitHub に置いていない) では何もしない。override で通した
+    PR にも付けない — レビューが済んでいないのに、GitHub に「済んだ」と書くことになる。
+    付けられなくても止めない。取り込めるかは、この後 GitHub が決める。
+    """
+    if not (head and pr_repo):
+        return
+    try:
+        state = gh_port.commit_status(pr_repo, head, REVIEW_GATE_CONTEXT)
+    except Exception as exc:
+        print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) を読めませんでした: {exc}", file=sys.stderr)
+        return
+    if state in ("", "success"):
+        return
+    obligations = pr_review_obligations(pr_number, pr_repo, head_sha=head)
+    refusal = review_gate_mark_refusal(obligations)
+    if refusal:
+        print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) は付けていません: {refusal}", file=sys.stderr)
+        return
+    print(f"GitHub に印 ({REVIEW_GATE_CONTEXT}) を付けています…", file=sys.stderr)
+    error = post_review_gate_mark(pr_number, pr_repo, head, review_gate_ci_description(obligations))
+    if error:
+        print(f"⚠ GitHub の印を付けられませんでした: {error}", file=sys.stderr)
 
 
 def _merge_on_github(pr_number: str, pr_repo: str, gated_head: str = "") -> str:
@@ -1728,7 +1826,9 @@ def cmd_pr_create():
         if not isinstance(parsed, list) or not all(isinstance(a, str) for a in parsed):
             print("Error: BEACON_GH_ARGS_JSON must be a JSON array of strings", file=sys.stderr)
             sys.exit(2)
-        cmd += parsed
+        # 案内している書き方は `beacon pr create … -- --title …`。区切りの -- を gh に渡すと、
+        # gh は後ろの旗を全部「知らない引数」として断る
+        cmd += parsed[1:] if parsed[:1] == ["--"] else parsed
     elif gh_args:
         import shlex
         cmd += shlex.split(gh_args)
