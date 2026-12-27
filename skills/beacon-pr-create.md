@@ -191,7 +191,7 @@ beacon pr create -m ms-42 --intent "..." -- --title "..." --body-file /tmp/pr-bo
   - レビュアーを指定したい場合: gh pr edit <num> --add-reviewer <user>
   - レビューを依頼: /review はレビュアー側の Skill です（このPR作成者は使いません）
   - 1人開発で自己レビューする場合: /review <PR-num> で intent vs 実装の整合をチェックできます (e-611)
-  - merge 時は `gh pr merge --merge` を使う (= hash 保持、CORE doc 0KqFUbmJ7V0lmJZcW230 参照)
+  - 取り込みは `beacon pr merge <entry-id>` を使う (= 関門を確かめ、hash を保って取り込み、記録する。人に頼まれたときだけ。下の「人に頼まれて取り込むとき」)
 ```
 
 ### AX レビューの自動発火 (= ms-119 e-4003)
@@ -208,11 +208,11 @@ beacon pr create -m ms-42 --intent "..." -- --title "..." --body-file /tmp/pr-bo
 
 ## 取り込み戦略の構造防御 (= ms-80 e-1823)
 
-PR を merge する時は **`gh pr merge --merge`** で merge commit を作る (= linear branch + fast-forward 風)。
+PR を取り込む時は **`beacon pr merge <entry-id>`** を使う。中で `gh pr merge --merge` 相当を行い、merge commit を作る。`gh` を直に使うと、関門と記録を通らない。
 
 | 動線 | 採否 | 理由 |
 |------|------|------|
-| `gh pr merge --merge` | ✓ 採用 | branch 上の commit hash が保持される、beacon entry が指す dead hash 発生せず |
+| `beacon pr merge` (= `--merge`) | ✓ 採用 | branch 上の commit hash が保持される、beacon entry が指す dead hash 発生せず |
 | `gh pr merge --rebase` | ✗ 禁止 | base に rebase で hash 再生成、過去 `beacon log` entry が dead hash になる |
 | `gh pr merge --squash` | ✗ 禁止 | 全 commit を 1 つに圧縮、commit 単位 1:1 trace が壊れる |
 

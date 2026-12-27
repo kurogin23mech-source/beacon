@@ -47,6 +47,7 @@ import time
 
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+import gh_port  # noqa: E402
 import review_spine  # noqa: E402
 
 GATE_CONTEXT = "beacon-review-gate"
@@ -133,18 +134,25 @@ def _request_mark(sha, payload):
         if _mark_state(sha) == "success":
             return ""
     return (f"Actions に合図を送りましたが、{_MARK_WAIT_SECONDS} 秒待っても印が付きません。"
-            f"GitHub の Actions の画面で「Review gate」の実行を確かめてください")
+            f"GitHub の Actions の画面で「Review gate」の実行を確かめてください。実行が無いか "
+            f"skipped なら、既定のブランチの review-gate.yml に apply-request が無いか、リポジトリの変数 "
+            f"BEACON_REVIEW_GATE_CI が 1 ではありません")
 
 
 def _mark_state(sha):
-    rc, out, _ = _run_gh(["gh", "api", _api_path(f"/commits/{sha}/status?per_page=100")])
-    if rc != 0:
-        return ""
     try:
-        rows = json.loads(out).get("statuses") or []
-    except ValueError:
+        return gh_port.commit_status(os.environ.get("GITHUB_REPOSITORY", "").strip(), sha, GATE_CONTEXT)
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         return ""
-    return next((r.get("state", "") for r in rows if r.get("context") == GATE_CONTEXT), "")
+
+
+def _not_reviewed(pr, sha):
+    """この版に印を付けてはいけない理由 (付けてよければ "")。手で ``set`` を打っても、
+    レビューが済んでいない PR を Actions 経由で緑にできないようにする。"""
+    import commands_shared  # 重いので、Actions に頼むときだけ読む
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or gh_port.repo_slug()
+    return commands_shared.review_gate_mark_refusal(
+        commands_shared.pr_review_obligations(pr, repo, head_sha=sha))
 
 
 def set_mark(state, sha, payload):
@@ -156,6 +164,9 @@ def set_mark(state, sha, payload):
     if state != "success" or "403" not in error or not payload["pr"] \
             or os.environ.get("GITHUB_ACTIONS") == "true":
         return False, "direct", error
+    error = _not_reviewed(payload["pr"], sha)
+    if error:
+        return False, "actions", error
     error = _request_mark(sha, payload)
     return not error, "actions", error
 

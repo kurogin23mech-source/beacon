@@ -41,6 +41,8 @@ class GhAdapter(Protocol):
 
     def pr_head(self, ref: str, repo: str = "") -> dict: ...
 
+    def pr_base_head(self, number: str, repo: str = "") -> tuple: ...
+
     def pr_merge(self, number: str, repo: str, sha: str) -> "subprocess.CompletedProcess": ...
 
     def pr_list_all(self) -> list: ...
@@ -188,7 +190,10 @@ def _pr_create_args(flags: list) -> argparse.Namespace:
     p.add_argument("-d", "--draft", action="store_true")
     args, unknown = p.parse_known_args(flags)
     if unknown:
-        raise ValueError(f"この環境では使えない指定です: {' '.join(unknown)}")
+        raise ValueError(f"この環境では使えない指定です: {' '.join(unknown)}。外して PR を作り、レビュアーは "
+                         f"`gh api -X POST repos/<owner>/<repo>/pulls/<番号>/requested_reviewers "
+                         f"-f 'reviewers[]=<名前>'`、ラベルは `gh api -X POST "
+                         f"repos/<owner>/<repo>/issues/<番号>/labels -f 'labels[]=<名前>'` で足してください")
     if not args.title or (args.body is None and args.body_file is None):
         raise ValueError("--title と、--body か --body-file を渡してください")
     return args
@@ -274,6 +279,18 @@ class SubprocessGhAdapter:
                 "state": "MERGED" if got.get("merged") else str(got.get("state") or "").upper(),
                 "url": got.get("html_url") or ""}
 
+    def pr_base_head(self, number: str, repo: str = "") -> tuple:
+        argv = ["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid"]
+        result = subprocess.run(argv + (["--repo", repo] if repo else []), capture_output=True, text=True)
+        if _graphql_refused(result):
+            result = subprocess.run(["gh", "api", _rest_pull(number, repo), "--jq",
+                                     "{baseRefOid: .base.sha, headRefOid: .head.sha}"],
+                                    capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or f"PR {number} の base と head を読めませんでした")
+        got = json.loads(result.stdout)
+        return str(got.get("baseRefOid") or ""), str(got.get("headRefOid") or "")
+
     def pr_merge(self, number: str, repo: str, sha: str) -> subprocess.CompletedProcess:
         argv = ["gh", "pr", "merge", str(number), "--merge", "--match-head-commit", sha, "--repo", repo]
         result = subprocess.run(argv, capture_output=True, text=True)
@@ -326,7 +343,11 @@ class SubprocessGhAdapter:
     def run(self, argv: list) -> subprocess.CompletedProcess:
         """Execute a prepared gh argv (e.g. a fully-built `gh pr create …`).
         The caller owns the argv (incl. user-forwarded flags); the port owns
-        only the outward execution. Captures stdout/stderr as text."""
+        only the outward execution. Captures stdout/stderr as text.
+
+        Exception: ``gh pr create`` refused for GraphQL is redone over REST, which
+        accepts only the flags in ``_pr_create_args``. A flag added by the caller
+        must be added there too, or it fails in cloud sessions only."""
         result = subprocess.run(argv, capture_output=True, text=True)
         if argv[:3] == ["gh", "pr", "create"] and _graphql_refused(result):
             return self._pr_create_by_rest(argv)
@@ -370,8 +391,20 @@ class SubprocessGhAdapter:
         if made.returncode != 0:
             # push していないブランチ・既に在る PR などの理由は、stdout の応答に入る
             hint = f"ブランチ {head} を push してから打ち直してください。" if '"field":"head"' in made.stdout else ""
+            if "already exists" in made.stdout:
+                hint = self._existing_pr_hint(repo, head)
             return failed(f"{hint}{made.stderr.strip()} {made.stdout.strip()}")
         return subprocess.CompletedProcess(argv, 0, json.loads(made.stdout)["html_url"] + "\n", "")
+
+    def _existing_pr_hint(self, repo: str, head: str) -> str:
+        try:
+            for row in _rest_list("pulls?state=open", _OPEN_PR_LIMIT, repo="" if "{" in repo else repo):
+                if (row.get("head") or {}).get("ref") == head.split(":")[-1]:
+                    return (f"このブランチの PR はもう在ります: {row.get('html_url')}。Beacon に記録が無ければ "
+                            f"`beacon pr add {row.get('html_url')} -m <ms-id>` で足してください。")
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+        return ""
 
     def repo_slug(self) -> str:
         result = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
@@ -382,7 +415,7 @@ class SubprocessGhAdapter:
         return result.stdout.strip() if result.returncode == 0 else ""
 
     def commit_status(self, repo: str, sha: str, context: str) -> str:
-        result = subprocess.run(["gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100"],
+        result = subprocess.run(["gh", "api", f"repos/{repo or '{owner}/{repo}'}/commits/{sha}/status?per_page=100"],
                                 capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "commit の状態を読めませんでした")
@@ -433,6 +466,11 @@ def pr_head(ref: str, repo: str = "") -> dict:
     ひっかかる義務は無いので、関門が 2 回問い合わせずに済む。
     """
     return _adapter.pr_head(ref, repo)
+
+
+def pr_base_head(number: str, repo: str = "") -> tuple:
+    """PR の ``(取り込み先の先頭, PR の先頭)`` の sha。読めなければ RuntimeError。"""
+    return _adapter.pr_base_head(number, repo)
 
 
 def pr_merge(number: str, repo: str, sha: str) -> subprocess.CompletedProcess:

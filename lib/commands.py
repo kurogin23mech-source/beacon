@@ -511,6 +511,9 @@ from commands_shared import (  # noqa: F401
     REVIEW_GATE_SCRIPT,
     post_review_gate_mark,
     review_gate_ci_description,
+    HUMAN_WAIVER_SIGNALS,
+    _review_skip_gate_record,
+    review_gate_mark_refusal,
     # ms-119 e-6859 (独立保守性レビュー): 文面は純粋な builder に切り出す。
     format_review_sha_unpinned_warning,
     decide_review_done_report,
@@ -2113,21 +2116,10 @@ def _resolve_move_range(*, pr: str = "", pr_repo: str = "",
     three_dot = False
     if pr:
         three_dot = True
-        argv = ["gh", "pr", "view", str(pr), "--json", "baseRefOid,headRefOid"]
-        if pr_repo:
-            argv += ["--repo", pr_repo]
-        ok, out = _git_ok(argv)
-        if not ok:
-            # GraphQL が使えない環境 (クラウドの Claude Code) では REST で読む
-            ok, out = _git_ok(["gh", "api", f"repos/{pr_repo or '{owner}/{repo}'}/pulls/{pr}", "--jq",
-                               "{baseRefOid: .base.sha, headRefOid: .head.sha}"])
-        if ok:
-            try:
-                payload = json.loads(out or "{}")
-                base = str(payload.get("baseRefOid") or "")
-                head = str(payload.get("headRefOid") or "")
-            except BaseException:
-                base = head = ""
+        try:
+            base, head = gh_port.pr_base_head(str(pr), pr_repo)
+        except Exception:
+            base = head = ""
         # **差分を採ったのと同じ sha を基準にする** (独立 AX レビュー silent)。
         # 初版はここで引いた head をそのまま使っていたので、差分採取 (gh pr diff)
         # とこの問い合わせの間に push が入ると、**judge に渡る差分は古い head の
@@ -4157,36 +4149,6 @@ def cmd_save():
 # resolve via commands.py's cmd_trigger re-import at top.
 # ---------------------------------------------------------------------------
 
-def _review_skip_gate_record() -> dict:
-    """Capture HOW a review skip passed the human-intent guard (ms-119 e-4124).
-
-    Mirrors _approval_gate_record (e-4006): the skip is meant to be a human's
-    deliberate waiver, but the env signal is a self-report — so record which
-    signal opened it (explicit user override vs human session) rather than
-    trusting it. An AI-recorded skip then leaves a grep-able footprint (an
-    ``ai-session-unguarded`` signal) instead of looking identical to a human's.
-    This is a DIFFERENT env var from the AI-ban / merge-override flags on
-    purpose: skipping a review is a distinct act from forcing a merge past one
-    that is still owed (BEACON_PR_REVIEW_OVERRIDE)."""
-    override = os.environ.get("BEACON_REVIEW_SKIP_USER_OVERRIDE", "") == "1"
-    _prov = None
-    if override:
-        signal = "user-override"
-    elif _session_kind_is_human():
-        # ms-119 e-7442: 申告だけなら human-session-unverified (人間の承認と
-        # 同形で残さない)。signal と材料は同じ測定から取る。
-        _prov = human_claim_provenance()
-        signal = _prov["signal"]
-    else:
-        signal = "ai-session-unguarded"
-    return {
-        "signal": signal,
-        "session_kind": (os.environ.get("BEACON_SESSION_KIND", "") or "").strip() or "unset",
-        # ms-119 e-7442: 申告以外の材料 (signal と同じ測定)。
-        **({k: v for k, v in _prov.items() if k != "signal"} if _prov else {}),
-    }
-
-
 def _fire_ax_review_due_trigger(pr_number: str, pr_title: str, pr_url: str,
                                 pr_repo: str = "") -> None:
     _fire_review_due_for_pr("ax", "AX (AI-Experience interface drift)",
@@ -4359,6 +4321,10 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
     # 名乗ると、GitHub 側の監査で「レビューした」と「人間が理由付きで省いた」の
     # 区別が付かない。種別の内訳は関門と同じ導出 (_ob) から取る。
     _desc = review_gate_ci_description(_ob)
+    _refusal = review_gate_mark_refusal(_ob)
+    if _refusal:
+        print(f"  (ゲートの印は押していません: {_refusal})", file=sys.stderr)
+        return False
     # 手で押す案内にも同じ説明文を付ける (PR #853 独立 AX): --desc を付けずに
     # 案内すると、スクリプト既定の「記録済み」が付き、免除がレビュー済みに見える。
     _manual = (f"python3 {script} set --state success --sha {reviewed_sha} "
@@ -4661,7 +4627,7 @@ def cmd_review_skip():
         # (stdout / stderr のどちらに出しても Bash tool が流れを結合して JSON を
         # 壊すため。押さない形にすると「JSON で打つと黙って進まない」穴になる)。
         _push_refusal = ""
-        if gate["signal"] not in ("human-session", "user-override"):
+        if gate["signal"] not in HUMAN_WAIVER_SIGNALS:
             _push_refusal = (
                 "  (ゲートの印は押していません: 人間と申告していないセッションの"
                 "免除だからです (signal=ai-session-unguarded)。免除で GitHub の"
@@ -9901,9 +9867,10 @@ _DEFAULT_CLI_MAX_SECONDS = 60
 # sits above that so login reports its own timeout message.
 #
 # The review-gate verbs can wait for GitHub Actions to post the mark
-# (``commands_shared.post_review_gate_mark``, up to 2 minutes).
+# (``commands_shared.REVIEW_GATE_MARK_TIMEOUT``); ``pr_create`` can make several
+# REST calls. tests/test_cloud_pr_flow_e7606.py checks the order of the limits.
 _CLI_MAX_SECONDS_BY_COMMAND = {"auth_login": 360, "review_done": 180, "review_skip": 180,
-                               "pr_merge": 300}
+                               "pr_merge": 300, "pr_create": 180}
 
 
 def _install_wall_clock_timeout(cmd_name: str) -> None:

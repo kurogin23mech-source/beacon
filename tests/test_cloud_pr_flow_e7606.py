@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 import cmd_pr
+import commands
+import commands_shared as cs
 import gh_port
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,10 +74,17 @@ def test_create_refuses_what_rest_cannot_do(gh, flags, why):
 
 
 def test_create_shows_why_github_refused(gh):
-    gh((1, "", REFUSED), (1, '{"message":"Validation Failed","errors":["already exists"]}', "gh: HTTP 422"))
+    gh((1, "", REFUSED), (1, '{"message":"Validation Failed","errors":[{"field":"head","code":"invalid"}]}', "gh: HTTP 422"))
     got = gh_port.SubprocessGhAdapter().run(
         CREATE + ["-t", "t", "-b", "b", "-B", "main", "-H", "feat", "-R", "o/r"])
-    assert got.returncode == 1 and "already exists" in got.stderr
+    assert got.returncode == 1 and "HTTP 422" in got.stderr and "feat を push して" in got.stderr
+
+
+def test_an_existing_pr_is_named_with_the_next_step(gh):
+    gh((1, "", REFUSED), (1, '{"message":"Validation Failed","errors":["A pull request already exists"]}', "422"),
+       (0, json.dumps([{"head": {"ref": "feat"}, "html_url": URL}]), ""))
+    got = gh_port.SubprocessGhAdapter().run(CREATE + ["-t", "t", "-b", "b", "-B", "main", "-H", "feat"])
+    assert f"beacon pr add {URL}" in got.stderr
 
 
 def test_other_commands_and_other_failures_are_left_alone(gh):
@@ -109,6 +118,12 @@ def test_view_falls_back_to_rest(gh):
     assert asked[2][0][-1].startswith("repos/o/r/pulls/7/commits?")
 
 
+def test_base_and_head_fall_back_to_rest(gh):
+    asked = gh((1, "", REFUSED), (0, json.dumps({"baseRefOid": "x", "headRefOid": "y"}), ""))
+    assert gh_port.SubprocessGhAdapter().pr_base_head("7", "o/r") == ("x", "y")
+    assert "repos/o/r/pulls/7" in asked[1][0]
+
+
 def test_a_missing_title_is_said(monkeypatch, capsys):
     def boom(url):
         raise RuntimeError("HTTP 500")
@@ -127,6 +142,7 @@ def no_wait(monkeypatch):
     monkeypatch.setattr(gate.time, "sleep", lambda s: None)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(gate, "_not_reviewed", lambda pr, sha: "")
 
 
 def _status(state):
@@ -163,6 +179,22 @@ def test_actions_is_not_asked_otherwise(gh, no_wait, monkeypatch, state, error, 
     asked = gh((1, "", error))
     ok, _via, why = gate.set_mark(state, SHA, PAYLOAD)
     assert not ok and why and len(asked) == 1
+
+
+def test_actions_is_not_asked_for_an_unreviewed_version(gh, no_wait, monkeypatch):
+    """手で ``set --state success`` を打っても、レビューしていない PR を緑にできない。"""
+    monkeypatch.setattr(gate, "_not_reviewed", lambda pr, sha: "ax が済んでいません")
+    asked = gh((1, "", PROXY_403))
+    assert gate.set_mark("success", SHA, PAYLOAD) == (False, "actions", "ax が済んでいません")
+    assert len(asked) == 1
+
+
+def test_the_limits_nest():
+    """内側の待ちが先に切れないと、理由を言う前に外側に殺される。"""
+    longest_gh_call = 30
+    assert gate._MARK_WAIT_SECONDS + longest_gh_call < cs.REVIEW_GATE_MARK_TIMEOUT
+    for command in ("review_done", "review_skip", "pr_merge"):
+        assert cs.REVIEW_GATE_MARK_TIMEOUT < commands._CLI_MAX_SECONDS_BY_COMMAND[command]
 
 
 def _pull(sha=SHA, state="open"):
@@ -204,74 +236,128 @@ def test_script_and_cli_use_the_same_context():
     assert cmd_pr.REVIEW_GATE_CONTEXT == gate.GATE_CONTEXT
 
 
-# --- 4. 取り込む前の印 ------------------------------------------------------
+# --- 4 と 5. 取り込む前の印と、免除 (記録は本物を通す) -------------------------
+
+NEW = "b" * 40
+
 
 @pytest.fixture
-def mark(monkeypatch):
-    posted = []
+def pr(monkeypatch, tmp_path):
+    """PR #7 (o/r)。レビューは 1 つもしていない。差し替えるのは GitHub と git だけ。"""
+    triggers = tmp_path / "triggers"
+    triggers.mkdir()
+    state = types.SimpleNamespace(head=SHA, mark="pending", posted=[])
+    for mod in (cs, commands):
+        monkeypatch.setattr(mod, "_get_triggers_dir", lambda: str(triggers), raising=False)
+        monkeypatch.setattr(mod, "_review_skips_log_path", lambda: str(tmp_path / "skips.jsonl"), raising=False)
+        monkeypatch.setattr(mod, "resolve_pr_head", lambda *a, **k: (state.head, "OPEN", ""), raising=False)
+    monkeypatch.setattr(cs, "_review_done_dir", lambda: (str(tmp_path / "ledger"), True))
+    monkeypatch.setattr(gh_port, "commit_status", lambda *a: state.mark)
+    monkeypatch.setattr(cmd_pr, "post_review_gate_mark", lambda *a: state.posted.append(a) or "")
+    for name in ("BEACON_SESSION_KIND", "BEACON_REVIEW_SKIP_USER_OVERRIDE", "BEACON_JSON", "BEACON_TARGET_ID"):
+        monkeypatch.setenv(name, "")
 
-    def run(owed, state):
-        monkeypatch.setattr(cmd_pr, "pr_review_obligations",
-                            lambda *a, **k: {"passed": not owed, "owed": owed, "satisfied": ["ax"]})
-        monkeypatch.setattr(cmd_pr.gh_port, "commit_status", lambda *a: state)
-        monkeypatch.setattr(cmd_pr, "post_review_gate_mark", lambda *a: posted.append(a) or "")
-        cmd_pr._ensure_review_gate_mark("7", "o/r", SHA)
-        return posted
-    return run
+    def review_skip(argv, env=None, **_kw):
+        """別プロセスの代わりに、同じ環境変数で本物の ``beacon review skip`` を呼ぶ。"""
+        assert argv[-1] == "review_skip" and Path(argv[-2]).is_file()
+        with pytest.MonkeyPatch.context() as m:
+            for key, value in env.items():
+                if key.startswith("BEACON_"):
+                    m.setenv(key, value)
+            try:
+                commands.cmd_review_skip()
+            except SystemExit as e:
+                return types.SimpleNamespace(returncode=e.code or 0, stdout="", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(cmd_pr.subprocess, "run", review_skip)
+
+    state.waived = lambda: {r["review_type"]: r for r in cs.read_pr_review_skips("7", "o/r")}
+    state.skip = lambda: cmd_pr._skip_owed_reviews("7", "o/r", {"meta": {"url": URL}}, "小さな修正")
+    state.ensure_mark = lambda: cmd_pr._ensure_review_gate_mark("7", "o/r", state.head)
+    state.review = lambda kind: cs.record_review_done_across_worktrees(kind, "7", "o/r", reviewed_sha=state.head)
+    return state
 
 
-def test_a_passed_pr_gets_its_mark(mark):
-    assert mark([], "pending") == [("7", "o/r", SHA, "独立レビュー 実施: ax")]
+def test_a_reviewed_pr_gets_its_mark(pr):
+    pr.review("ax"), pr.review("maintainability")
+    pr.ensure_mark()
+    assert pr.posted == [("7", "o/r", SHA, "独立レビュー 実施: ax, maintainability")]
 
 
-@pytest.mark.parametrize("owed,state", [(["ax"], "pending"), ([], "success"), ([], "")])
-def test_no_mark_when_unreviewed_done_or_unused(mark, owed, state):
-    assert mark(owed, state) == []
+@pytest.mark.parametrize("mark", ["success", ""])            # "" = 関門を GitHub に置いていない
+def test_no_mark_when_it_is_there_or_unused(pr, mark):
+    pr.review("ax"), pr.review("maintainability")
+    pr.mark = mark
+    pr.ensure_mark()
+    assert pr.posted == []
 
 
-# --- 5. 免除 ---------------------------------------------------------------
+def test_no_mark_for_an_unreviewed_pr(pr, capsys):
+    pr.review("ax")
+    pr.ensure_mark()
+    assert pr.posted == [] and "maintainability のレビューが" in capsys.readouterr().err
 
-@pytest.fixture
-def skip(monkeypatch):
-    ran, fired = [], []
-    monkeypatch.setattr(cmd_pr, "pr_review_obligations",
-                        lambda *a, **k: {"resolved": True, "passed": False, "owed": ["ax", "maintainability"]})
-    monkeypatch.setattr(cmd_pr, "_fire_review_due_for_pr", lambda *a, **k: fired.append(a[0]))
 
-    def run(argv, env=None, **_kw):
-        ran.append(env)
-        return types.SimpleNamespace(returncode=run.rc, stdout="", stderr="だめ")
-    run.rc = 0
-    monkeypatch.setattr(cmd_pr.subprocess, "run", run)
-    monkeypatch.delenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", raising=False)
-    return types.SimpleNamespace(ran=ran, fired=fired, run=run,
-                                 go=lambda: cmd_pr._skip_owed_reviews("7", "o/r", {"meta": {"url": URL}}, "小さな修正"))
+def test_a_human_waiver_gets_the_mark(pr, monkeypatch):
+    monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
+    pr.skip()
+    assert set(pr.waived()) == {"ax", "maintainability"}
+    assert all((r["reason"], r["signal"]) == ("小さな修正", "user-override") for r in pr.waived().values())
+    pr.ensure_mark()
+    assert [p[3] for p in pr.posted] == ["独立レビュー 人間の理由付き免除 (未実施): ax, maintainability"]
+
+
+def _waive_alone(monkeypatch):
+    """AI が、だれにも言われずに ``beacon review skip`` を打つ。"""
+    for kind in ("ax", "maintainability"):
+        cs._fire_review_due_for_pr(kind, kind, "7", "", URL, pr_repo="o/r")
+        for name, value in {"BEACON_REVIEW_TYPE": kind, "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
+                            "BEACON_REASON": "x", "BEACON_REVIEW_GATE_CI": ""}.items():
+            monkeypatch.setenv(name, value)
+        try:
+            commands.cmd_review_skip()
+        except SystemExit:
+            pass                                             # PR #858 の後は、ここで断られる
+
+
+def test_an_ai_waiver_never_turns_github_green(pr, monkeypatch):
+    _waive_alone(monkeypatch)
+    pr.ensure_mark()
+    assert pr.posted == []
+
+
+def test_a_waiver_does_not_cover_a_later_version(pr, monkeypatch, capsys):
+    """「省略して取り込んで」の後に取り込みが失敗し、直して push した版は、だれも見ていない。"""
+    monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
+    pr.skip()
+    pr.head = NEW
+    pr.ensure_mark()
+    assert pr.posted == []
+    pr.skip()                                                # 人間がもう一度決めれば通る
+    assert {r["skipped_at_sha"] for r in pr.waived().values()} == {NEW}
+    pr.ensure_mark()
+    assert len(pr.posted) == 1
 
 
 @pytest.mark.parametrize("kind", ["", "ai", "human"])        # human の申告だけ (端末でない) も断る
-def test_skip_without_a_human_signal_writes_nothing(skip, monkeypatch, kind):
+def test_skip_without_a_human_signal_writes_nothing(pr, monkeypatch, kind):
     monkeypatch.setenv("BEACON_SESSION_KIND", kind)
-    # 取り込みの許可は、免除の許可ではない
-    monkeypatch.setenv("BEACON_PR_MERGE_USER_OVERRIDE", "1")
-    monkeypatch.setattr(cmd_pr, "human_claim_provenance", lambda: {"signal": "human-session-unverified"})
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: False)
+    monkeypatch.setenv("BEACON_PR_MERGE_USER_OVERRIDE", "1")  # 取り込みの許可は、免除の許可ではない
     with pytest.raises(SystemExit) as e:
-        skip.go()
-    assert e.value.code == 2 and not skip.ran and not skip.fired
+        pr.skip()
+    assert e.value.code == 2 and pr.waived() == {}
 
 
-def test_skip_waives_every_owed_type_with_the_reason(skip, monkeypatch):
+def test_a_failed_waiver_stops_the_merge(pr, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
-    skip.go()
-    assert [e["BEACON_REVIEW_TYPE"] for e in skip.ran] == skip.fired == ["ax", "maintainability"]
-    assert all(e["BEACON_REASON"] == "小さな修正" and e["BEACON_REVIEW_GATE_CI"] == "" for e in skip.ran)
-
-
-def test_a_failed_waiver_stops_the_merge(skip, monkeypatch):
-    monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
-    skip.run.rc = 3
+    real = cmd_pr.subprocess.run
+    monkeypatch.setattr(cmd_pr.subprocess, "run", lambda argv, env=None, **k: (
+        real(argv, env=env) if env["BEACON_REVIEW_TYPE"] == "ax"
+        else types.SimpleNamespace(returncode=3, stdout="", stderr="")))
     with pytest.raises(SystemExit) as e:
-        skip.go()
-    assert e.value.code == 3 and len(skip.ran) == 1
+        pr.skip()
+    assert e.value.code == 3 and "先に記録した ax の免除は残っています" in capsys.readouterr().err
 
 
 def test_both_entrypoints_pass_the_reason():

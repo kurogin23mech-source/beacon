@@ -71,7 +71,10 @@ import work_model
 
 from commands_shared import (  # noqa: F401
     _session_kind_is_human,
-    human_claim_provenance,
+    HUMAN_WAIVER_SIGNALS,
+    _review_skip_gate_record,
+    review_gate_mark_refusal,
+    read_pr_review_skips,
     _fire_review_due_for_pr,
     REVIEW_GATE_CONTEXT,
     post_review_gate_mark,
@@ -1371,8 +1374,7 @@ def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -
     「人間の合図が無ければ何も書かずに止まる」ことだけ。取り込みの許可
     (``BEACON_PR_MERGE_USER_OVERRIDE``) では代えられない — 「取り込んで」は「見なくてよい」ではない。
     """
-    if os.environ.get("BEACON_REVIEW_SKIP_USER_OVERRIDE", "") != "1" \
-            and not (_session_kind_is_human() and human_claim_provenance()["signal"] == "human-session"):
+    if _review_skip_gate_record()["signal"] not in HUMAN_WAIVER_SIGNALS:
         print("Error: --skip-reviews (レビューの免除) は人間の判断です。何も記録せず、取り込んでもいません。\n"
               "  人間がこの PR のレビューを省くと言ったときだけ、BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を付けて"
               "打ち直してください。\n"
@@ -1381,7 +1383,13 @@ def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -
     obligations = pr_review_obligations(pr_number, pr_repo)
     if not obligations.get("resolved"):
         return                      # head が不明。すぐ後の関門が、理由を言って止める
-    owed = review_blocking_types(obligations)
+    # 手元の関門は、前の版への免除や、人間の合図が無い免除も数える。それらは GitHub の印には
+    # 使えないので、いま人間が決めた免除として取り直す
+    head = obligations.get("head_sha")
+    usable = {r["review_type"] for r in read_pr_review_skips(pr_number, pr_repo)
+              if r["signal"] in HUMAN_WAIVER_SIGNALS and r["skipped_at_sha"] == head}
+    owed = review_blocking_types(obligations) + [
+        s["review"] for s in obligations.get("skipped") or [] if s["review"] not in usable]
     if not owed:
         print("ℹ 免除するレビューはありません (いまの版に必要なものは済んでいます)。", file=sys.stderr)
         return
@@ -1399,9 +1407,14 @@ def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -
                               capture_output=True, text=True)
         if done.returncode != 0:
             print(done.stdout + done.stderr, file=sys.stderr)
-            print(f"Error: {review_type} の免除を記録できなかったので、取り込んでいません。", file=sys.stderr)
+            earlier = owed[:owed.index(review_type)]
+            print(f"Error: {review_type} の免除を記録できなかったので、取り込んでいません。"
+                  + (f"先に記録した {', '.join(earlier)} の免除は残っています。" if earlier else ""),
+                  file=sys.stderr)
             sys.exit(done.returncode)
-    print(f"レビューを免除しました (未実施: {', '.join(owed)})。理由: {reason}", file=sys.stderr)
+    print(f"レビューを免除しました (未実施: {', '.join(owed)})。理由: {reason}\n"
+          f"  この後の取り込みに失敗しても、免除の記録は残ります。コミットを積んだら、GitHub の印には"
+          f"使えなくなるので、もう一度人間に確かめてください。", file=sys.stderr)
 
 
 def _ensure_review_gate_mark(pr_number: str, pr_repo: str, head: str) -> None:
@@ -1413,15 +1426,17 @@ def _ensure_review_gate_mark(pr_number: str, pr_repo: str, head: str) -> None:
     """
     if not (head and pr_repo):
         return
-    obligations = pr_review_obligations(pr_number, pr_repo, head_sha=head)
-    if review_blocking_types(obligations):
-        return
     try:
         state = gh_port.commit_status(pr_repo, head, REVIEW_GATE_CONTEXT)
     except Exception as exc:
         print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) を読めませんでした: {exc}", file=sys.stderr)
         return
     if state in ("", "success"):
+        return
+    obligations = pr_review_obligations(pr_number, pr_repo, head_sha=head)
+    refusal = review_gate_mark_refusal(obligations)
+    if refusal:
+        print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) は付けていません: {refusal}", file=sys.stderr)
         return
     print(f"GitHub に印 ({REVIEW_GATE_CONTEXT}) を付けています…", file=sys.stderr)
     error = post_review_gate_mark(pr_number, pr_repo, head, review_gate_ci_description(obligations))
