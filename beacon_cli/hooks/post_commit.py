@@ -168,6 +168,19 @@ _DEPLOY_RES = [
 ]
 
 
+_PR_URL_RE = re.compile(r"https://[^ /]+/[^ /]+/[^ /]+/pull/[0-9]+")
+
+
+def _pr_was_opened(payload: dict) -> bool:
+    """Whether the command's output names a PR. ``gh pr create`` that failed, or was
+    run with --help, must not announce "PR opened". When the caller gives no output,
+    assume it was (a missed wake is worse than a false one). Same rule as PR_OPENED
+    in bin/beacon-post-commit-hook.sh."""
+    response = payload.get("tool_response")
+    out = response.get("stdout") if isinstance(response, dict) else response
+    return bool(_PR_URL_RE.search(out)) if isinstance(out, str) else True
+
+
 def _classify(bare_cmd: str) -> Optional[Tuple[str, str, str]]:
     """Return ``(skill_name, message, node_id)`` for the matched action, or None.
 
@@ -325,6 +338,9 @@ def main(argv: Optional[list] = None) -> int:
             _debug_log("no-match", beacon_root, cmd)
             return 0
         skill, message, node_id = classified
+        if node_id == "pr-open" and not _pr_was_opened(payload):
+            _debug_log("no-match", beacon_root, cmd)
+            return 0
         _emit(message, beacon_root)
         # Mirror the bash label ``matched:$SKILL${NODE:+:$NODE}`` so the two
         # review 節目 that share /beacon-review-run stay distinguishable.

@@ -4560,6 +4560,12 @@ def cmd_review_skip():
         owed = any(os.path.isfile(os.path.join(_get_triggers_dir(), _n))
                    for _n in {review_due_filename(review_type, pr_number, pr_repo),
                               review_due_filename(review_type, pr_number, "")})
+        if not owed:
+            # 別のコンテナで作った PR には印が無い。関門がいまの版にまだ求めているなら、義務は在る。
+            # 版を確かめられないとき (番号の打ち間違いなど) は、在ると言わない
+            _ob = pr_review_obligations(pr_number, pr_repo)
+            owed = (bool(_ob.get("resolved")) and _ob.get("pr_state") == "OPEN"
+                    and review_type in review_blocking_types(_ob))
     else:
         owed = _target_review_due_has_binding(target_id, review_type)
 

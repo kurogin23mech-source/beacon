@@ -199,6 +199,12 @@ def _pr_create_args(flags: list) -> argparse.Namespace:
     return args
 
 
+def _body_from_stdin(argv: list) -> bool:
+    """``--body-file -`` (``-F -``、``--body-file=-``) が付いているか。"""
+    return any(flag in ("--body-file=-", "-F-") or (flag in ("--body-file", "-F") and value == "-")
+               for flag, value in zip(argv, [*argv[1:], ""]))
+
+
 class SubprocessGhAdapter:
     """Default adapter: shells out to the `gh` CLI. Moved verbatim from
     cmd_issue._gh_issue_fetch / _gh_issues_list (behavior unchanged)."""
@@ -348,12 +354,14 @@ class SubprocessGhAdapter:
         Exception: ``gh pr create`` refused for GraphQL is redone over REST, which
         accepts only the flags in ``_pr_create_args``. A flag added by the caller
         must be added there too, or it fails in cloud sessions only."""
-        result = subprocess.run(argv, capture_output=True, text=True)
-        if argv[:3] == ["gh", "pr", "create"] and _graphql_refused(result):
-            return self._pr_create_by_rest(argv)
-        return result
+        if argv[:3] != ["gh", "pr", "create"]:
+            return subprocess.run(argv, capture_output=True, text=True)
+        # 標準入力は 1 回しか読めない。gh に読ませてから REST に替えると、本文が空の PR ができる
+        piped = sys.stdin.read() if _body_from_stdin(argv) else None
+        result = subprocess.run(argv, capture_output=True, text=True, input=piped)
+        return self._pr_create_by_rest(argv, piped) if _graphql_refused(result) else result
 
-    def _pr_create_by_rest(self, argv: list) -> subprocess.CompletedProcess:
+    def _pr_create_by_rest(self, argv: list, piped: str = None) -> subprocess.CompletedProcess:
         """PR を REST で作る。成功したら ``gh pr create`` と同じく、stdout は PR の URL。"""
         def failed(why: str) -> subprocess.CompletedProcess:
             return subprocess.CompletedProcess(
@@ -363,7 +371,7 @@ class SubprocessGhAdapter:
             args = _pr_create_args(argv[3:])
             body = args.body
             if args.body_file == "-":
-                body = sys.stdin.read()
+                body = piped or ""
             elif args.body_file is not None:
                 with open(args.body_file, encoding="utf-8") as f:
                     body = f.read()
@@ -401,7 +409,7 @@ class SubprocessGhAdapter:
             for row in _rest_list("pulls?state=open", _OPEN_PR_LIMIT, repo="" if "{" in repo else repo):
                 if (row.get("head") or {}).get("ref") == head.split(":")[-1]:
                     return (f"このブランチの PR はもう在ります: {row.get('html_url')}。Beacon に記録が無ければ "
-                            f"`beacon pr add {row.get('html_url')} -m <ms-id>` で足してください。")
+                            f"`beacon pr add {row.get('html_url')} -m <ms-id> --intent \"<作るときに渡した意図>\"` で足してください。")
         except (RuntimeError, OSError, subprocess.SubprocessError):
             pass
         return ""

@@ -39,8 +39,8 @@ def beacon_project_dir(tmp_path):
     return tmp_path
 
 
-def _run(cwd: Path, command: str) -> subprocess.CompletedProcess:
-    payload = {"tool_input": {"command": command, "cwd": str(cwd)}}
+def _run(cwd: Path, command: str, **extra) -> subprocess.CompletedProcess:
+    payload = {"tool_input": {"command": command, "cwd": str(cwd)}, **extra}
     return subprocess.run(
         ["bash", str(SCRIPT)],
         input=json.dumps(payload),
@@ -352,3 +352,22 @@ def test_commit_message_mentioning_milestone_done_is_commit_not_close(beacon_pro
     result = _run(beacon_project_dir, "git commit -m 'fix: after beacon milestone done'")
     assert "Commit detected" in result.stdout
     assert "Target close" not in result.stdout
+
+
+import pytest  # noqa: E402
+
+_CREATED = "https://github.com/x/y/pull/9\n"
+
+
+@pytest.mark.parametrize("response,announced", [
+    ({"stdout": _CREATED}, True), (_CREATED, True), (None, True), ({}, True),
+    ({"stdout": "HTTP 403: GraphQL is not available"}, False), ({"stdout": "", "stderr": "failed"}, False)])
+def test_pr_open_is_announced_only_when_a_pr_was_opened(beacon_project_dir, response, announced):
+    """gh pr create の失敗や --help で「PR opened」と言わない (e-7612)。bash と Python で同じ。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from beacon_cli.hooks import post_commit
+    extra = {} if response is None else {"tool_response": response}
+    out = _run(beacon_project_dir, "gh pr create --title x", **extra)
+    assert ("PR opened" in out.stdout) is announced
+    assert post_commit._pr_was_opened(extra) is announced

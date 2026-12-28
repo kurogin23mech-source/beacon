@@ -4617,6 +4617,9 @@ REVIEW_GATE_MARK_TIMEOUT = 150
 
 #: GitHub の必須チェックの名前と、その印を付けるスクリプト (ms-119 e-4073)
 REVIEW_GATE_CONTEXT = "beacon-review-gate"
+#: 人間がレビューを省くと決めたときの打ち方。止まったときの案内に使う
+REVIEW_SKIP_AND_MERGE = ("BEACON_PR_MERGE_USER_OVERRIDE=1 BEACON_REVIEW_SKIP_USER_OVERRIDE=1 "
+                         "beacon pr merge <entry-id> --skip-reviews \"理由\"")
 REVIEW_GATE_SCRIPT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "scripts", "review-gate-ci.py")
@@ -5090,6 +5093,8 @@ def format_review_gate_block_error(ob: dict, *, action: str,
         f"(/beacon-review-run が最後に自動で叩きます)。\n"
         f"  不要と判断したなら理由付きで免除: "
         f"`beacon review skip --type <type> --pr {pr_number} --reason \"...\"`。\n"
+        + (f"  人間が省いて取り込むと決めたときは、まとめて: {REVIEW_SKIP_AND_MERGE}\n"
+           if action == "merge" else "") +
         f"  いまの関門の状態だけを見たい (何も変えたくない) なら: "
         f"`beacon review status --pr {pr_number}`。\n"
         f"  やむを得ず飛ばす場合のみ: BEACON_PR_REVIEW_OVERRIDE=1 "

@@ -122,13 +122,18 @@ emit() {
 # silent wake loss is exactly the drift this review machinery exists to prevent).
 SKILL=""
 NODE=""
+# gh pr create の失敗や --help でも「PR opened」と言わないように、出力に PR の URL が
+# 在るかを見る。出力を受け取れない呼び出し元では、今までどおり通知する (起こし漏れより誤報)。
+PR_OPENED=$(printf '%s' "$INPUT" | jq -r '
+  (.tool_response | if type == "object" then .stdout else . end) as $out
+  | if ($out | type) == "string" then ($out | test("https://[^ /]+/[^ /]+/[^ /]+/pull/[0-9]+")) else true end')
 if echo "$CMD_BARE" | grep -qE 'git commit '; then
   emit "BEACON: Commit detected. You MUST now run /beacon-log Skill to record this commit."
   SKILL="/beacon-log"
 elif echo "$CMD_BARE" | grep -qE 'git push'; then
   emit "BEACON: Push detected. You MUST now run /beacon-push Skill to record this push."
   SKILL="/beacon-push"
-elif echo "$CMD_BARE" | grep -qE 'beacon pr (add|create)|gh pr create'; then  # review_nodes.py id=pr-open
+elif [ "$PR_OPENED" = "true" ] && echo "$CMD_BARE" | grep -qE 'beacon pr (add|create)|gh pr create'; then  # review_nodes.py id=pr-open
   # ms-119 e-4060: a PR-open is a review 節目. Before this branch the review-due
   # trigger fired into a file but nothing WOKE the AI to consume it (unlike
   # commit/push/deploy, which each have a MUST-run wake here) — so AX /

@@ -215,12 +215,12 @@ cmd_pr() {
             shift
             local entry_id=""
             local json_flag=""
-            local skip_reviews=""
+            local skip_reviews="" skip_given=""
 
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --json) json_flag="1"; shift ;;
-                    --skip-reviews) _need_flag_value "$#" "$1"; skip_reviews="$2"; shift 2 ;;
+                    --skip-reviews) _need_flag_value "$#" "$1"; skip_reviews="$2"; skip_given="1"; shift 2 ;;
                     -?*)           _guard_flag "$1" ;;
                     *)      entry_id="$1"; shift ;;
                 esac
@@ -231,7 +231,7 @@ cmd_pr() {
                 exit 1
             fi
             BEACON_ENTRY_ID="$entry_id" BEACON_JSON="$json_flag" \
-                BEACON_SKIP_REVIEWS_REASON="$skip_reviews" python3 "$COMMANDS_PY" pr_merge
+                BEACON_SKIP_REVIEWS="$skip_given" BEACON_SKIP_REVIEWS_REASON="$skip_reviews" python3 "$COMMANDS_PY" pr_merge
             ;;
         sync)
             # ms-61 / e-2005: align beacon PR entries with GitHub state.

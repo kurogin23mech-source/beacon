@@ -8,6 +8,7 @@
 5. レビューの免除は、人間の合図が無ければ何も書かずに止まる
 """
 import importlib.util
+import io
 import json
 import types
 from pathlib import Path
@@ -78,6 +79,16 @@ def test_create_shows_why_github_refused(gh):
     got = gh_port.SubprocessGhAdapter().run(
         CREATE + ["-t", "t", "-b", "b", "-B", "main", "-H", "feat", "-R", "o/r"])
     assert got.returncode == 1 and "HTTP 422" in got.stderr and "feat を push して" in got.stderr
+
+
+@pytest.mark.parametrize("flags", [["--body-file", "-"], ["-F", "-"], ["--body-file=-"]])
+def test_a_piped_body_reaches_both_gh_and_rest(gh, monkeypatch, flags):
+    """標準入力は 1 回しか読めない。gh に読ませた後で読み直すと、本文が空の PR ができる。"""
+    monkeypatch.setattr(gh_port.sys, "stdin", io.StringIO("本文"))
+    asked = gh((1, "", REFUSED), (0, json.dumps({"html_url": URL}), ""))
+    got = gh_port.SubprocessGhAdapter().run(CREATE + ["-t", "t", "-B", "main", "-H", "feat"] + flags)
+    assert got.returncode == 0
+    assert asked[0][1] == json.loads(asked[1][1])["body"] == "本文"
 
 
 def test_an_existing_pr_is_named_with_the_next_step(gh):
@@ -197,6 +208,12 @@ def test_the_limits_nest():
         assert cs.REVIEW_GATE_MARK_TIMEOUT < commands._CLI_MAX_SECONDS_BY_COMMAND[command]
 
 
+def test_a_forgotten_pr_number_is_pointed_out(gh, no_wait):
+    gh((1, "", PROXY_403))
+    ok, _via, why = gate.set_mark("success", SHA, {**PAYLOAD, "pr": ""})
+    assert not ok and "--pr" in why
+
+
 def _pull(sha=SHA, state="open"):
     return (0, json.dumps({"state": state, "head": {"sha": sha}}), "")
 
@@ -210,10 +227,10 @@ def test_request_marks_the_current_head(gh, no_wait, monkeypatch):
     assert "description=実施: ax" in argv and "target_url=https://run" in argv
 
 
-@pytest.mark.parametrize("pull", [_pull(sha="b" * 40), _pull(state="closed")])
-def test_request_for_another_version_is_refused(gh, no_wait, pull):
+@pytest.mark.parametrize("pull,why", [(_pull(sha="b" * 40), "違います"), (_pull(state="closed"), "開いていません")])
+def test_request_for_another_version_is_refused(gh, no_wait, pull, why):
     asked = gh(pull)
-    assert "違います" in gate.apply_request({"pr": "7", "sha": SHA})
+    assert why in gate.apply_request({"pr": "7", "sha": SHA})
     assert len(asked) == 1
 
 
@@ -246,11 +263,11 @@ def pr(monkeypatch, tmp_path):
     """PR #7 (o/r)。レビューは 1 つもしていない。差し替えるのは GitHub と git だけ。"""
     triggers = tmp_path / "triggers"
     triggers.mkdir()
-    state = types.SimpleNamespace(head=SHA, mark="pending", posted=[])
+    state = types.SimpleNamespace(head=SHA, mark="pending", posted=[], pr_state="OPEN")
     for mod in (cs, commands):
         monkeypatch.setattr(mod, "_get_triggers_dir", lambda: str(triggers), raising=False)
         monkeypatch.setattr(mod, "_review_skips_log_path", lambda: str(tmp_path / "skips.jsonl"), raising=False)
-        monkeypatch.setattr(mod, "resolve_pr_head", lambda *a, **k: (state.head, "OPEN", ""), raising=False)
+        monkeypatch.setattr(mod, "resolve_pr_head", lambda *a, **k: (state.head, state.pr_state, ""), raising=False)
     monkeypatch.setattr(cs, "_review_done_dir", lambda: (str(tmp_path / "ledger"), True))
     monkeypatch.setattr(gh_port, "commit_status", lambda *a: state.mark)
     monkeypatch.setattr(cmd_pr, "post_review_gate_mark", lambda *a: state.posted.append(a) or "")
@@ -295,7 +312,39 @@ def test_no_mark_when_it_is_there_or_unused(pr, mark):
 def test_no_mark_for_an_unreviewed_pr(pr, capsys):
     pr.review("ax")
     pr.ensure_mark()
-    assert pr.posted == [] and "maintainability のレビューが" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert pr.posted == [] and "maintainability のレビューが" in err and "--skip-reviews" in err
+
+
+def test_no_mark_for_a_merged_pr(pr):
+    """取り込み済みの PR に印を頼むと、付かない印を 90 秒待つ (PR #863 の取り込みで起きた)。"""
+    pr.review("ax"), pr.review("maintainability")
+    pr.pr_state = "MERGED"
+    pr.ensure_mark()
+    assert pr.posted == []
+
+
+def test_one_type_can_be_waived_without_its_nudge(pr, monkeypatch, capsys):
+    """別のコンテナで作った PR には review-due の印が無い。1 種別だけの省略を失敗に見せない。"""
+    for name, value in {"BEACON_REVIEW_TYPE": "maintainability", "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
+                        "BEACON_REASON": "x", "BEACON_REVIEW_SKIP_USER_OVERRIDE": "1",
+                        "BEACON_REVIEW_GATE_CI": ""}.items():
+        monkeypatch.setenv(name, value)
+    commands.cmd_review_skip()                               # SystemExit(3) にならない
+    assert set(pr.waived()) == {"maintainability"}
+
+
+@pytest.mark.parametrize("reason", ["", "  ", "--json"])
+def test_a_missing_reason_records_nothing(pr, monkeypatch, capsys, reason):
+    monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
+    monkeypatch.setenv("BEACON_PR_MERGE_USER_OVERRIDE", "1")
+    monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
+    monkeypatch.setenv("BEACON_SKIP_REVIEWS", "1")
+    monkeypatch.setenv("BEACON_SKIP_REVIEWS_REASON", reason)
+    monkeypatch.setattr(cmd_pr, "load_project", lambda: pytest.fail("読む前に止まる"))
+    with pytest.raises(SystemExit) as e:
+        cmd_pr.cmd_pr_merge()
+    assert e.value.code == 2 and pr.waived() == {} and "理由が要ります" in capsys.readouterr().err
 
 
 def test_a_human_waiver_gets_the_mark(pr, monkeypatch):
@@ -360,8 +409,11 @@ def test_a_failed_waiver_stops_the_merge(pr, monkeypatch, capsys):
     assert e.value.code == 3 and "先に記録した ax の免除は残っています" in capsys.readouterr().err
 
 
-def test_both_entrypoints_pass_the_reason():
-    """bash と Python の入口が、同じ環境変数で理由を渡す。"""
-    for path in ("bin/lib/cmd_pr.sh", "beacon_cli/dispatch.py"):
-        text = (ROOT / path).read_text(encoding="utf-8")
-        assert "--skip-reviews" in text and "BEACON_SKIP_REVIEWS_REASON" in text, path
+@pytest.mark.parametrize("words,given,reason", [([], "", ""), (["--skip-reviews", "小さな修正"], "1", "小さな修正"),
+                                                (["--skip-reviews", ""], "1", "")])
+def test_both_entrypoints_pass_the_same_values(monkeypatch, tmp_path, words, given, reason):
+    """bash と Python の入口が、同じ値を渡す。"""
+    import dispatch_probe_e7612 as probe
+    want = {"BEACON_ENTRY_ID": "e-1", "BEACON_SKIP_REVIEWS": given, "BEACON_SKIP_REVIEWS_REASON": reason}
+    assert probe.by_python(monkeypatch, ["pr", "merge", "e-1", *words], want) == want
+    assert probe.by_bash(tmp_path, ["merge", "e-1", *words], want) == want

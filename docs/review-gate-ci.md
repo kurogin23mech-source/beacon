@@ -86,7 +86,7 @@ required checks (never clobbering them); if not, minimal protection is created.
 Optional, for the local flow to flip the check green automatically: export
 `BEACON_REVIEW_GATE_CI=1` in the session where `/beacon-review-run` finishes
 (otherwise flip it manually with `scripts/review-gate-ci.py set --state success
---sha <PR head sha>`).
+--sha <PR head sha> --pr <PR number>`).
 
 ### Where commit statuses cannot be written (Claude Code on the web)
 
