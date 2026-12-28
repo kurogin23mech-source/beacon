@@ -185,11 +185,14 @@ def test_an_explicit_user_override_still_pushes(world, monkeypatch):
     assert _gate_pushes(world), world
 
 
-def test_a_skip_that_waived_nothing_does_not_push(world, monkeypatch, tmp_path):
-    """一致する義務が無い skip (PR 番号の打ち間違い等) で、その PR を緑にしない。"""
+def test_a_skip_that_waived_nothing_does_not_push(world, monkeypatch):
+    """一致する義務が無い skip で、その PR を緑にしない。
+
+    「義務が無い」は関門と同じ導出で決まる (e-7612、PR #858)。maintainability はいまの版に
+    対して実施済みなので、それを免除しても何も免除していない。
+    """
     monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "1")
-    for f in (tmp_path / "triggers").iterdir():
-        f.rename(tmp_path / f.name)                  # review-due を退避
+    monkeypatch.setenv("BEACON_REVIEW_TYPE", "maintainability")
     code, _out, err = _skip()
     assert code == 3, err
     assert not _gate_pushes(world), world

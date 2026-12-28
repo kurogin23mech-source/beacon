@@ -77,6 +77,7 @@ from commands_shared import (  # noqa: F401
     read_pr_review_skips,
     _fire_review_due_for_pr,
     REVIEW_GATE_CONTEXT,
+    REVIEW_SKIP_AND_MERGE,
     post_review_gate_mark,
     review_gate_ci_description,
     resolve_pr_head,
@@ -1323,6 +1324,13 @@ def cmd_pr_merge():
             file=sys.stderr,
         )
         sys.exit(2)
+    _skip_reason = (os.environ.get("BEACON_SKIP_REVIEWS_REASON", "") or "").strip()
+    if os.environ.get("BEACON_SKIP_REVIEWS", "") == "1" and (
+            not _skip_reason or _skip_reason.startswith("--")):
+        print(f"Error: --skip-reviews には、レビューを省く理由が要ります (受け取った値: {_skip_reason!r})。"
+              f"何も記録せず、取り込んでもいません。\n"
+              f"  使い方: beacon pr merge <entry-id> --skip-reviews \"理由\"", file=sys.stderr)
+        sys.exit(2)
     import datetime
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = load_project()
@@ -1337,7 +1345,6 @@ def cmd_pr_merge():
     # are orthogonal (they gate the AI-merge-autonomy boundary, not the review).
     _pr_num = _pr_number_from_url(entry.get("meta", {}).get("url", ""))
     _pr_repo = _recorded_pr_repo(entry)
-    _skip_reason = (os.environ.get("BEACON_SKIP_REVIEWS_REASON", "") or "").strip()
     if _skip_reason:
         _skip_owed_reviews(_pr_num, _pr_repo, entry, _skip_reason)
     _gated_head = _review_gate_check(_pr_num, pr_repo=_pr_repo, action="merge")
@@ -1433,10 +1440,14 @@ def _ensure_review_gate_mark(pr_number: str, pr_repo: str, head: str) -> None:
         return
     if state in ("", "success"):
         return
-    obligations = pr_review_obligations(pr_number, pr_repo, head_sha=head)
+    obligations = pr_review_obligations(pr_number, pr_repo)
+    if obligations.get("pr_state") != "OPEN" or obligations.get("head_sha") != head:
+        return                      # 取り込み済み・閉じた・版が動いた。どうするかは、この後の取り込みが言う
     refusal = review_gate_mark_refusal(obligations)
     if refusal:
-        print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) は付けていません: {refusal}", file=sys.stderr)
+        print(f"⚠ GitHub の印 ({REVIEW_GATE_CONTEXT}) は付けていません: {refusal}\n"
+              f"  レビューを実行する (/beacon-review-run) か、人間が省くと決めたときだけ "
+              f"{REVIEW_SKIP_AND_MERGE}", file=sys.stderr)
         return
     print(f"GitHub に印 ({REVIEW_GATE_CONTEXT}) を付けています…", file=sys.stderr)
     error = post_review_gate_mark(pr_number, pr_repo, head, review_gate_ci_description(obligations))

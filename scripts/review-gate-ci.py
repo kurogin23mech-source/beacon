@@ -161,9 +161,10 @@ def set_mark(state, sha, payload):
     if not error:
         return True, "direct", ""
     # Actions の中から合図を送ると、自分をまた呼ぶだけになる
-    if state != "success" or "403" not in error or not payload["pr"] \
-            or os.environ.get("GITHUB_ACTIONS") == "true":
+    if state != "success" or "403" not in error or os.environ.get("GITHUB_ACTIONS") == "true":
         return False, "direct", error
+    if not payload["pr"]:
+        return False, "direct", f"{error} — --pr <PR 番号> を付けると、代わりに GitHub Actions に頼めます"
     error = _not_reviewed(payload["pr"], sha)
     if error:
         return False, "actions", error
@@ -182,9 +183,10 @@ def apply_request(request):
         return f"PR #{pr} を読めませんでした: {_one_line(err)}"
     pull = json.loads(out)
     head = (pull.get("head") or {}).get("sha")
-    if pull.get("state") != "open" or head != sha:
-        return (f"PR #{pr} の先頭は {str(head)[:12]} ({pull.get('state')}) で、頼まれた {sha[:12]} と"
-                f"違います。レビューしていない版には印を付けません")
+    if pull.get("state") != "open":
+        return f"PR #{pr} は開いていません ({pull.get('state')})。印は要りません"
+    if head != sha:
+        return (f"PR #{pr} の先頭は {str(head)[:12]} で、頼まれた {sha[:12]} と違います。レビューしていない版には印を付けません")
     payload = status_payload("success", pr=pr, description=_one_line(request.get("description") or ""))
     return _post_status(sha, payload, target_url=os.environ.get("GATE_RUN_URL", ""))
 
