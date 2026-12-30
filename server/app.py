@@ -54,7 +54,8 @@ _last_tick_at: str = ""
 _last_tick_report: dict = {}
 _server_start_at: "datetime.datetime | None" = None
 
-app = FastAPI(title="Beacon API", version="0.1.0", debug=False)
+app = FastAPI(title="Beacon API", version="0.1.0", debug=False,
+              docs_url=None, redoc_url=None, openapi_url=None)
 
 app.add_middleware(
     CORSMiddleware,

@@ -12,81 +12,14 @@ from typing import Any, List, Optional, Tuple
 
 
 THRESHOLDS: Tuple[int, ...] = (20, 40, 60, 80, 100)
-"""Context-usage thresholds (percent) at which the hook fires."""
-
 DEFAULT_CONTEXT_LIMIT_200K: int = 200_000
 DEFAULT_CONTEXT_LIMIT_1M: int = 1_000_000
-"""Model-class denominators. ``[1m]`` suffix in the model id forces 1M."""
-
 _LEGACY_200K_RE = re.compile(r"claude-[0-3][.\-]", re.IGNORECASE)
 
 STATE_FILE_REL = Path(".claude") / "context-usage-state.json"
-"""LEGACY per-cwd state file (pre e-6588). **Neither written nor read** — it is
-deleted when found; see ``_remove_legacy_state_file`` for why and for the scope
-of that deletion (ms-166 e-6919).
-
-The reasoning lives THERE and not here on purpose. This constant briefly had
-three descriptions of the same rule — a comment above it, this docstring, and
-the helper's docstring — and the independent review of PR #792 caught this one
-still asserting the opposite ("Still WRITTEN for one release ... remove the
-write once every deployed bridge reads STATE_DIR_REL"), i.e. naming as a future
-task the very thing that commit had just done. One address for the rule, the
-rest are pointers."""
-
 STATE_DIR_REL = Path(".claude") / "context-usage"
-"""Per-session state directory (ms-159 / e-6588).
-
-Why a directory of ``<session_id>.json`` files and not one shared file:
-
-* The threshold dedup key is the Claude Code ``session_id``. A single per-cwd
-  file can remember only ONE session, so with two Claude sessions running in
-  the same folder each Stop hook saw "session changed" and reset the other's
-  notified list — the 20/40 % note request re-fired on every alternation
-  (observed 2026-09-23/24). Keying the FILE by session makes that reset path
-  structurally impossible: a session can only ever read and write its own
-  record, so no other writer can touch its dedup state.
-* A dict inside one shared file would still leave two hooks racing on one
-  write (read-modify-write with no lock) — the same interleaving that caused
-  the reset, just one level down. One file per writer has no shared write.
-* The bridge (channel/bus-context-usage.mjs) reads this directory too and
-  must pick the record of ITS OWN terminal. Each record therefore carries the
-  hook's ancestor pids + ``BEACON_PARENT_PID`` (see ``_identity_fields``); the
-  bridge matches its ``process.ppid`` (= the Claude Code process, a common
-  ancestor of both the hook and the MCP bridge) against ``pids``.
-"""
-
 ABANDONED_AFTER_DAYS = 7
-"""Age after which a sibling record is prunable without a liveness probe.
-
-Reached whenever the pid probe cannot answer — off POSIX (where it must never
-run), and ALSO on POSIX when a record carries no ``pids`` at all. The Stop hook
-refreshes ``updated_at`` every turn, so this bound sits far from any live
-session (ms-166 / e-6917: before this, pruning returned immediately on
-non-POSIX and the folder grew forever on Windows).
-
-The exact rule is ``_record_is_abandoned``; this note explains the number."""
-
 DEDUP_DIR_NAME = "context-usage-dedup"
-"""Folder name for the THRESHOLD DEDUP record (ms-166 / e-6917).
-
-Two different facts were living in one file and only one of them is per-cwd:
-
-* "what % is this terminal at" — per TERMINAL. The bridge
-  (``channel/bus-context-usage.mjs``) reads it from the cwd it was started in
-  to paint that terminal's badge, so it must stay at ``STATE_DIR_REL``.
-* "which thresholds has this SESSION already been notified about" — per
-  SESSION. Its key is the Claude Code ``session_id``, which does not change
-  when the session walks into a git worktree.
-
-Keying the dedup record by session but STORING it per cwd split the dedup
-state the moment one session crossed cwds: each copy independently held
-``notified_thresholds`` and re-fired every threshold (observed 2026-10-09 by a
-peer session — 40 % and 60 % delivered twice, one extra note set written).
-``/beacon-session-fork`` makes worktree hopping normal, so the people who use
-Beacon most were the ones who hit it. The dedup record therefore lives under a
-base that is the SAME for every worktree of one repository (see
-``_worktree_shared_base``) and the per-cwd record keeps serving the bridge."""
-
 _SAFE_SESSION_ID_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 

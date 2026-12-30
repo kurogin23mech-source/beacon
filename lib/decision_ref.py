@@ -66,6 +66,13 @@ def for_file(rows: list, path: str) -> list:
     return [r for r in rows if FILE_TAG + path in (r.get("evidence") or []) and r.get("decision_id") not in old]
 
 
+def lost_files(rows: list, root: str) -> list:
+    old = _superseded(rows)
+    return [(r, e[len(FILE_TAG):]) for r in rows if r.get("decision_id") not in old
+            for e in (r.get("evidence") or [])
+            if e.startswith(FILE_TAG) and not os.path.exists(os.path.join(root, e[len(FILE_TAG):]))]
+
+
 def replacement_of(rows: list, decision_id: str) -> Optional[dict]:
     return next((r for r in rows if SUPERSEDES_TAG + decision_id in (r.get("evidence") or [])), None)
 

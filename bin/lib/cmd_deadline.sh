@@ -1,5 +1,3 @@
-# shellcheck shell=bash
-
 cmd_deadline_due() {
     ensure_project
     local json_flag=""

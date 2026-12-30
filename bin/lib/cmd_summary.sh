@@ -1,4 +1,3 @@
-# shellcheck shell=bash
 # requires-fn: ensure_project
 # requires-var: COMMANDS_PY
 

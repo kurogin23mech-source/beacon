@@ -1,4 +1,3 @@
-# shellcheck shell=bash
 # requires-fn: ensure_project
 # requires-cmd: cmd_status
 

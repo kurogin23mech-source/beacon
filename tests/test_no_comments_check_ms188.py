@@ -48,6 +48,20 @@ def test_strings_directives_and_config_are_left_alone(path, text):
     assert _found(path, text) == []
 
 
+@pytest.mark.parametrize("path,text", [
+    ("a.py", "x = 1\n#! this is a hack\n"),
+    ("a.py", "x = 1  # see encoding: utf-8 quirk\n"),
+    ("a.py", 'LIMIT = 1\n"why the limit is one"\n'),
+    ("a.py", 'def f():\n    x = 1\n    f"why {x}"\n'),
+    ("a.sh", "echo hi\n#! why\n"),
+    ("a.sh", "# requires-fn: this explains, in words.\n"),
+    ("a.js", "// @BUILD:SHARED-START because\n"),
+    ("a.go", "package a\n\n//go:nolint because\n"),
+])
+def test_borrowing_the_shape_of_an_exception_does_not_pass(path, text):
+    assert len(_found(path, text)) == 1
+
+
 def test_a_lint_suppression_is_not_an_exception():
     assert _found("a.py", "import os  # noqa: F401\n") == ["# noqa: F401"]
 

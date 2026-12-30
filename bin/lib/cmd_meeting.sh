@@ -1,4 +1,3 @@
-# shellcheck shell=bash
 # requires-fn: ensure_project _guard_positional _require_audit_reason
 # requires-var: COMMANDS_PY BEACON_ACK_SENTINEL
 
