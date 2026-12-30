@@ -226,14 +226,52 @@ def done(cli, monkeypatch, tmp_path_factory):
     return types.SimpleNamespace(run=run, cli=cli, ledger=ledger)
 
 
-def test_unchanged_carries_the_open_findings_to_the_next_judge(done):
+def _merge_main_without_a_fix(done):
     path = done.cli.repo.path
     _git(path, "reset", "-q", "--hard", done.cli.repo.reviewed)
     _git(path, "switch", "-q", "main")
     _commit(path, "others.txt", "others\n")
     _git(path, "switch", "-q", "work")
     _git(path, "merge", "-q", "--no-edit", "main")
+    return path
+
+
+@pytest.mark.parametrize("extra,known,says", [
+    (rf.finding_evidence([], no_findings=True), True, "指摘 0 件"),
+    ([], False, "0 件という意味ではありません"),
+])
+def test_unchanged_keeps_zero_and_unknown_apart(done, extra, known, says, capsys):
+    _merge_main_without_a_fix(done)
+    done.cli.records[0]["evidence"][4:] = extra
     done.run(BEACON_REVIEW_UNCHANGED="1")
+    assert says in capsys.readouterr().out
+    assert len(done.cli.records) == 2
+    latest = rf.latest_review(done.cli.records, review_type="ax", pr="42", pr_repo=REPO)
+    assert latest["previous_findings"] == [] and latest["findings_known"] is known
+
+
+def test_unchanged_twice_succeeds_without_a_second_record(done, capsys):
+    _merge_main_without_a_fix(done)
+    done.run(BEACON_REVIEW_UNCHANGED="1")
+    capsys.readouterr()
+    assert done.run(BEACON_REVIEW_UNCHANGED="1") == 0
+    got = capsys.readouterr()
+    assert "記録済み" in got.out and "何も記録していません" not in got.err
+    assert len(done.cli.records) == 2 and list(done.ledger.iterdir())
+
+
+@pytest.mark.parametrize("raw", ['[{"finding": ', '"text"'])
+def test_broken_adjudications_are_named_and_nothing_else_is_suggested(done, raw, capsys):
+    assert done.run(BEACON_REVIEW_ADJUDICATIONS=raw, BEACON_REVIEW_ADJUDICATION_SUMMARY="x") == 1
+    err = capsys.readouterr().err
+    assert "--adjudications" in err and "--no-findings" not in err
+    assert len(done.cli.records) == 1 and not list(done.ledger.iterdir())
+
+
+def test_unchanged_carries_the_open_findings_to_the_next_judge(done, capsys):
+    path = _merge_main_without_a_fix(done)
+    done.run(BEACON_REVIEW_UNCHANGED="1")
+    assert "指摘 1 件" in capsys.readouterr().out
     assert len(done.cli.records) == 2
     latest = rf.latest_review(done.cli.records, review_type="ax", pr="42", pr_repo=REPO)
     assert latest["previous_sha"] == _git(path, "rev-parse", "HEAD")

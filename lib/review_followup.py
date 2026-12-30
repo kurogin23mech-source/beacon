@@ -58,10 +58,13 @@ def fetch_latest_review(*, review_type: str, pr: str, pr_repo: str) -> Optional[
 
 
 def carried_findings(*, review_type: str, pr: str, pr_repo: str, head_sha: str, base_sha: str,
-                     run_diff) -> list:
+                     run_diff) -> dict:
     previous = fetch_latest_review(review_type=review_type, pr=pr, pr_repo=pr_repo)
     if not previous:
         raise ValueError("この PR の、この種別の前回のレビューの記録がありません")
+    if previous["previous_sha"] == head_sha:
+        return {"already_recorded": True, "evidence": [],
+                "message": "この版は、この種別で記録済みです。judge は要りません。"}
     argv, reason = followup_diff_argv(
         previous_sha=previous["previous_sha"], head_sha=head_sha, base_sha=base_sha)
     if not argv:
@@ -71,8 +74,13 @@ def carried_findings(*, review_type: str, pr: str, pr_repo: str, head_sha: str, 
         raise ValueError(f"前回の版との差分を取れません ({error})")
     if diff.strip():
         raise ValueError("前回レビューした版から、PR に変更があります")
-    return finding_evidence(previous["previous_findings"],
-                            no_findings=previous["findings_known"] and not previous["previous_findings"])
+    findings = previous["previous_findings"]
+    evidence = finding_evidence(findings, no_findings=previous["findings_known"] and not findings)
+    message = (f"PR に変更が無いので judge を起動せず、前回の指摘 {len(findings)} 件と採否を引き継ぎました。"
+               if previous["findings_known"] else
+               "PR に変更が無いので judge を起動していません。前回の指摘の中身は記録に無く、引き継げませんでした "
+               "(0 件という意味ではありません)。")
+    return {"already_recorded": False, "evidence": evidence, "message": message}
 
 
 def adjudication_error(adjudications: list) -> str:

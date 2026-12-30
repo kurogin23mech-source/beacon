@@ -4881,7 +4881,11 @@ def _adjudications_from_env() -> list:
         return []
     try:
         parsed = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        if os.environ.get("BEACON_PR_NUMBER", "").strip():
+            print(f"Error: --adjudications の JSON 解析に失敗しました ({exc})。関門は開きません。何も記録していません。"
+                  "JSON を直して打ち直してください。", file=sys.stderr)
+            sys.exit(1)
         # ms-166 e-6997 (独立 AX レビュー misleading): 旧文言は「review gate は解消
         # します」と断定していたが、default-deny の下では **事実と逆**。実測: この
         # 警告の数行後に「採否が未記録のままでは関門を開けません」で exit 1 になり、
@@ -4896,6 +4900,10 @@ def _adjudications_from_env() -> list:
         return [parsed]                      # 単一 finding の自然形を昇格 (AX-1)
     if isinstance(parsed, list):
         return parsed
+    if os.environ.get("BEACON_PR_NUMBER", "").strip():
+        print(f"Error: --adjudications は指摘の一覧 (list) で渡してください "
+              f"(受け取り: {type(parsed).__name__})。関門は開きません。何も記録していません。", file=sys.stderr)
+        sys.exit(1)
     print(f"  ⚠ --adjudications は list または object である必要があります "
           f"(受け取り: {type(parsed).__name__}) "
           "— 採否 0 件として扱います。--adjudication-summary も --no-findings も "
@@ -5131,7 +5139,7 @@ def cmd_review_done():
     _reviewed_sha = _shares["sha"]
     _sha_source = _shares["source"]
     _sha_error = _shares["sha_error"]
-    _carried = []
+    _carried = {}
     if _unchanged:
         import review_followup
         try:
@@ -5143,8 +5151,8 @@ def cmd_review_done():
                   f"  `beacon review context --type {review_type} --pr {pr_number}` で bundle を作り、"
                   f"judge に見せてから記録してください。", file=sys.stderr)
             sys.exit(1)
-        _adj_summary = "PR に変更が無いので judge を起動せず、前回の指摘と採否を引き継いだ"
-        print(f"前回の指摘 {sum(e.startswith('finding:') for e in _carried)} 件を引き継ぎます (judge は起動していません)。")
+        _adj_summary = _carried["message"]
+        print(_carried["message"])
     _owed_before = _pr_open_review_nudge_pending_types(pr_number, pr_repo)
     # 「既に台帳に在るか」も **この実行が書く前に** 見る。後で見ると、この実行自身の
     # 記録で必ず真になり、下の「義務が無かったので非 0 で終える」分岐が死ぬ
@@ -5160,9 +5168,11 @@ def cmd_review_done():
     # ms-166 e-6997: 採否は上の default-deny を通っているので、ここに来た時点で
     # 「findings の採否が在る」か「0 件だと明示された」のどちらか。どちらの場合も
     # decision arm に 1 行載せる (= 省略で記録が消える形を無くした)。
-    _record_review_adjudication_decision(
-        review_type, pr_number, _adj_summary, _adjudications, pr_repo,
-        no_findings=_no_findings, reviewed_sha=_reviewed_sha, carried=_carried)
+    if not _carried.get("already_recorded"):
+        _record_review_adjudication_decision(
+            review_type, pr_number, _adj_summary, _adjudications, pr_repo,
+            no_findings=_no_findings, reviewed_sha=_reviewed_sha,
+            carried=_carried.get("evidence", ()))
     # ms-166 e-6899: 実施した事実を作業フォルダ横断の台帳に足す。これを足すのは
     # トリガーファイルを消した **後** で、かつ remaining を数える **前**。
     # fork で打ったときに親からも実施済みとして見えるようにするのが目的。
