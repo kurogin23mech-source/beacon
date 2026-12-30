@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = "0.66.0"
+__version__ = "0.67.0"
 
 import json
 import os
