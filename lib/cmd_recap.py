@@ -1,35 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_recap.py — the `beacon recap *` command family (ms-184).
-
-Two verbs, one derivation
-=========================
-Both read-only verbs answer "what moved in this period" from the single
-definition in :mod:`progress_window`, but they answer two DIFFERENT human
-questions and so stay two verbs (ms-184 SPEC 方針 6):
-
-``beacon recap projects``
-    「昨日って何やったっけ」— **breadth**. Which of the projects I own moved
-    at all. Projects that did not move are not returned: a list where every
-    project looks the same is the problem this replaces (方針 2). (e-7017)
-
-``beacon recap targets``
-    「あのプロジェクト直近何やってたっけ」— **depth**. Which Targets of ONE
-    project progressed, and the evidence that moved them. ``--project <id>``
-    reads a project OTHER than the current one without moving the working
-    directory or swapping a config file (e-7015 + e-7020), which is what CORE
-    doc ``ux-principle-no-terminal`` requires.
-
-Project selection follows the write side's existing spelling — ``--project
-<id>``, as ``beacon dm send`` / ``beacon dm audit`` already use (方針 7).
-``--as-project`` is deliberately NOT reused: that flag means "what would
-project P be allowed to see" (a disclosure view), a different question.
-
-Period selection never asks a person to compute a date (受入条件 7):
-``--since yesterday`` / ``3d`` / ``last-week`` / ``2026-10-14`` all parse, in
-:func:`date_window.parse_since`. ``--from`` / ``--to`` remain for an explicit
-range.
-"""
-
 import json
 import os
 import sys
@@ -43,24 +12,10 @@ from commands_shared import (
     _get_api_client,
 )
 
-#: Used when neither --since nor --from/--to is given. A week is the span over
-#: which "what has been moving" is still a useful answer; the resolved window is
-#: always printed so the default is never invisible.
 DEFAULT_SINCE = "7d"
 
 
-# ---------------------------------------------------------------------------
-# Period resolution
-# ---------------------------------------------------------------------------
-
 def _resolve_window() -> tuple:
-    """Return ``(from_date, to_date, label)`` from the env the CLI front sets.
-
-    ``--since`` and ``--from``/``--to`` are mutually exclusive: honouring one
-    while ignoring the other would answer a period the caller did not ask for,
-    and they would have no way to tell from the output. Exits 1 on a bad spec
-    rather than falling back to a different window.
-    """
     since = (os.environ.get("BEACON_SINCE", "") or "").strip()
     from_date = (os.environ.get("BEACON_FROM", "") or "").strip()
     to_date = (os.environ.get("BEACON_TO", "") or "").strip()
@@ -70,14 +25,6 @@ def _resolve_window() -> tuple:
               "Pass one period, not two.", file=sys.stderr)
         sys.exit(1)
 
-    # AX review (PR#803, high): one side alone used to be accepted and treated
-    # as unbounded on the other side. Measured: `--to 2026-10-14` with no
-    # --from returned 179 targets / 7625 evidence (the whole project history)
-    # against 27 / 307 for the documented default, with exit code 0 and a
-    # window label of "…..2026-10-14". A caller who bounded a query and got
-    # everything back cannot tell from the output that it happened — the exact
-    # silent-scope-change this milestone exists to remove. An explicit range
-    # now needs both ends; an open-ended period is what --since is for.
     if bool(from_date) != bool(to_date):
         missing = "--from" if to_date else "--to"
         given = "--to" if to_date else "--from"
@@ -105,15 +52,6 @@ def _resolve_window() -> tuple:
 
 
 def _int_env(key: str, default: int) -> int:
-    """Read a non-negative count from the env the CLI front sets.
-
-    0 is the documented "no cap" sentinel. A NEGATIVE value used to reach the
-    same `<= 0` branch and therefore meant "all" — the opposite end of the
-    scale from what the flag name says, undocumented, and silent (AX review
-    PR#803: `--evidence -1` returned every row, identically to `--evidence 0`).
-    A sign inversion that reads as success is worse than a rejection, so a
-    negative count is refused and names its own flag.
-    """
     raw = (os.environ.get(key, "") or "").strip()
     flag = "--" + key.lower().replace("beacon_", "").replace("_", "-")
     if not raw:
@@ -131,27 +69,11 @@ def _int_env(key: str, default: int) -> int:
     return value
 
 
-# ---------------------------------------------------------------------------
-# Data access
-# ---------------------------------------------------------------------------
-
-#: Failures that mean "the server could not answer" — the decision stream is
-#: cloud-only and may be absent on a deployment that predates it, so these
-#: degrade to "source not consulted". Deliberately NOT ``Exception``: an
-#: ``AttributeError`` / ``TypeError`` is a bug in THIS file, and swallowing it
-#: would report "no decisions available" forever while looking like a server
-#: limitation (that exact mistake was made and caught here during ms-184).
 _REMOTE_ERRORS = (RuntimeError, ConnectionError, TimeoutError, OSError,
                   ValueError)
 
 
 def _decisions_for(client, project_id: str) -> Optional[list]:
-    """Best-effort read of the decision stream (cloud-only, may be undeployed).
-
-    Returns ``None`` — not ``[]`` — when the stream could not be read, so
-    :func:`progress_window.derive` reports ``decision`` as a source it did NOT
-    consult instead of implying no decisions were made.
-    """
     if client is None or not project_id:
         return None
     try:
@@ -164,21 +86,6 @@ def _decisions_for(client, project_id: str) -> Optional[list]:
 
 
 def _documents_for(reader) -> Optional[list]:
-    """Best-effort document read. ``None`` — not ``[]`` — on failure.
-
-    The sibling :func:`_decisions_for` already encodes this: a source that
-    could not be READ must report itself as not consulted, or a zero result is
-    indistinguishable from a complete one. The first version of this file got
-    that right for decisions and then wrote the opposite for documents, inline,
-    at every call site — a failed store read became ``[]`` and
-    ``progress_window.derive`` reported ``document`` as CONSULTED. That
-    violates this milestone's own 受入条件 6/8 for the document source
-    specifically, which an independent maintainability review reproduced
-    (PR#803). One helper, same shape as its sibling, so the two honesty rules
-    cannot drift apart again.
-
-    ``reader`` is a zero-argument callable returning the document list.
-    """
     if reader is None:
         return None
     try:
@@ -189,11 +96,10 @@ def _documents_for(reader) -> Optional[list]:
 
 
 def _read_current_project() -> tuple:
-    """``(project_id, name, project, documents, decisions)`` for the cwd project."""
     data = load_project()
     pid = data.get("project_id", "") or ""
     def _read_docs():
-        import store as _store      # noqa: PLC0415 — optional in bare unit runs
+        import store as _store
         return _store.get_store().list_documents()
 
     documents = _documents_for(_read_docs)
@@ -210,14 +116,6 @@ def _read_current_project() -> tuple:
 
 
 def _read_named_project(project_ref: str) -> tuple:
-    """``(project_id, name, project, documents, decisions)`` for another project.
-
-    Cloud-only by nature: reading a project you are not standing in means
-    asking the one shared truth source for it (方針 3). In local mode there is
-    no other project to read, so this says so instead of silently recapping
-    the current one — answering a different project than the one asked for
-    would be indistinguishable from the right answer in the output.
-    """
     if not _is_cloud_mode():
         print(f"Error: --project {project_ref} needs cloud mode "
               "(this project is local-only, so there is no other project to "
@@ -227,20 +125,14 @@ def _read_named_project(project_ref: str) -> tuple:
     client, _config = _get_api_client()
 
     pid = project_ref
-    # No ImportError guard here, unlike the ``store`` import in
-    # _read_current_project: project_ref is a leaf lib module with no optional
-    # dependencies, so it is always importable wherever cmd_recap is
-    # (maintainability review PR#803 flagged the asymmetry as unexplained).
     try:
-        import project_ref as _pr   # noqa: PLC0415
+        import project_ref as _pr
         pid = _pr.resolve_project_ref(project_ref,
                                       db_or_lister=lambda: client.list_projects())
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     except _REMOTE_ERRORS:
-        # Slug expansion needs the project listing; without it the ref is used
-        # verbatim and the read below returns the server's own 404.
         pid = project_ref
 
     try:
@@ -258,12 +150,7 @@ def _read_named_project(project_ref: str) -> tuple:
             _decisions_for(client, pid))
 
 
-# ---------------------------------------------------------------------------
-# beacon recap targets  (e-7015 / e-7020)
-# ---------------------------------------------------------------------------
-
 def cmd_recap_targets():
-    """Print the Targets of one project that progressed in the period."""
     lo, hi, label = _resolve_window()
     evidence_limit = _int_env("BEACON_EVIDENCE", 5)
     limit = _int_env("BEACON_LIMIT", 0)
@@ -295,13 +182,6 @@ def _print_targets(result: dict) -> None:
     w = result["window"]
     header = f"{w['from']}..{w['to']} [{w.get('spec', '')}] — {result['project_name']}"
     print(header)
-    # 分岐は moved を見る (targets ではない)。`moved` は「対象が動いた or
-    # プロジェクト直下の記録が付いた」なので、出荷だけの日は対象ゼロでも動いて
-    # いる。targets で分岐していたせいで、2 行目が「進んだ対象はありません」と
-    # 断定した直後に下の行が「プロジェクトは動いています」と訂正する、同一出力
-    # 内で矛盾する形になっていた (AX review PR#810 high)。先頭の断定行だけ読む
-    # 読み手には「何もなかった」と読め、この task が直した誤答が表示にだけ再発
-    # していた。
     if not result.get("moved"):
         print("  この期間に進んだ対象はありません。")
     elif not result["targets"]:
@@ -329,11 +209,6 @@ def _print_targets(result: dict) -> None:
 
 
 def _print_caveats(result: dict) -> None:
-    """Say what could NOT be judged or was not consulted (方針 8 / 受入条件 6).
-
-    Printed for a zero result too — that is exactly when a reader is most
-    likely to conclude "nothing happened" from "we could not tell".
-    """
     unattr = result.get("unattributed") or {}
     if unattr.get("count"):
         by_kind = unattr.get("by_kind") or {}
@@ -344,9 +219,6 @@ def _print_caveats(result: dict) -> None:
 
     und = result.get("undated") or {}
     if und.get("count"):
-        # The per-project answer breaks the count down by record kind; the
-        # cross-project fold carries only the total (a 12-project breakdown
-        # would be noise at that altitude).
         by_kind = und.get("by_kind") or {}
         detail = (" (" + ", ".join(f"{k} {n}" for k, n in sorted(by_kind.items()))
                   + ")") if by_kind else ""
@@ -357,12 +229,7 @@ def _print_caveats(result: dict) -> None:
               "(この種類の動きは上の件数に入っていません)")
 
 
-# ---------------------------------------------------------------------------
-# beacon recap projects  (e-7017)
-# ---------------------------------------------------------------------------
-
 def cmd_recap_projects():
-    """Print which of the caller's projects moved in the period."""
     lo, hi, label = _resolve_window()
     limit = _int_env("BEACON_LIMIT", 0)
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -394,27 +261,6 @@ def cmd_recap_projects():
 
 
 def _server_recap(lo: str, hi: str) -> tuple:
-    """Ask the server for the whole sweep in one call.
-
-    Returns ``(result, reason)``: a result dict with an empty reason on
-    success, or ``(None, "<why>")`` when the sweep must be done locally
-    instead. The reason is RETURNED rather than parked in a module-level
-    list, which is how the first version did it — that list was appended to
-    and never cleared, and the renderer read index ``[0]``, so a second call
-    in the same process reported the FIRST call's reason (maintainability
-    review PR#803, reproduced). Returning it removes the process-lifetime
-    state instead of documenting a once-per-process precondition nothing
-    enforces.
-
-    SPEC 方針 3: the truth for every project the caller owns already lives in
-    one store, so the right shape is one period query there — not a mechanism
-    that makes projects publish summaries. ``None`` means the endpoint is not
-    available (a server predating it), and the caller then reads each project
-    itself. Both paths call the SAME ``progress_window.derive``, so they cannot
-    disagree about what counts as progress; the only difference is how many
-    round-trips it took, which the rendered ``source`` field states outright
-    rather than leaving the reader to guess.
-    """
     try:
         client, _config = _get_api_client()
     except SystemExit:
@@ -424,9 +270,6 @@ def _server_recap(lo: str, hi: str) -> tuple:
     try:
         out = client.me_recap(from_date=lo, to_date=hi)
     except _REMOTE_ERRORS as exc:
-        # Why it failed matters to the reader: "this server has no such
-        # endpoint" and "the server was briefly unreachable" look identical
-        # from here, so the reason is carried instead of guessed.
         return None, f"{type(exc).__name__}: {exc}"
     if not isinstance(out, dict) or "projects" not in out:
         return None, "server returned an unexpected shape"
@@ -437,12 +280,6 @@ def _server_recap(lo: str, hi: str) -> tuple:
 
 
 def _scan_local_only(lo: str, hi: str) -> tuple:
-    """Local mode: the only readable project is the one we are standing in.
-
-    Reported as ``source="local"`` and ``projects_scanned=1`` so the caller
-    sees that this was NOT a cross-project answer — a one-project result
-    rendered like a 12-project sweep would read as "only one project moved".
-    """
     pid, name, data, documents, decisions = _read_current_project()
     result = _pw.derive(data, from_date=lo, to_date=hi,
                         documents=documents, decisions=decisions,
@@ -451,16 +288,6 @@ def _scan_local_only(lo: str, hi: str) -> tuple:
 
 
 def _scan_owned_projects(lo: str, hi: str) -> tuple:
-    """Cloud mode: run the SAME derivation over every project the user owns.
-
-    The truth for all of them already lives in one place (方針 3), so this
-    reads each project's record and derives — it never asks projects to
-    publish a summary, which would put a second copy of the answer in play.
-
-    A project that cannot be read becomes an ``error`` row rather than being
-    skipped, so ``aggregate`` can keep "did not move" and "could not tell"
-    apart (受入条件 8).
-    """
     client, _config = _get_api_client()
     try:
         listing = client.me_list_projects() or []

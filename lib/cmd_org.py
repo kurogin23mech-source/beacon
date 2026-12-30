@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_org.py — the `beacon org *` and `beacon member *` command families (ms-127 e-4318).
-
-Extracted verbatim from commands.py (the god-module split). Holds the
-organization and project-membership CLI handlers and their member-only private
-helpers (_member_identity / _build_owner_row / _annotate_external_guests /
-_resolve_cloud_project_id). Depends only on commands_shared (upward) + leaf
-domain modules (core / store / org / operations / auth / api_client, most
-imported lazily inside functions), never on commands.py — acyclic (SPEC 方針4).
-commands.py re-imports these names so `import commands; commands.cmd_org_create()`
-and the dispatch dict keep resolving.
-"""
-
 import json
 import os
 import sys
@@ -31,20 +19,7 @@ from commands_shared import (
 )
 
 
-# --- org (organization) family ---
-
 def cmd_org_create():
-    """Create a team org (= 明示的に立てる組織). Caller becomes owner (ms-118 / e-4231).
-
-    Reads from env:
-      BEACON_ORG_NAME    (required) org display name (法人名など)
-      BEACON_USER_ID     creator user_id (local mode; cloud resolves from token)
-      BEACON_USER_EMAIL  creator email (local mode; cloud resolves from token)
-      BEACON_JSON        "1" → emit json instead of human text
-
-    org 所属はアクセスを与えない (participation-only): 作った org に社員を招いても、
-    社員は別途 project に参加させて初めてその project が見える。
-    """
     name = os.environ.get("BEACON_ORG_NAME", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     if not name:
@@ -52,8 +27,6 @@ def cmd_org_create():
               file=sys.stderr)
         sys.exit(1)
 
-    # local mode は auth token が無いので作成者 identity を渡す (cloud は無視して
-    # server が token から解決する)。
     user_id, email, _ = _resolve_creator_identity()
     try:
         doc = get_store().create_org(
@@ -68,30 +41,16 @@ def cmd_org_create():
         print(f"Created org {doc['org_id']} \"{doc['name']}\"")
         owner = (doc.get("members") or [{}])[0]
         print(f"  owner: {owner.get('email') or owner.get('user_id')}")
-        # 招待は所属だけを与え、アクセスは別途 project 参加で付く (participation-only)。
-        # `org invite` は後続タスク e-4232 で追加予定なので、未実装のコマンドを
-        # 案内しない (= ツールが実在しない次アクションを指し示さない)。
         print("  組織に社員を招く導線 (org invite) は後続 e-4232 で追加予定です。"
               "招いても所属だけで、必要な project に `beacon member add` で参加させて"
               "初めてその project が見えます (participation-only)。")
 
 
 def cmd_org_list():
-    """List orgs the caller is a member of (ms-118 / e-4231).
-
-    Reads from env:
-      BEACON_USER_ID   visibility filter (defaults to current user; org は自分が
-                       member のものだけ出す)
-      BEACON_ORG_ALL   "1" → disable the actor filter (admin view, local only)
-      BEACON_JSON      "1" → emit json
-    """
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     all_orgs = os.environ.get("BEACON_ORG_ALL", "") == "1"
 
     if all_orgs:
-        # --all (= 全件 admin view) は local mode 専用。cloud は auth token で
-        # サーバ側 filter されるため --all を渡しても効かない → 黙って素通り
-        # させず明示拒否する (= 全件を見たつもりが自分の org しか見えない誤解を防ぐ)。
         if _is_cloud_mode():
             print("Error: --all は local mode 専用です "
                   "(cloud では自分が member の org のみ表示されます)。",
@@ -100,9 +59,6 @@ def cmd_org_list():
         user_id = None
     else:
         uid, _, _ = _resolve_creator_identity()
-        # identity が解決できないときに黙って全件 admin view へ昇格しない
-        # (= help は「自分が member の org」と謳っているので、他 user の org を
-        # 混ぜて返すのは silent な開示違反)。
         if not uid:
             print("Error: 自分の identity が解決できませんでした (member 一覧を絞れません)。\n"
                   "  `beacon member whoami` で確認するか、全件を見るなら --all を指定してください。",
@@ -133,14 +89,6 @@ def cmd_org_list():
 
 
 def cmd_org_show():
-    """Show a single org by id (ms-118 / e-4231).
-
-    Reads from env:
-      BEACON_ORG_ID  (required) the org id to show
-      BEACON_JSON    "1" → emit json
-
-    member でない org は not found として扱う (= 存在を漏らさない)。
-    """
     org_id = os.environ.get("BEACON_ORG_ID", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     if not org_id:
@@ -151,9 +99,6 @@ def cmd_org_show():
     try:
         doc = get_store().get_org(org_id)
     except ValueError as e:
-        # not found: 有効な id を知る導線を添える。cloud では「member でない実在 org」も
-        # 同じ not found になる (= 存在を漏らさない業務規則) 点も明かし、id 綴りの
-        # 誤診で当て推量リトライに入るのを防ぐ。
         print(f"Error: {e}", file=sys.stderr)
         print("  自分が member の org は `beacon org list` で確認できます "
               "(member でない org も not found として扱われます)。", file=sys.stderr)
@@ -176,17 +121,6 @@ def cmd_org_show():
 
 
 def cmd_org_add_member():
-    """Add a member into an org — 所属だけ与えアクセスは付けない (ms-118 / e-4232).
-
-    CLI verb は `beacon org add-member` (別名 `invite`)。承諾フローは無く即時に
-    member になる (= project 側の token+accept 招待とは別物)。
-
-    Reads from env:
-      BEACON_ORG_ID     (required) target org id
-      BEACON_ORG_EMAIL  (required) member email (user-id は不可)
-      BEACON_ORG_ROLE   member | admin (default member)
-      BEACON_JSON       "1" → emit json
-    """
     org_id = os.environ.get("BEACON_ORG_ID", "").strip()
     email = os.environ.get("BEACON_ORG_EMAIL", "").strip()
     role = os.environ.get("BEACON_ORG_ROLE", "").strip() or "member"
@@ -213,13 +147,6 @@ def cmd_org_add_member():
 
 
 def cmd_org_remove_member():
-    """Remove a member from an org (ms-118 / e-4232).
-
-    Reads from env:
-      BEACON_ORG_ID      (required) target org id
-      BEACON_ORG_MEMBER  (required) member to remove (user_id or email)
-      BEACON_JSON        "1" → emit json
-    """
     org_id = os.environ.get("BEACON_ORG_ID", "").strip()
     target = os.environ.get("BEACON_ORG_MEMBER", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -242,16 +169,6 @@ def cmd_org_remove_member():
 
 
 def cmd_org_delete():
-    """Delete a team org — 破壊的操作なので owner のみ (ms-118 / e-4234).
-
-    二段確認 (= 誤発火防止) は `/beacon-member` Skill 側の責務。CLI は primitive として
-    owner-only ガード (cloud は server が token で enforce) と personal org 削除禁止を
-    保証する。project の org 所属リンクの後始末はしない (= re-home で先に移すのが前提)。
-
-    Reads from env:
-      BEACON_ORG_ID  (required) the org id to delete
-      BEACON_JSON    "1" → emit json
-    """
     org_id = os.environ.get("BEACON_ORG_ID", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     if not org_id:
@@ -273,17 +190,6 @@ def cmd_org_delete():
 
 
 def cmd_org_rehome():
-    """Re-home a project into an org — org 所属リンクだけ張り替える (ms-118 / e-4233).
-
-    既存 project の identity (project_id) と履歴は保ったまま所属 org を差し替える。
-    開示は移動後の org 基準で即座に再評価される (= ms-113 の開示は現在の org_id を
-    live 参照。participation-only なので、参加していない社員には引き続き見えない)。
-
-    Reads from env:
-      BEACON_ORG_REHOME_PROJECT  (required) project id to move (= 付け替える project)
-      BEACON_ORG_REHOME_TARGET   (required) destination org id (`--to`)
-      BEACON_JSON                "1" → emit json
-    """
     project_id = os.environ.get("BEACON_ORG_REHOME_PROJECT", "").strip()
     target_org_id = os.environ.get("BEACON_ORG_REHOME_TARGET", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -309,11 +215,8 @@ def cmd_org_rehome():
               "(参加していない社員には引き続き見えません = participation-only)。")
 
 
-# --- member (project membership) family ---
-
 def cmd_member_add():
-    """Add a member to the project."""
-    import operations  # lazy import to avoid circular at module load
+    import operations
 
     member_id = (os.environ.get("BEACON_MEMBER_ID", "") or "").strip()
     name = os.environ.get("BEACON_MEMBER_NAME", "")
@@ -352,41 +255,6 @@ def cmd_member_add():
 
 
 def _build_owner_row(data: dict) -> Optional[dict]:
-    """Build a project-owner row in the same shape as members[] (ms-95 e-2288).
-
-    Background: `project.json` stores the project owner in a top-level
-    ``owner`` field (= user_id string) that is structurally separate from
-    ``members[]``. Historically `beacon member list` only iterated
-    ``members[]`` and silently omitted the owner — leading AI / human readers
-    to mis-identify the highest-privilege actor (= 2026-06-23 incident:
-    profile-extractor AI sent a DM to the wrong recipient because the
-    `member list` output hid the actual project owner).
-
-    Returns a dict mirroring the members[] row shape so JSON consumers can
-    iterate one combined list:
-      {
-        "user_id":      <str>,
-        "email":        <str (best-effort, "" in pure local mode)>,
-        "display_name": <str (best-effort, "" in pure local mode)>,
-        "role":         "owner",
-        "source":       "project.owner",  # provenance marker (= AC #2 audit)
-      }
-
-    Resolution strategy for email / display_name:
-      1. **Cloud mode** (``.beacon/cloud.json`` present): call
-         ``GET /api/projects/{pid}/members`` — the server already enriches
-         ``owner_email`` + ``owner_display_name`` from the users collection.
-         Best-effort; auth / network failures fall through to (3).
-      2. **Members[] cross-reference**: if a member row carries the same
-         user_id as the project owner, reuse its email / display_name.
-      3. **Pure local fallback**: leave email / display_name empty. The
-         user_id itself is still surfaced so the row is never silently
-         omitted (the original bug).
-
-    Returns ``None`` only when ``data["owner"]`` is empty / missing
-    (= legacy local-only project that never bound an owner). Callers should
-    skip prepending in that case to preserve "no members" output.
-    """
     owner_id = (data.get("owner") or "").strip()
     if not owner_id:
         return None
@@ -394,8 +262,6 @@ def _build_owner_row(data: dict) -> Optional[dict]:
     email = ""
     display_name = ""
 
-    # Strategy 2: scan members[] for matching user_id (works in any mode and
-    # avoids an HTTP roundtrip when the data is already on hand).
     for m in core.members_list(data):
         if not isinstance(m, dict):
             continue
@@ -404,9 +270,6 @@ def _build_owner_row(data: dict) -> Optional[dict]:
             display_name = m.get("display_name", "") or m.get("name", "") or display_name
             break
 
-    # Strategy 1: cloud-mode enrichment via /members endpoint. Best-effort —
-    # silent on any failure (auth missing, offline, server 5xx) so local /
-    # disconnected workflows still emit the row.
     if not email or not display_name:
         try:
             project_file = get_project_file()
@@ -429,8 +292,6 @@ def _build_owner_row(data: dict) -> Optional[dict]:
                                 resp.get("owner_display_name") or ""
                             )
         except Exception:
-            # Best-effort enrichment — never block the owner row on cloud
-            # round-trip failures. The user_id still surfaces.
             pass
 
     return {
@@ -443,30 +304,21 @@ def _build_owner_row(data: dict) -> Optional[dict]:
 
 
 def _member_identity(m: dict) -> str:
-    """member row から org 照合に使う user 識別子を取り出す (cloud=user_id / local=id)。"""
     return (m.get("user_id") or m.get("id") or "") if isinstance(m, dict) else ""
 
 
 def _annotate_external_guests(project: dict, members: list) -> None:
-    """各 member row に ``external_guest: bool`` を in-place で付ける (ms-118 / e-4235).
-
-    外部ゲスト = project 参加者のうち、project が属する team org に所属していない人
-    (ms-113 / e-3735)。判定は org.external_guest_user_ids に一本化する (= team org
-    限定・単一真実源)。org のロードは best-effort: 解決できない (personal org /
-    org file 不在 / cloud エラー) 場合は全員 ``external_guest=False`` にして、member
-    一覧の表示そのものは決して妨げない (= 可視化は付加情報)。
-    """
     import org as org_mod
     for m in members:
         if isinstance(m, dict):
             m["external_guest"] = False
     org_id = org_mod.project_org_id(project)
     if not org_id or not org_mod.is_team_org_id(org_id):
-        return  # personal org / org 不明 → 外部ゲストの概念が無い
+        return
     try:
         org = get_store().get_org(org_id)
     except (ValueError, RuntimeError):
-        return  # ロード不能でも一覧は出す (best-effort)
+        return
     guest_ids = org_mod.external_guest_user_ids(
         org, [_member_identity(m) for m in members if isinstance(m, dict)])
     for m in members:
@@ -475,29 +327,10 @@ def _annotate_external_guests(project: dict, members: list) -> None:
 
 
 def cmd_member_list():
-    """List members of the project.
-
-    ms-78 e-1807: prefer display_name (= the human-friendly label set during
-    invite accept) over the raw id / email when present. Local-mode members
-    use the id-based schema; cloud members use the user_id-based schema —
-    the display logic accepts both.
-
-    ms-95 e-2288: project owner (= ``data["owner"]`` top-level field) is
-    prepended as the first row with ``role="owner"``. Previously the owner
-    was silently omitted because the members[] iteration never inspected
-    the owner field, which led AI readers to mis-identify the highest
-    privileged actor on the project. The prepended row carries
-    ``source="project.owner"`` so external tooling can distinguish it from
-    rows that live inside members[].
-    """
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     data = load_project()
     members = list(core.members_list(data))
 
-    # Build the synthetic owner row and decide whether it needs prepending.
-    # Skip if the owner is already present in members[] with role="owner"
-    # (= some projects model owner inside members[] as well; we de-dupe to
-    # avoid two owner rows when both schemas hold the same identity).
     owner_row = _build_owner_row(data)
     if owner_row is not None:
         owner_id = owner_row["user_id"]
@@ -510,24 +343,15 @@ def cmd_member_list():
         if not already_in_members:
             members = [owner_row, *members]
 
-    # ms-118 / e-4235: 外部ゲスト (= project 参加だが org 非所属) を可視化する。
-    # project が team org に属する場合のみ意味を持つ (= 個人 project の共同編集者は
-    # guest ではない)。org のロードは best-effort — 失敗しても member 一覧は出す
-    # (= 可視化の付加情報であって、一覧表示の前提条件ではない)。
     _annotate_external_guests(data, members)
 
     if json_mode:
         print(json.dumps(members, ensure_ascii=False, indent=2))
         return
     if not members:
-        # AC #4: preserve the "no members" output path even after the owner
-        # prepend logic — owner-less local projects are logically rare but
-        # defensively allowed.
         print("(no members — `beacon member add <id>` to add the first one)")
         return
     print(f"Members ({len(members)}):")
-    # Pretty-print: align role column for readability. Use display_name (or
-    # name fallback) as the primary label; email goes in the parens.
     def label(m):
         return (m.get("display_name") or m.get("name") or
                 m.get("id") or m.get("user_id") or m.get("email") or "?")
@@ -539,7 +363,6 @@ def cmd_member_list():
         extras = []
         if email and email != lbl:
             extras.append(email)
-        # e-4235: org 非所属の参加者は「外部ゲスト」と明示する (= 社内 member と区別)。
         if m.get("external_guest"):
             extras.append("external guest")
         extras_str = f"  ({', '.join(extras)})" if extras else ""
@@ -547,7 +370,6 @@ def cmd_member_list():
 
 
 def cmd_member_remove():
-    """Remove a member from the project."""
     import operations
 
     member_id = (os.environ.get("BEACON_MEMBER_ID", "") or "").strip()
@@ -558,7 +380,6 @@ def cmd_member_remove():
         print("Error: member id is required", file=sys.stderr)
         sys.exit(1)
     if not reason:
-        # e-630: state-changing operations require an audit reason.
         print(
             "Error: --reason is required for member remove "
             "(audit trail per CORE doc data-immutability-principle)",
@@ -589,7 +410,6 @@ def cmd_member_remove():
 
 
 def cmd_member_role():
-    """Change a member's role."""
     import operations
 
     member_id = (os.environ.get("BEACON_MEMBER_ID", "") or "").strip()
@@ -624,21 +444,7 @@ def cmd_member_role():
         print(f"Set {updated['id']} role to {updated['role']}")
 
 
-# ---------------------------------------------------------------------------
-# Member invitations (ms-78 e-1805) — token-based invite flow.
-# These thin commands call the server REST API (= no local-mode equivalent;
-# invitations always go through the cloud project doc). The Skill / CLI / Web
-# trinity stays symmetric: the same UC11 invitation can be issued, listed,
-# and cancelled from any of the three surfaces.
-# ---------------------------------------------------------------------------
-
 def _resolve_cloud_project_id() -> tuple[str, "object", "object"]:
-    """Resolve the active cloud project_id + an authenticated ApiClient.
-
-    Returns (project_id, client, creds). Raises SystemExit on failure with a
-    user-friendly message. Used by `member invite / invitation list / cancel /
-    join / whoami` to share one auth-resolve path.
-    """
     from auth import load_credentials
     creds = load_credentials()
     if creds is None:
@@ -647,8 +453,6 @@ def _resolve_cloud_project_id() -> tuple[str, "object", "object"]:
     api_url = _resolve_active_api_url()
     from api_client import ApiClient
     client = ApiClient(api_url, _extract_token(creds))
-    # Read cloud project_id from .beacon/cloud.json (= the same file
-    # `beacon cloud join` writes).
     beacon_dir = os.path.dirname(get_project_file()) or ".beacon"
     cloud_path = os.path.join(beacon_dir, "cloud.json")
     if not os.path.exists(cloud_path):
@@ -672,7 +476,6 @@ def _resolve_cloud_project_id() -> tuple[str, "object", "object"]:
 
 
 def cmd_member_invite():
-    """Issue an invite URL for a Beacon project member (ms-78 e-1805)."""
     email = (os.environ.get("BEACON_MEMBER_EMAIL", "") or "").strip()
     role = (os.environ.get("BEACON_MEMBER_ROLE", "") or "viewer").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -706,7 +509,6 @@ def cmd_member_invite():
 
 
 def cmd_member_invitation_list():
-    """List pending invitations for the current cloud project (ms-78 e-1805)."""
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     pid, client, _ = _resolve_cloud_project_id()
     try:
@@ -729,7 +531,6 @@ def cmd_member_invitation_list():
 
 
 def cmd_member_invitation_cancel():
-    """Cancel a pending invitation by id (ms-78 e-1805)."""
     invitation_id = (os.environ.get("BEACON_INVITATION_ID", "") or "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     if not invitation_id:
@@ -750,12 +551,6 @@ def cmd_member_invitation_cancel():
 
 
 def cmd_member_join():
-    """Accept an invite token and bind this cwd to the joined project (ms-78 e-1805).
-
-    Server-side: consumes the invite + adds caller to project members[].
-    Client-side: writes .beacon/cloud.json + .beacon/project.json so subsequent
-    Beacon commands operate against the joined project.
-    """
     token = (os.environ.get("BEACON_INVITE_TOKEN", "") or "").strip()
     display_name = (os.environ.get("BEACON_DISPLAY_NAME", "") or "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -785,10 +580,6 @@ def cmd_member_join():
     if not pid:
         print(f"Server returned no project_id: {resp}", file=sys.stderr)
         sys.exit(1)
-    # Bind this cwd to the joined project by writing cloud.json. ms-84
-    # Phase 3 (e-2037): the matching local project.json write was retired
-    # — cloud mode reads through Store → StoreApi, so a local cache file
-    # just decays into a silent-drift source.
     try:
         data = client.get_project(pid)
     except RuntimeError as e:
@@ -803,8 +594,6 @@ def cmd_member_join():
         json.dump({"project_id": pid, "api_url": api_url}, f,
                   indent=2, ensure_ascii=False)
         f.write("\n")
-    # Rename any leftover project.json (= migration from a previous local
-    # install) so the cut-over is final.
     _rename_local_project_json_for_cloud_cutover(get_project_file())
     if json_mode:
         print(json.dumps({
@@ -828,7 +617,6 @@ def cmd_member_join():
 
 
 def cmd_member_whoami():
-    """Show the calling user's identity + role on the current cloud project (e-1805)."""
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     from auth import load_credentials
     creds = load_credentials()
@@ -838,7 +626,6 @@ def cmd_member_whoami():
     api_url = _resolve_active_api_url()
     from api_client import ApiClient
     client = ApiClient(api_url, _extract_token(creds))
-    # Best-effort: look at .beacon/cloud.json to scope role lookup.
     beacon_dir = os.path.dirname(get_project_file()) or ".beacon"
     cloud_path = os.path.join(beacon_dir, "cloud.json")
     pid = ""
@@ -851,10 +638,8 @@ def cmd_member_whoami():
     email = ""
     sub = ""
     if isinstance(creds, dict):
-        # Token payload may not include email; rely on auth claims if present.
         email = creds.get("email", "") or creds.get("user_email", "")
         sub = creds.get("sub", "") or creds.get("user_id", "")
-    # Fallback: ask the server for the caller's projects + role list.
     role = ""
     project_name = ""
     if pid:
@@ -868,7 +653,6 @@ def cmd_member_whoami():
                     if (m.get("email") or "") == email:
                         role = m.get("role", "")
                         break
-            # Also try to recover the project name for nicer display
             try:
                 proj = client.get_project(pid)
                 project_name = proj.get("name", "")

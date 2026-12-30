@@ -1,23 +1,7 @@
-"""Multi-axis semantic version determination from commit history.
-
-Rules can be customized per project via a CORE document with slug 'version-rules'.
-Supports two axes: 'push' (CLI/brew distribution) and 'deploy' (server releases).
-Each axis is independently configurable.
-
-Public API:
-    load_rules(axis='push', repo_path='.') -> dict
-    classify_commits(commits, rules) -> ('major'|'minor'|'patch', breakdown)
-    bump_version(current_tag, level, prefix='v') -> str
-    propose_next_version(commits, axis='push', repo_path='.') -> dict
-    get_current_tag(prefix='v', repo_path='.') -> str
-    filter_commits_by_scope(commits, scope_paths, repo_path='.') -> list
-"""
-
 import re
 import subprocess
 
 
-# Default Conventional Commits patterns (used unless overridden)
 _DEFAULT_MAJOR_PATTERNS = [
     r"BREAKING CHANGE",
     r"BREAKING:",
@@ -40,7 +24,7 @@ DEFAULT_AXES = {
         "minor_patterns": list(_DEFAULT_MINOR_PATTERNS),
     },
     "deploy": {
-        "enabled": False,  # opt-in only
+        "enabled": False,
         "prefix": "deploy-v",
         "scheme": "semver",
         "initial": "deploy-v0.1.0",
@@ -52,18 +36,6 @@ DEFAULT_AXES = {
 
 
 def _parse_core_doc(body: str) -> dict:
-    """Parse the version-rules CORE doc into per-axis overrides.
-
-    Recognized headers (case-insensitive, allow trailing parens / spaces):
-      ## push軸 / ## push / ## Push
-      ## deploy軸 / ## deploy / ## Deploy
-
-    Recognized keys within a section (case-insensitive):
-      有効         / enabled            -> bool ('yes'/'no'/'true'/'false')
-      タグprefix   / prefix             -> str
-      初期バージョン / initial            -> str
-      スコープ制限 / scope_paths         -> comma- or whitespace-separated list
-    """
     sections = {}
     current = None
     header_re = re.compile(r"^\s*##\s+(?:(push|deploy)軸|(push|deploy))\b", re.IGNORECASE)
@@ -108,7 +80,6 @@ def _apply_overrides(axis_default: dict, overrides: dict) -> dict:
     if prefix:
         rules["prefix"] = prefix.strip()
         if not rules["initial"].startswith(prefix):
-            # Reset initial to use the new prefix at 0.1.0
             rules["initial"] = f"{prefix.rstrip('-')}0.1.0" if prefix.endswith(("v", "v-")) else f"{prefix}0.1.0"
     initial = get("初期バージョン", "initial", "initial_version")
     if initial:
@@ -121,7 +92,6 @@ def _apply_overrides(axis_default: dict, overrides: dict) -> dict:
 
 
 def load_rules(axis: str = "push", repo_path: str = "."):
-    """Read 'version-rules' CORE doc for the given axis. Falls back to defaults."""
     axis = axis.lower()
     if axis not in DEFAULT_AXES:
         raise ValueError(f"Unknown axis: {axis}")
@@ -140,7 +110,6 @@ def load_rules(axis: str = "push", repo_path: str = "."):
 
 
 def classify_commits(commits, rules=None):
-    """Return ('major'|'minor'|'patch', counts_dict)."""
     rules = rules or DEFAULT_AXES["push"]
     counts = {"breaking": 0, "feat": 0, "fix": 0, "chore": 0, "docs": 0,
              "refactor": 0, "test": 0, "perf": 0, "style": 0, "other": 0}
@@ -172,7 +141,6 @@ def classify_commits(commits, rules=None):
 
 
 def bump_version(current_tag, level, prefix="v"):
-    """Return next semver tag string given current tag, level, and prefix."""
     pattern = re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)"
     m = re.search(pattern, current_tag or "")
     if not m:
@@ -186,7 +154,6 @@ def bump_version(current_tag, level, prefix="v"):
 
 
 def get_current_tag(prefix: str = "v", repo_path: str = "."):
-    """Return latest matching tag, or empty string."""
     match = f"{prefix}[0-9]*"
     try:
         result = subprocess.run(
@@ -201,7 +168,6 @@ def get_current_tag(prefix: str = "v", repo_path: str = "."):
 
 
 def describe_from_tag(prefix: str = "v", repo_path: str = "."):
-    """Return tag+delta like 'v0.2.1+3' or 'v0.2.1' (exact) or '' (no tag)."""
     match = f"{prefix}[0-9]*"
     try:
         result = subprocess.run(
@@ -210,7 +176,6 @@ def describe_from_tag(prefix: str = "v", repo_path: str = "."):
         )
         if result.returncode != 0:
             return ""
-        # git describe yields e.g. 'v0.2.1-3-gabc123' for non-exact
         d = result.stdout.strip()
         m = re.match(r"^(.+?)-(\d+)-g([0-9a-f]+)$", d)
         if m:
@@ -221,11 +186,6 @@ def describe_from_tag(prefix: str = "v", repo_path: str = "."):
 
 
 def filter_commits_by_scope(commits, scope_paths, repo_path: str = "."):
-    """Keep only commits that touch at least one path under scope_paths.
-
-    `commits` items must have 'hash' field. If 'hash' is missing, the commit is
-    kept (best-effort). If scope_paths is None/empty, returns commits unchanged.
-    """
     if not scope_paths:
         return commits
     filtered = []
@@ -251,21 +211,6 @@ def filter_commits_by_scope(commits, scope_paths, repo_path: str = "."):
 
 
 def propose_next_version(commits, axis: str = "push", repo_path: str = "."):
-    """End-to-end: read rules, optionally filter by scope, classify, bump.
-
-    Returns:
-      {
-        'axis': str,
-        'enabled': bool,
-        'current': str,
-        'next': str,
-        'level': str,
-        'counts': dict,
-        'rules': dict,
-        'filtered_count': int,  # commits after scope filter
-        'total_count': int,     # commits before filter
-      }
-    """
     rules = load_rules(axis, repo_path)
     total = len(commits)
     if rules.get("scope_paths"):

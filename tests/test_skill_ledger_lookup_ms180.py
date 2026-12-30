@@ -1,22 +1,3 @@
-"""A Skill reaches the ledger under its own name (ms-180 follow-up).
-
-The harness names a Skill call ``Skill`` and carries the skill in
-``tool_input``. Both tool-call interrupts looked the ledger up by the harness's
-name, so:
-
-  * a Skill registered WITH a record sink left **no record** and was debited as
-    "`Skill` is not in the ledger" — "listed, and then silently not recorded",
-    which this milestone exists to remove, in the very class of 道具 its
-    background names first (``~/.claude/skills``, ``/review``);
-  * registering the literal name ``Skill`` recorded "Skill を使用", losing which
-    skill it was;
-  * a Skill's declared effect never reached the PreToolUse gate.
-
-An independent attainment judge found this and it was the one counterexample
-holding the milestone at not-attained. These tests fail if the resolution is
-removed from either interrupt.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -32,29 +13,22 @@ REPO = Path(__file__).resolve().parents[1]
 LIB = REPO / "lib"
 sys.path.insert(0, str(LIB))
 
-import tool_effect as te      # noqa: E402
-import tool_ledger as tl      # noqa: E402
-import tool_usage_debt as debt  # noqa: E402
+import tool_effect as te
+import tool_ledger as tl
+import tool_usage_debt as debt
 
 GATE = REPO / "bin" / "beacon-untrusted-tool-gate.py"
 BASH_LEG = REPO / "bin" / "beacon-save-hook.sh"
 
-
-# ---------------------------------------------------------------------------
-# The resolver — one definition, reusing the parser the heuristic already had.
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("tool_name, tool_input, expected", [
     ("Skill", {"skill": "review"}, "review"),
     ("Skill", {"name": "review"}, "review"),
     ("Skill", {"command": "/beacon-log abc"}, "beacon-log"),
     ("Skill", {"command": "beacon-log"}, "beacon-log"),
-    # Unreadable payload: the bare harness name, so the use is debited under a
-    # name a human can see rather than dropped for having no name.
     ("Skill", {}, "Skill"),
     ("Skill", None, "Skill"),
     ("Skill", {"skill": "   "}, "Skill"),
-    # Every other tool is unaffected.
     ("mcp__gmail__send_email", {"to": "x"}, "mcp__gmail__send_email"),
     ("Bash", {"command": "ls"}, "Bash"),
     ("", {}, ""),
@@ -66,16 +40,6 @@ def test_ledger_name_resolves_the_name_the_ledger_is_keyed_by(
 
 
 def test_the_resolution_has_one_parser():
-    """A second parser could disagree with this one about the same payload.
-
-    The check is `scripts/check-single-skill-parser.py`, which reads the syntax
-    tree. An earlier version of this test compared source text against
-    ``'get("skill")'``; an independent maintainability review planted
-    ``tool_input.get('skill')`` — the same read with single quotes — and it
-    stayed green. The quote style must not decide whether a guard fires, so the
-    comparison moved to the parsed form; `test_single_skill_parser_guard.py`
-    plants each spelling and requires the guard to catch it.
-    """
     source = (LIB / "tool_effect.py").read_text(encoding="utf-8")
     assert source.count("def _skill_name(") == 1
     assert "_skill_name(tool_input)" in source
@@ -86,10 +50,6 @@ def test_the_resolution_has_one_parser():
         f"a second place reads which Skill a call names:\n"
         f"{proc.stdout}\n{proc.stderr}")
 
-
-# ---------------------------------------------------------------------------
-# The recording interrupt.
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def project(tmp_path):
@@ -132,7 +92,6 @@ def _entries(root: Path) -> list:
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_a_declared_skill_leaves_a_record_under_its_own_name(project, leg):
-    """The defect itself: this recorded nothing at all before."""
     _declare(project, tl.build_record("review", purpose="PR をレビューする",
                                       effect=tl.EFFECT_STATE_CHANGE,
                                       recorder=tl.RECORDER_EVIDENCE))
@@ -149,7 +108,6 @@ def test_a_declared_skill_leaves_a_record_under_its_own_name(project, leg):
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_a_skill_that_declined_recording_records_nothing(project, leg):
-    """The declared answer must still be honoured through the resolution."""
     _declare(project, tl.build_record("beacon-note", purpose="メモ",
                                       effect=tl.EFFECT_STATE_CHANGE,
                                       decline_reason="揮発メモは証跡ではない"))
@@ -162,8 +120,6 @@ def test_a_skill_that_declined_recording_records_nothing(project, leg):
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_an_unregistered_skill_is_debited_under_the_skill_name(project, leg):
-    """The debt must name the skill, not the wrapper — otherwise every
-    unregistered skill collapses into one row called `Skill`."""
     _declare(project)
     assert _fire(project, _payload(project, "Skill", {"skill": "some-skill"}),
                  leg) == 0
@@ -174,8 +130,6 @@ def test_an_unregistered_skill_is_debited_under_the_skill_name(project, leg):
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_an_unreadable_skill_payload_is_still_visible_as_debt(project, leg):
-    """Fail toward debt: a call we cannot name is debited under `Skill`, not
-    dropped."""
     _declare(project)
     assert _fire(project, _payload(project, "Skill", {}), leg) == 0
     names = [r.get("name") for r in
@@ -185,8 +139,6 @@ def test_an_unreadable_skill_payload_is_still_visible_as_debt(project, leg):
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_per_tool_grain_applies_to_the_resolved_skill(project, leg):
-    """`turn` grain is a property of the 道具, so it must fold the SKILL's calls
-    — keying on `Skill` would fold every skill together."""
     _declare(project,
              tl.build_record("review", purpose="p",
                              effect=tl.EFFECT_STATE_CHANGE,
@@ -206,11 +158,6 @@ def test_per_tool_grain_applies_to_the_resolved_skill(project, leg):
     assert sorted(tools) == ["beacon-note", "review"], (
         f"expected one fold per skill within the turn, got {tools}")
 
-
-# ---------------------------------------------------------------------------
-# The gate. A declaration may TIGHTEN but never SOFTEN — now on the skill's own
-# name, which is the name that carries the verb evidence.
-# ---------------------------------------------------------------------------
 
 def _arm(root: Path, session: str) -> None:
     spec = importlib.util.spec_from_file_location(
@@ -241,8 +188,6 @@ def armed(project):
 
 
 def _seed_raw(root: Path, *rows: dict) -> None:
-    """Write rows straight to the ledger file, bypassing the CLI's refusals —
-    the gate must hold even against a hand-edited ledger."""
     path = tl.ledger_path(root)
     led = tl.load_ledger(path)
     led["tools"] = list(rows)
@@ -250,25 +195,12 @@ def _seed_raw(root: Path, *rows: dict) -> None:
 
 
 def test_a_skill_declared_read_only_cannot_soften_a_write_verb_name(armed):
-    """`beacon-dm-send` carries `send`: positive evidence of effect, which a
-    declaration must not override. This protection was unreachable for Skills
-    before, because the lookup used the name `Skill`.
-
-    NOTE this test PINS behaviour rather than detecting the regression: without
-    the resolution the heuristic on the skill name also answers `ask`, so it
-    stays green either way. Its job is to fail if a later change lets a
-    declaration soften a write-verb name — which is the thing SPEC 受入条件6
-    (ms-169's gate does not loosen) forbids. The inversion detectors for the
-    lookup itself are the recording tests above and the verb-less case below.
-    """
     _seed_raw(armed, {"name": "beacon-dm-send", "purpose": "p",
                       "effect": "read-only", "record": {"sink": "undecided"}})
     assert _gate(armed, "Skill", {"skill": "beacon-dm-send"}) == "ask"
 
 
 def test_a_skill_declared_state_change_is_gated(armed):
-    """Tightening is honoured through the resolution. Also a pin rather than an
-    inversion detector: the heuristic answers `ask` for this name too."""
     _seed_raw(armed, {"name": "frobnicate-other", "purpose": "p",
                       "effect": "state-change", "record": {"sink": "undecided"}})
     assert _gate(armed, "Skill", {"skill": "frobnicate-other"}) == "ask"
@@ -280,14 +212,6 @@ def test_an_unregistered_skill_stays_fail_closed(armed):
 
 
 def test_a_skill_with_no_recognisable_verb_can_be_declared_read_only(armed):
-    """DISCLOSED CHANGE IN BEHAVIOUR. A name with no recognisable verb is the
-    case the ledger exists for: the heuristic can only default-deny it, so the
-    declaration resolves an unknown rather than contradicting evidence. Every
-    other declared tool already got this; a Skill did not, only because the
-    lookup used the wrong name. Closing the lookup therefore also lets a
-    declared, verb-less Skill through where it used to be gated — the designed
-    rule, applied to a class that was accidentally excluded from it.
-    """
     _seed_raw(armed, {"name": "frobnicate-thing", "purpose": "p",
                       "effect": "read-only", "record": {"sink": "undecided"}})
     assert _gate(armed, "Skill", {"skill": "frobnicate-thing"}) == "not-gated"
@@ -300,24 +224,12 @@ def test_a_skill_with_no_recognisable_verb_can_be_declared_read_only(armed):
     ("mcp__gmail__send_email", {"to": "x"}, "ask"),
 ])
 def test_non_skill_gating_is_unchanged(armed, tool_name, tool_input, expected):
-    """Only the LOOKUP moved; `is_side_effect` still receives the harness's own
-    name, so nothing outside the Skill class may shift."""
     _seed_raw(armed)
     assert _gate(armed, tool_name, tool_input) == expected
 
 
-# ---------------------------------------------------------------------------
-# A spelling variant of a pinned built-in is not new knowledge (AX review of
-# PR #807, high). Resolving Skills to their own names made the free-form skill
-# namespace reach the pinned table for the first time, and the table matched
-# EXACTLY: `Bash` was refused, `bash` was accepted, and `Skill(bash)` declared
-# read-only then passed the ms-169 gate with no prompt at all.
-# ---------------------------------------------------------------------------
-
 def _variants(name: str) -> list:
-    """Spellings that must all collapse onto the same pinned name."""
     out = {name, name.lower(), name.upper()}
-    # NotebookEdit -> notebook-edit / notebook_edit
     spaced = "".join(f" {c}" if c.isupper() else c for c in name).split()
     if len(spaced) > 1:
         out.add("-".join(p.lower() for p in spaced))
@@ -327,7 +239,6 @@ def _variants(name: str) -> list:
 
 @pytest.mark.parametrize("pinned", sorted(tl.NON_SOFTENABLE_EFFECT))
 def test_no_spelling_of_a_pinned_builtin_can_be_declared_read_only(pinned):
-    """Every pinned name, every variant — not four examples."""
     for spelling in _variants(pinned):
         assert tl.is_softening(spelling, tl.EFFECT_READ_ONLY) is True, (
             f"{spelling!r} can be declared read-only although it is the same "
@@ -338,7 +249,6 @@ def test_no_spelling_of_a_pinned_builtin_can_be_declared_read_only(pinned):
 
 @pytest.mark.parametrize("pinned", sorted(tl.NON_SOFTENABLE_EFFECT))
 def test_the_refusal_names_the_pinned_spelling_it_collided_with(pinned):
-    """A refusal the author cannot act on is a refusal they will work around."""
     lowered = pinned.lower()
     if lowered == pinned:
         pytest.skip(f"{pinned} has no distinct lower-case spelling")
@@ -350,8 +260,6 @@ def test_the_refusal_names_the_pinned_spelling_it_collided_with(pinned):
 
 @pytest.mark.parametrize("spelling", ["bash", "BASH", "webfetch", "notebook-edit"])
 def test_a_skill_named_like_a_pinned_builtin_stays_gated(armed, spelling):
-    """End to end through the gate, with the ledger hand-edited so the CLI's
-    refusal cannot be what is being measured."""
     _seed_raw(armed, {"name": spelling, "purpose": "p", "effect": "read-only",
                       "record": {"sink": "undecided"}})
     assert _gate(armed, "Skill", {"skill": spelling}) == "ask", (
@@ -360,9 +268,6 @@ def test_a_skill_named_like_a_pinned_builtin_stays_gated(armed, spelling):
 
 
 def test_a_stricter_declaration_is_still_allowed_for_a_pinned_name():
-    """The guard must only block SOFTENING. Declaring `outward` for Bash is
-    stricter than its pinned `state-change` and has to stay possible, or the
-    guard has eaten the ledger's purpose."""
     row = tl.build_record("bash", purpose="x", effect=tl.EFFECT_OUTWARD)
     assert row["effect"] == tl.EFFECT_OUTWARD
     assert tl.is_softening("bash", tl.EFFECT_OUTWARD) is False

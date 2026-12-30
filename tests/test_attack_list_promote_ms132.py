@@ -1,12 +1,3 @@
-"""Lead conversion — ms-132 e-4506.
-
-A reacted prospect (attack-list row at 返信あり / アポ) is promoted to an
-Opportunity, and the Account's lifecycle phase is driven 未接触→リード. The
-attack-list row is left in place (history preserved). Guards: only 返信あり/アポ
-rows convert, and an Account that already has a live Opportunity is refused
-(no duplicate deal).
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,15 +9,13 @@ import pytest
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import commands  # noqa: E402
-import sales_entities as se  # noqa: E402
-import table_doc  # noqa: E402
-import table_type  # noqa: E402
+import commands
+import sales_entities as se
+import table_doc
+import table_type
 
 
 def _write(cwd, data):
-    # ms-148 e-5414: SQLite is the source of truth; a direct project.json write
-    # only touches the read-only mirror. Seed through the store.
     from store import get_store
     store = get_store(project_file=str(cwd / ".beacon" / "project.json"))
     if hasattr(store, "apply"):
@@ -106,13 +95,12 @@ def test_promote_replied_creates_opp_and_drives_account_phase(promote_cwd, monke
     out = _promote(monkeypatch, capsys, doc_id, "acc-1")
     assert out["opportunity"].startswith("opp-")
     assert out["account_phase_driven_to"] == "リード"
-    assert out["account_phase"] == "リード"   # actual resulting phase (truth field)
+    assert out["account_phase"] == "リード"
     assert out["row_kept"] is True
     data = _read(cwd)
     opp = next(o for o in data["opportunities"] if o["id"] == out["opportunity"])
     assert opp["account_id"] == "acc-1"
     assert se.find_account(data, "acc-1")["phase"] == "リード"
-    # row preserved (still present, history intact)
     _c, _t, model = commands._load_table_model(doc_id)
     assert any(r["cells"].get("account") == "acc-1" for r in table_doc.active_rows(model))
 
@@ -126,7 +114,7 @@ def test_promote_appointment_phase_also_converts(promote_cwd, monkeypatch, capsy
 
 def test_promote_refused_for_non_reacted_row(promote_cwd, monkeypatch, capsys):
     cwd, doc_id = promote_cwd
-    _set_row_phase(doc_id, "acc-1", "連絡済")  # contacted, not yet replied
+    _set_row_phase(doc_id, "acc-1", "連絡済")
     with pytest.raises(SystemExit) as ei:
         _promote(monkeypatch, capsys, doc_id, "acc-1")
     assert ei.value.code == 1
@@ -136,10 +124,10 @@ def test_promote_refused_for_non_reacted_row(promote_cwd, monkeypatch, capsys):
 def test_promote_refused_if_account_has_live_opp(promote_cwd, monkeypatch, capsys):
     cwd, doc_id = promote_cwd
     _set_row_phase(doc_id, "acc-1", "返信あり")
-    _promote(monkeypatch, capsys, doc_id, "acc-1")  # first promote ok
+    _promote(monkeypatch, capsys, doc_id, "acc-1")
     capsys.readouterr()
     with pytest.raises(SystemExit) as ei:
-        _promote(monkeypatch, capsys, doc_id, "acc-1")  # duplicate refused
+        _promote(monkeypatch, capsys, doc_id, "acc-1")
     assert ei.value.code == 1
     assert len(_read(cwd)["opportunities"]) == 1
 
@@ -148,8 +136,8 @@ def test_promote_does_not_regress_advanced_account(promote_cwd, monkeypatch, cap
     cwd, doc_id = promote_cwd
     _set_row_phase(doc_id, "acc-1", "返信あり")
     data = _read(cwd)
-    se.find_account(data, "acc-1")["phase"] = "成約顧客"  # already far along
+    se.find_account(data, "acc-1")["phase"] = "成約顧客"
     _write(cwd, data)
     out = _promote(monkeypatch, capsys, doc_id, "acc-1")
-    assert out["account_phase_driven_to"] is None  # not regressed
+    assert out["account_phase_driven_to"] is None
     assert se.find_account(_read(cwd), "acc-1")["phase"] == "成約顧客"

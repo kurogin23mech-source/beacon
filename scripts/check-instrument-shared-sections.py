@@ -1,38 +1,4 @@
 #!/usr/bin/env python3
-"""judge instrument が **逐語で共有している節** がズレないことの照合 (ms-119)。
-
-**何が起きていた** (独立保守性レビュー 6 周目 medium, 2026-11-10): bundle の
-``external_references`` にある全貌マップ (application-map) へ「どこまで依ってよいか」
-を説明する節が、3 つの instrument (``ax-review`` / ``maintainability-review`` /
-``philosophy-review``) の SKILL.md に **一字一句同じ形で** 置かれている。そして
-それを同期させる仕掛けは無かった。
-
-皮肉な形で見つかった: この節を 3 箇所に植えたのと **同じコミット** が、まさに
-「層をまたいで語彙を 2 回定義すると片方だけ増えて黙ってズレる」ことを直すために
-``check-review-mode-vocab.py`` を新設していた。自分が今まさに作っている逐語コピーには
-その診断を当てていなかった。
-
-**なぜ共有ファイルに factor out しないのか** (= この検査が存在する理由): instrument は
-**文脈ゼロの judge に path で手渡される**。本文を別ファイルへ移して参照 1 行に縮めると、
-参照を辿らなかった judge は規則を **黙って失う** —— ドリフトの危険を、より悪い
-「判定が規則を知らない」危険に取り替えることになる。instrument が自己完結している
-ことは意図された設計なので、**コピーを許したまま、ズレだけを機械で禁じる**。
-
-**この検査が見るもの**: 下の ``SHARED_SECTIONS`` に挙げた見出しの節が、挙げた
-instrument すべてで **byte-identical** であること。1 つでも違えば赤。
-
-**この検査が見ないもの**:
-- 節の中身が正しいかは見ない (散文の質は機械では測れない)。
-- 挙げていない節は見ない。新しく逐語共有する節を増やしたら、ここに足すこと
-  (足さなければ、その節は守られない —— だから台帳をこのファイルに置いて、
-  「増やしたのに守られていない」を人が気づける 1 箇所にしている)。
-- 節が **存在すること** は要求する (見出しが消えていたら赤)。片方だけ節を
-  削除して「揃った」と言わせないため。
-
-plain script (pytest 非依存) — ``scripts/ci-strict-drift-guards.sh`` から呼ばれる。
-終了コード: 揃っていれば 0、ズレていれば 1。
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -41,9 +7,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-#: (見出し, その節を逐語共有する instrument) の台帳。
-#: 見出しは行頭から完全一致で探す (部分一致にすると、別の節の中に同じ語が出た
-#: ときに違う場所を測りはじめ、ズレを隠す)。
 SHARED_SECTIONS = (
     ("### `external_references` の全貌マップ (application-map) にどこまで依れるか (ms-119 e-4204)",
      ("ax-review", "maintainability-review", "philosophy-review")),
@@ -55,11 +18,6 @@ def _instrument_path(name: str) -> str:
 
 
 def extract_section(text: str, heading: str):
-    """``heading`` の行から、次の同レベル以上の見出しの直前までを返す。
-
-    見つからなければ ``None``。**構造で切る** (見出し行の完全一致 → 次の
-    ``###``/``##``/``#`` 見出し) ので、節の中の散文に同じ語が出ても測る範囲は動かない。
-    """
     lines = text.splitlines()
     start = None
     for i, line in enumerate(lines):
@@ -129,8 +87,8 @@ def main() -> int:
           f"{len(SHARED_SECTIONS)} 件が、述べた instrument "
           f"({total} 箇所) すべてで一致しています。")
     print("  **この緑は節の中身が正しいことを主張しません** — 台帳に挙げた節が "
-          "byte-identical かだけを見ています (挙げていない節は見ていない。"
-          "詳細と限界は docstring)。")
+          "byte-identical かだけを見ています (挙げていない節は見ていない"
+          ")。")
     return 0
 
 

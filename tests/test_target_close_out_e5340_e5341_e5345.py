@@ -1,14 +1,3 @@
-"""ms-146 — the three remaining pieces of the executive class engine:
-
-  * e-5345: the line you drew at the start is on screen at the moment you claim
-    you have met it. A 照合 demanded while the line is off-screen is a check
-    against memory and mood — the exact faculty the line exists to replace.
-  * e-5341: no phase may sit above the terminal one. Phases are an ordered
-    ladder, so the top rung is what the engine tells its owner to climb toward.
-  * e-5340: an idea that arrives mid-work becomes its own target, cheaply, and
-    the thing you were already doing is left completely alone.
-"""
-
 import json
 import os
 import sys
@@ -17,10 +6,10 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_target  # noqa: E402
-import target_descriptor as td  # noqa: E402
-import target_engine as te  # noqa: E402
+import commands
+import cmd_target
+import target_descriptor as td
+import target_engine as te
 
 
 UNDERTAKING = {
@@ -66,10 +55,6 @@ def _started(spent=None):
     return data, rec
 
 
-# ---------------------------------------------------------------------------
-# e-5345 — the reference the 照合 is against.
-# ---------------------------------------------------------------------------
-
 def test_reference_carries_what_was_decided_earlier():
     data, rec = _started()
     ref = te.completion_reference(UNDERTAKING, rec, "enough")
@@ -80,7 +65,6 @@ def test_reference_carries_what_was_decided_earlier():
 
 
 def test_reference_excludes_the_phase_being_entered():
-    """Those are what the owner is writing right now, not what they are held to."""
     data, rec = _started()
     rec["enough_check"] = "書いた"
     keys = {r["key"] for r in te.completion_reference(UNDERTAKING, rec, "enough")}
@@ -100,8 +84,6 @@ def test_next_phase_after_reports_where_a_bare_advance_lands():
     data, rec = _started()
     assert te.next_phase_after(UNDERTAKING, rec) == "enough"
 
-
-# --- CLI ---
 
 _ENV = ("BEACON_TARGET_CLASS", "BEACON_TARGET_ID", "BEACON_TO_PHASE",
         "BEACON_FIELDS", "BEACON_REASON", "BEACON_LABEL", "BEACON_JSON")
@@ -124,8 +106,6 @@ def proj(tmp_path, monkeypatch):
 
 def test_a_failed_terminal_advance_still_shows_the_line(proj, monkeypatch,
                                                         capsys):
-    """The first attempt usually FAILS on the missing 照合 field — and that is
-    precisely when the owner needs the line in front of them."""
     monkeypatch.setenv("BEACON_TARGET_CLASS", "undertaking")
     monkeypatch.setenv("BEACON_TARGET_ID", "ut-1")
     monkeypatch.setenv("BEACON_TO_PHASE", "enough")
@@ -160,7 +140,6 @@ def test_a_successful_terminal_advance_shows_it_too(proj, monkeypatch, capsys):
 
 def test_a_non_terminal_advance_does_not_show_it(tmp_path, monkeypatch,
                                                  capsys):
-    """Showing it on every step would make it wallpaper."""
     data = {"name": "t", "milestones": [], "target_classes": [UNDERTAKING]}
     rec = te.create_target(data, UNDERTAKING, label="x",
                            fields={"purpose": "p"})
@@ -179,10 +158,6 @@ def test_a_non_terminal_advance_does_not_show_it(tmp_path, monkeypatch,
     cmd_target.cmd_target_advance()
     assert "照合の材料" not in capsys.readouterr().out
 
-
-# ---------------------------------------------------------------------------
-# e-5341 — nothing above the terminal.
-# ---------------------------------------------------------------------------
 
 def _cls(phases):
     return {"kind": "x", "label": "X", "profession": "dev",
@@ -218,19 +193,12 @@ def test_a_class_with_no_terminal_is_unaffected():
 
 
 def test_the_shipped_undertaking_class_satisfies_the_rule():
-    """The class this MS ships must itself obey the shape it enforces, and its
-    overrun note must live ON the terminal phase — a record kept after finishing,
-    never a rung above it."""
     assert td.validate_descriptor(UNDERTAKING) == []
     assert td.phase_keys(UNDERTAKING)[-1] == "enough"
     assert td.terminal_phase_keys(UNDERTAKING) == ["enough"]
     terminal = td.get_phase(UNDERTAKING, "enough")
     assert any(f["key"] == "overrun_note" for f in terminal["fields"])
 
-
-# ---------------------------------------------------------------------------
-# e-5340 — split a passing thought out.
-# ---------------------------------------------------------------------------
 
 def test_split_creates_a_new_target_and_records_where_it_came_from():
     data, rec = _started()
@@ -242,16 +210,12 @@ def test_split_creates_a_new_target_and_records_where_it_came_from():
 
 
 def test_split_inherits_the_objective_so_it_is_one_command():
-    """A thought that arrives while serving an objective almost always serves the
-    same one — inheriting it is what keeps the alternative cheaper than the
-    mistake it replaces."""
     data, rec = _started()
     new = te.split_target(data, UNDERTAKING, rec["id"], label="思いつき")
     assert new["purpose"] == "9月セミナーで成約3件"
 
 
 def test_split_leaves_the_origin_completely_alone():
-    """The line you drew at the start has to survive the idea that arrived after."""
     data, rec = _started()
     te.add_work_item(data, UNDERTAKING, rec["id"], "構成を起こす")
     before = json.dumps(rec, ensure_ascii=False, sort_keys=True)

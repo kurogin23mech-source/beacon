@@ -1,10 +1,3 @@
-"""CLI tests for `beacon stop` / `beacon resume` (ms-55 e-1646).
-
-Mirrors the structure of test_bus_cli.py — stubs out _get_api_client so
-the Python entry points can be exercised end-to-end without standing up
-a server.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,13 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import stop_signal  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# Stub harness — same shape as test_bus_cli._StubApiClient but smaller.
-# ---------------------------------------------------------------------------
+import commands
+import stop_signal
 
 
 class _StubBus:
@@ -65,7 +53,6 @@ def stub(monkeypatch):
         commands, "_get_api_client",
         lambda: (s, {"project_id": "proj-1"}),
     )
-    # Stable session id so tests are deterministic.
     monkeypatch.setattr(
         commands, "_resolve_session_id",
         lambda: "sv-test",
@@ -84,10 +71,6 @@ def _clear_env(monkeypatch):
     ):
         monkeypatch.delenv(k, raising=False)
 
-
-# ---------------------------------------------------------------------------
-# beacon stop scoped
-# ---------------------------------------------------------------------------
 
 def test_stop_scoped_requires_target(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
@@ -141,7 +124,7 @@ def test_stop_scoped_invalid_target_kind(monkeypatch, capsys, stub):
         commands.cmd_stop_scoped()
     err = capsys.readouterr().err
     assert "target_kind" in err
-    assert len(stub.events) == 0  # no event posted on validation error
+    assert len(stub.events) == 0
 
 
 def test_stop_scoped_invalid_reason_kind(monkeypatch, capsys, stub):
@@ -160,7 +143,7 @@ def test_stop_scoped_machine_reason_must_be_object(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_STOP_TARGET_KIND", "ms")
     monkeypatch.setenv("BEACON_STOP_TARGET_ID", "ms-55")
-    monkeypatch.setenv("BEACON_STOP_MACHINE_REASON", "[1, 2]")  # array, not object
+    monkeypatch.setenv("BEACON_STOP_MACHINE_REASON", "[1, 2]")
     with pytest.raises(SystemExit):
         commands.cmd_stop_scoped()
     err = capsys.readouterr().err
@@ -199,10 +182,6 @@ def test_stop_scoped_no_session_id_errors(monkeypatch, capsys, stub):
     assert "session_id" in err
 
 
-# ---------------------------------------------------------------------------
-# beacon stop global
-# ---------------------------------------------------------------------------
-
 def test_stop_global_minimum(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     commands.cmd_stop_global()
@@ -233,10 +212,6 @@ def test_stop_global_json_mode(monkeypatch, capsys, stub):
     assert parsed["payload"]["scope"] == "global"
 
 
-# ---------------------------------------------------------------------------
-# beacon stop status
-# ---------------------------------------------------------------------------
-
 def test_stop_status_empty(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     commands.cmd_stop_status()
@@ -246,27 +221,24 @@ def test_stop_status_empty(monkeypatch, capsys, stub):
 
 def test_stop_status_lists_active(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
-    # 2 stops, 1 resume — the resume clears one of them.
     monkeypatch.setenv("BEACON_STOP_TARGET_KIND", "ms")
     monkeypatch.setenv("BEACON_STOP_TARGET_ID", "ms-55")
     commands.cmd_stop_scoped()
     monkeypatch.setenv("BEACON_STOP_TARGET_ID", "ms-66")
     commands.cmd_stop_scoped()
-    # Now resume ms-66.
     monkeypatch.delenv("BEACON_STOP_TARGET_KIND", raising=False)
     monkeypatch.delenv("BEACON_STOP_TARGET_ID", raising=False)
     monkeypatch.setenv("BEACON_STOP_TARGET_KIND", "ms")
     monkeypatch.setenv("BEACON_STOP_TARGET_ID", "ms-66")
     commands.cmd_resume_scoped()
 
-    # Clear capsys before the status call so we only assert on status output.
     capsys.readouterr()
     monkeypatch.delenv("BEACON_STOP_TARGET_KIND", raising=False)
     monkeypatch.delenv("BEACON_STOP_TARGET_ID", raising=False)
     commands.cmd_stop_status()
     out = capsys.readouterr().out
     assert "ms:ms-55" in out
-    assert "ms:ms-66" not in out  # resumed
+    assert "ms:ms-66" not in out
     assert "Active stop signals (1)" in out
 
 
@@ -281,13 +253,8 @@ def test_stop_status_json_mode(monkeypatch, capsys, stub):
     assert isinstance(parsed, list)
     assert len(parsed) == 1
     assert parsed[0]["scope"] == "global"
-    # raw_event is stripped for compactness
     assert "raw_event" not in parsed[0]
 
-
-# ---------------------------------------------------------------------------
-# beacon resume
-# ---------------------------------------------------------------------------
 
 def test_resume_global(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
@@ -315,10 +282,6 @@ def test_resume_scoped_requires_target(monkeypatch, capsys, stub):
     err = capsys.readouterr().err
     assert "target" in err
 
-
-# ---------------------------------------------------------------------------
-# Sanity: roundtrip — what stop_scoped posts is what parse_stop_event reads.
-# ---------------------------------------------------------------------------
 
 def test_roundtrip_post_then_parse(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)

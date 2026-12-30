@@ -6,14 +6,6 @@ import (
 	"time"
 )
 
-// 名簿行 (/api/me/sessions) の decode 契約を受信境界で pin する (ax/保守性 review #753 M1)。
-//
-// context_pct の JSON 名は server (SessionUpsert) ↔ Go (rosterSessionDTO → SessionRow →
-// SessionOverview) に跨る cross-language 契約。carry テスト (sessions_view_test.go) は
-// SessionRow→SessionOverview の leg しか見ていなかったので、**受信 unmarshal の leg**
-// (server が送る JSON 名 "context_pct" を Go が field に載せられるか) をここで固定する。
-// Go 側 tag を誤って変えたらこのテストが赤くなる (server rename は producer 側でしか防げ
-// ないが、それは routers_projects.py の co-writer コメント + この対の存在で気付かせる)。
 func TestRosterSessionDTOUnmarshalsContextPct(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -46,10 +38,6 @@ func TestRosterSessionDTOUnmarshalsContextPct(t *testing.T) {
 	}
 }
 
-// activity_kind の JSON 名も server (SessionUpsert 投影) ↔ Go の cross-language 契約
-// (ms-159 e-6533, #755 review AX-F1/F2)。Go 側 tag を誤って変えたら "wait" が field に
-// 載らず、空 activity の「待機・理由不明」描き分けが黙って壊れる。受信 unmarshal の leg
-// をここで固定する (context_pct と同じ守り方)。
 func TestRosterSessionDTOUnmarshalsActivityKind(t *testing.T) {
 	cases := []struct {
 		name string
@@ -72,8 +60,6 @@ func TestRosterSessionDTOUnmarshalsActivityKind(t *testing.T) {
 	}
 }
 
-// 受信境界の clamp が範囲外の使用率を 0–100 に収めること (ax review #753 AX5)。
-// 外部 producer が範囲外を送ってもバッジの閾値判定 (60/80%) が壊れない。nil は nil のまま。
 func TestClampPct(t *testing.T) {
 	ptr := func(v int) *int { return &v }
 	cases := []struct {
@@ -100,7 +86,6 @@ func TestClampPct(t *testing.T) {
 	}
 }
 
-// 認証情報の期限判定。使っている最中に切れると、盤が突然読めなくなる。
 func TestCredentialsExpiry(t *testing.T) {
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -122,8 +107,6 @@ func TestCredentialsExpiry(t *testing.T) {
 	}
 }
 
-// 保存先は beacon 本体と同じ場所。ここを違えると、beacon が入っている PC で
-// 既にログイン済みなのに、また聞かれることになる。
 func TestCredentialsPathMatchesBeacon(t *testing.T) {
 	p := CredentialsPath()
 	if p == "" {

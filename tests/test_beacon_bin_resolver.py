@@ -1,22 +1,3 @@
-"""Tests for ms-93 / e-2276 BEACON_BIN resolver (lib/beacon_bin_resolver.py).
-
-Pins the resolution policy + hard/soft verdict split that the Codex /
-Claude Code install Skills depend on. The 2026-06-25 Codex dogfood
-confirmed three load-bearing behaviours these tests must keep true:
-
-1. Selected binary's own ``bus``/``sessions`` probe is the authoritative
-   capability check — doctor's PATH signals are advisory only.
-2. ``doctor --json`` failing to parse is a soft warn (= not a hard fail)
-   when the candidate still has bus/sessions; it just degrades
-   observability.
-3. ``env BEACON_BIN`` → install_root/bin → PATH fallback is the
-   resolution order. When env's BEACON_BIN hard-fails (= can't run
-   bus/sessions or version too old), we DO fall through to the next
-   candidate so the install Skill can still succeed — but the env
-   failure is preserved in ``candidates_probed`` and reflected in
-   ``selected_source`` so the user can see what happened.
-"""
-
 import json
 import os
 import stat
@@ -27,11 +8,6 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 import beacon_bin_resolver as resolver
-
-
-# ------------------------------------------------------------------ #
-# Pure helpers
-# ------------------------------------------------------------------ #
 
 
 class TestParseVersion:
@@ -50,11 +26,6 @@ class TestParseVersion:
     def test_orders_below_floor(self):
         assert resolver._parse_version_tuple("beacon 0.2.1") < (0, 30, 0)
         assert resolver._parse_version_tuple("beacon 0.48.0") > (0, 30, 0)
-
-
-# ------------------------------------------------------------------ #
-# Candidate ordering
-# ------------------------------------------------------------------ #
 
 
 class TestResolveCandidates:
@@ -81,7 +52,6 @@ class TestResolveCandidates:
             install_root="/root",
             allow_path_fallback=True,
         )
-        # install_root + path
         assert ("/root/bin/beacon", "install_root") in cands
         assert ("/usr/bin/beacon", "path") in cands
 
@@ -100,17 +70,10 @@ class TestResolveCandidates:
             install_root="/root",
             allow_path_fallback=False,
         )
-        # env wins, install_root duplicate dropped.
         assert cands == [("/root/bin/beacon", "env")]
 
 
-# ------------------------------------------------------------------ #
-# Categorisation policy
-# ------------------------------------------------------------------ #
-
-
 def _probe_with(**kwargs) -> resolver.ProbeResult:
-    """Build a ProbeResult quickly for categoriser tests."""
     return resolver.ProbeResult(
         bin_path="/fake/beacon",
         source="env",
@@ -141,7 +104,6 @@ class TestCategorise:
     def test_doctor_json_unavailable_is_soft_warn(self):
         probe = _probe_with(error="doctor-json-unavailable", json_ok=False)
         hard, soft = resolver._categorise_signals(probe)
-        # Still soft only — bus/sessions present (missing empty), version fresh.
         assert "doctor-json-unavailable" in soft
         assert hard == []
 
@@ -153,22 +115,13 @@ class TestCategorise:
         assert hard == []
 
     def test_path_signals_about_other_binary_dont_block(self):
-        # doctor reports PATH primary has these problems, but our
-        # selected binary is the install_root one (already filtered up
-        # the stack). The categoriser must NOT promote them to hard.
         signals = [
             {"code": "selected-version-too-old", "category": "PATH"},
             {"code": "bus-sessions-unavailable", "category": "PATH"},
         ]
         probe = _probe_with(path_signals=signals)
         hard, _soft = resolver._categorise_signals(probe)
-        # No subcommand missing on THIS bin, version fresh, so no hard.
         assert hard == []
-
-
-# ------------------------------------------------------------------ #
-# End-to-end: resolve_beacon_bin with monkeypatched probe
-# ------------------------------------------------------------------ #
 
 
 def _make_probe(bin_path, source, **overrides):
@@ -214,8 +167,6 @@ class TestResolveBeaconBin:
         assert result.selected_source == "install_root"
 
     def test_pe_codex_scenario_hard_fails(self, monkeypatch):
-        # Every candidate is the same stale 0.2.1 (= user has no install_root
-        # in scope and PATH primary is stale).
         def fake_probe(bin_path, source, timeout=5.0):
             return _make_probe(bin_path, source,
                                version_raw="beacon 0.2.1",
@@ -231,7 +182,6 @@ class TestResolveBeaconBin:
         assert result.verdict == "hard_fail"
         assert "bus-sessions-unavailable" in result.hard_fail_codes
         assert "selected-version-too-old" in result.hard_fail_codes
-        # Advice steers user to set BEACON_BIN.
         assert "BEACON_BIN" in result.advice
 
     def test_multiple_binaries_soft_warn_does_not_block(self, monkeypatch):
@@ -264,12 +214,10 @@ class TestResolveBeaconBin:
         assert result.selected_bin == ""
 
     def test_doctor_json_unavailable_alone_is_not_hard_fail(self, monkeypatch):
-        # Candidate has bus/sessions and fresh version, but doctor --json
-        # not understood. Should be selected (= usable) with soft warn.
         def fake_probe(bin_path, source, timeout=5.0):
             return _make_probe(
                 bin_path, source,
-                version_raw="beacon 0.30.0",  # at the floor, just OK
+                version_raw="beacon 0.30.0",
                 error="doctor-json-unavailable",
                 json_ok=False,
             )
@@ -281,21 +229,12 @@ class TestResolveBeaconBin:
         )
         assert result.verdict == "soft_warn"
         assert "doctor-json-unavailable" in result.soft_warn_codes
-        # Codex 2026-06-25 polish (= advice must stay accurate when
-        # doctor-json-unavailable is the soft code, not multiple-binaries).
-        # The old hard-coded "primary is fine, but other beacons exist
-        # on PATH" wording is wrong for this case — it must reference
-        # what doctor-json-unavailable actually means.
         assert "doctor-json-unavailable" in result.advice
         assert "PATH-health observability is degraded" in result.advice
-        # And the stale "primary is fine" multi-binary phrasing must NOT
-        # leak into a doctor-json-unavailable-only advice.
         assert "other beacons exist" not in result.advice
 
 
 class TestAdviceCodeSpecificFormatting:
-    """Codex 2026-06-25 polish: advice text adapts per soft code combo."""
-
     def test_multiple_binaries_advice_mentions_path(self):
         text = resolver._format_advice(
             "soft_warn", "/fake/beacon", [], ["multiple-binaries"],
@@ -315,21 +254,14 @@ class TestAdviceCodeSpecificFormatting:
             "soft_warn", "/fake/beacon", [],
             ["multiple-binaries", "doctor-json-unavailable"],
         )
-        # Both codes referenced with their per-code descriptions.
         assert "multiple-binaries" in text
         assert "doctor-json-unavailable" in text
         assert "other beacon binaries exist" in text
         assert "observability is degraded" in text
 
 
-# ------------------------------------------------------------------ #
-# Direct subprocess probe — integration with a real fake `beacon`
-# ------------------------------------------------------------------ #
-
-
 @pytest.fixture
 def fake_beacon_factory(tmp_path):
-    """Create a fake `beacon` script that emits controlled stdout per subcommand."""
     def _factory(version_line: str, doctor_stdout: str,
                  bus_known: bool, sessions_known: bool) -> str:
         script_dir = tmp_path / f"fake-{version_line.replace(' ', '-')}"
@@ -358,8 +290,6 @@ def fake_beacon_factory(tmp_path):
 
 
 class TestProbeCandidateRealSubprocess:
-    """Integration: probe a real (fake) `beacon` script end-to-end."""
-
     def test_fresh_with_json_doctor(self, fake_beacon_factory):
         doctor_json = json.dumps({"ok": True, "signals": []})
         bin_path = fake_beacon_factory(
@@ -376,7 +306,7 @@ class TestProbeCandidateRealSubprocess:
     def test_stale_no_json_doctor(self, fake_beacon_factory):
         bin_path = fake_beacon_factory(
             version_line="beacon 0.2.1",
-            doctor_stdout="OK: all checks passed.",  # NOT JSON
+            doctor_stdout="OK: all checks passed.",
             bus_known=False,
             sessions_known=False,
         )
@@ -384,7 +314,6 @@ class TestProbeCandidateRealSubprocess:
         assert probe.json_ok is False
         assert probe.error == "doctor-json-unavailable"
         assert probe.missing_subcommands == ("bus", "sessions")
-        # Categorise: hard fail on both subcommand absence AND version.
         hard, soft = resolver._categorise_signals(probe)
         assert "bus-sessions-unavailable" in hard
         assert "selected-version-too-old" in hard

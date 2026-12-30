@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — phase family (5 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag _guard_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_phase_list() {
     ensure_project
@@ -25,9 +15,6 @@ cmd_phase_list() {
     BEACON_JSON="$json_flag" python3 "$COMMANDS_PY" phase_list
 }
 
-# ms-116 — edit a running project's saved phase funnel.
-# <funnel> = account | opportunity. The stage-name arg may contain spaces, so
-# positionals are consumed in order after the funnel selector.
 cmd_phase_add() {
     ensure_project
     local funnel="" name="" index=""

@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — retro family (cmd_retro)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_retro() {
     ensure_project
@@ -27,11 +17,6 @@ cmd_retro() {
         esac
     done
 
-    # ms-43 e-570: when --since is omitted, prefer "day after last reviewed week"
-    # over the naive "this Monday". If the user delayed retro from Friday to
-    # Tuesday next week, "this Monday" would cover only 2 days and miss the
-    # entire previous week. The Python helper looks at `.beacon/retro/.reviewed`
-    # and falls back to ISO-week boundaries when no marker exists.
     if [ -z "$since" ]; then
         since=$(BEACON_DEFAULT_SINCE_QUERY=1 python3 "$COMMANDS_PY" retro_default_since 2>/dev/null)
     fi
@@ -45,7 +30,6 @@ cmd_retro() {
         fi
     fi
 
-    # Fallback if the helper didn't yield a value (older install, py error, etc.)
     if [ -z "$since" ]; then
         local dow
         dow=$(date +%u)

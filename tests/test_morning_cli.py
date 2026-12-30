@@ -1,5 +1,3 @@
-"""CLI tests for `beacon morning` (ms-55 e-1650)."""
-
 from __future__ import annotations
 
 import json
@@ -13,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import stop_signal  # noqa: E402
-import claims as _claims  # noqa: E402
+import commands
+import stop_signal
+import claims as _claims
 
 
 def _iso(dt):
@@ -63,10 +61,6 @@ def _clear_env(monkeypatch):
         "BEACON_JSON",
     ):
         monkeypatch.delenv(k, raising=False)
-    # ms-55 e-1733: the doc-save side effect of cmd_morning needs a
-    # project.json + writable .beacon/documents dir. The mechanics
-    # tests below don't care about that surface, so opt out by default;
-    # the dedicated doc-save tests override BEACON_MORNING_NO_DOC.
     monkeypatch.setenv("BEACON_MORNING_NO_DOC", "1")
 
 
@@ -149,7 +143,6 @@ def test_events_file_categorizes(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("BEACON_MORNING_EVENTS_FILE", str(p))
     commands.cmd_morning()
     out = capsys.readouterr().out
-    # All 4 buckets should have hits.
     assert "✓ 1" in out and "⚠ 1" in out and "✗ 1" in out and "⏱ 1" in out
 
 
@@ -173,7 +166,7 @@ def test_window_filters_old_events(monkeypatch, capsys, tmp_path):
     _clear_env(monkeypatch)
     p = tmp_path / "ev.json"
     p.write_text(json.dumps([
-        _make_release_event(_iso(NOW_REF - timedelta(days=2))),  # too old
+        _make_release_event(_iso(NOW_REF - timedelta(days=2))),
         _make_release_event(_iso(NOW_REF - timedelta(minutes=30))),
     ]))
     monkeypatch.setenv("BEACON_MORNING_SINCE_HOURS", "12")
@@ -185,9 +178,6 @@ def test_window_filters_old_events(monkeypatch, capsys, tmp_path):
 
 
 def _setup_local_project(monkeypatch, tmp_path):
-    """Bring up a minimal local project.json + .beacon/documents path.
-
-    Returns the docs_dir Path. Used by the doc-save tests below."""
     beacon_dir = tmp_path / ".beacon"
     beacon_dir.mkdir(exist_ok=True)
     project_file = beacon_dir / "project.json"
@@ -207,10 +197,7 @@ def _setup_local_project(monkeypatch, tmp_path):
 
 
 def test_doc_save_default_writes_report(monkeypatch, capsys, tmp_path):
-    """ms-55 e-1733: by default, cmd_morning saves the rendered briefing
-    as a scope=report doc so it's discoverable via the Web UI."""
     _clear_env(monkeypatch)
-    # Override the default opt-out from _clear_env.
     monkeypatch.delenv("BEACON_MORNING_NO_DOC", raising=False)
     docs_dir = _setup_local_project(monkeypatch, tmp_path)
 
@@ -223,14 +210,12 @@ def test_doc_save_default_writes_report(monkeypatch, capsys, tmp_path):
 
     out = capsys.readouterr().out
     assert "Saved briefing as doc" in out
-    # Verify the doc landed on disk under .beacon/documents/.
     assert docs_dir.exists()
     docs = sorted(docs_dir.glob("morning-briefing-*.md"))
     assert len(docs) == 1, f"expected one doc, got {[d.name for d in docs]}"
     body = docs[0].read_text()
     assert "scope: report" in body
     assert "Beacon morning briefing" in body
-    # The MS timeline got a doc-add entry linked to the saved doc_id.
     saved = json.loads((tmp_path / ".beacon/project.json").read_text())
     entries = saved["milestones"][0]["entries"]
     matches = [
@@ -242,10 +227,7 @@ def test_doc_save_default_writes_report(monkeypatch, capsys, tmp_path):
 
 
 def test_doc_save_no_doc_flag_skips(monkeypatch, capsys, tmp_path):
-    """--no-doc / BEACON_MORNING_NO_DOC=1 keeps the surface terminal-only."""
     _clear_env(monkeypatch)
-    # _clear_env already sets the opt-out — confirm by ensuring no doc
-    # appears even when the local project is wired up.
     docs_dir = _setup_local_project(monkeypatch, tmp_path)
 
     p = tmp_path / "ev.json"
@@ -262,7 +244,6 @@ def test_doc_save_no_doc_flag_skips(monkeypatch, capsys, tmp_path):
 
 
 def test_doc_save_in_json_mode(monkeypatch, capsys, tmp_path):
-    """JSON mode also returns the doc save info as a `doc` sub-object."""
     _clear_env(monkeypatch)
     monkeypatch.delenv("BEACON_MORNING_NO_DOC", raising=False)
     docs_dir = _setup_local_project(monkeypatch, tmp_path)
@@ -279,12 +260,10 @@ def test_doc_save_in_json_mode(monkeypatch, capsys, tmp_path):
     assert "doc" in parsed
     assert parsed["doc"]["status"] == "saved"
     assert parsed["doc"]["doc_id"]
-    # File should exist on disk too.
     assert (docs_dir / f"{parsed['doc']['doc_id']}.md").exists()
 
 
 def test_bus_query_path(monkeypatch, capsys):
-    """When no --events-file is given, the CLI queries the bus client."""
     _clear_env(monkeypatch)
 
     class _StubBus:

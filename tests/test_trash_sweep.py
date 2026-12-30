@@ -1,17 +1,3 @@
-"""Tests for the 30-day soft-delete sweep (ms-14 e-826 (4) / e-991 (6)).
-
-Covers two layers:
-
-- ``core.sweep_trashed_in_project`` — pure data transform. Cancelled
-  milestones / tasks whose ``cancelled_at`` is older than the cutoff
-  vanish; the swept ids are returned for changelog.
-
-- ``POST /api/admin/trash/sweep`` — admin endpoint. Iterates every
-  project, runs the pure transform inside a transaction, sweeps docs
-  via ``firestore_client.sweep_trashed_documents``, and writes one
-  ``trash.sweep.detail`` changelog entry per affected project.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -26,25 +12,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import core  # noqa: E402
-import firestore_client  # noqa: E402
+import core
+import firestore_client
 
 
 def _iso_days_ago(days: int) -> str:
     return (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat()
 
 
-# ---------------------------------------------------------------------------
-# core.sweep_trashed_in_project — pure data layer
-# ---------------------------------------------------------------------------
-
-
 def _seed_data() -> dict:
-    """Project doc with a healthy mix of fresh / old / never-cancelled items."""
     return {
         "name": "Sweep test",
         "milestones": [
-            # Active MS with active + recently-cancelled + old-cancelled tasks.
             {
                 "id": "ms-1",
                 "title": "Active",
@@ -87,11 +66,10 @@ def _seed_data() -> dict:
                         "description": "no cancelled_at — must NOT be swept",
                         "status": "cancelled", "date": "2026-05-01",
                         "created_at": "2026-05-01T00:00:00", "done_at": None,
-                        "meta": {"cancelled_by": "u@e"},  # no cancelled_at
+                        "meta": {"cancelled_by": "u@e"},
                     },
                 ],
             },
-            # Recently-cancelled MS (keep).
             {
                 "id": "ms-2",
                 "title": "Recent cancel",
@@ -104,7 +82,6 @@ def _seed_data() -> dict:
                     "cancel_reason": "scope cut",
                 },
             },
-            # Old cancelled MS (sweep).
             {
                 "id": "ms-3",
                 "title": "Stale cancel",
@@ -117,7 +94,6 @@ def _seed_data() -> dict:
                     "cancel_reason": "old",
                 },
             },
-            # Cancelled MS without cancelled_at — legacy, must NOT be swept.
             {
                 "id": "ms-4",
                 "title": "Legacy no-ts",
@@ -140,7 +116,7 @@ def test_sweep_removes_only_stale_and_returns_ids():
     ms_ids = [m["id"] for m in data["milestones"]]
     assert "ms-3" not in ms_ids
     assert "ms-2" in ms_ids
-    assert "ms-4" in ms_ids  # legacy stays — no timestamp to prove staleness
+    assert "ms-4" in ms_ids
     assert "ms-1" in ms_ids
 
     active = next(m for m in data["milestones"] if m["id"] == "ms-1")
@@ -156,16 +132,12 @@ def test_sweep_dry_run_leaves_data_untouched():
     snapshot = copy.deepcopy(data)
     result = core.sweep_trashed_in_project(data, days=30, apply=False)
 
-    # The would-be ids are still reported so the caller can preview.
     assert result["ms_purged_ids"] == ["ms-3"]
     assert result["task_purged_ids"] == ["e-3"]
-    # But the data is untouched.
     assert data == snapshot
 
 
 def test_sweep_with_zero_days_window_purges_everything_dated():
-    """``days=1`` (smallest accepted) catches any cancellation older than 1d
-    but still skips entries without ``cancelled_at``."""
     data = _seed_data()
     result = core.sweep_trashed_in_project(data, days=1, apply=True)
 
@@ -178,11 +150,6 @@ def test_sweep_with_zero_days_window_purges_everything_dated():
     assert "e-4" not in swept_tasks
 
 
-# ---------------------------------------------------------------------------
-# POST /api/admin/trash/sweep — endpoint integration
-# ---------------------------------------------------------------------------
-
-# In-memory stores for the FastAPI integration tests.
 _store: dict[str, dict] = {}
 _changelog: dict[str, dict[str, dict]] = {}
 _swept_docs: dict[str, list[str]] = {}
@@ -220,7 +187,6 @@ def mock_list_changelog(project_id: str, *, since=None, limit=100):
 
 
 def mock_sweep_trashed_documents(project_id: str, *, days=30, dry_run=False):
-    """Return the recorded swept list per project (test fixture)."""
     ids = _swept_docs.get(project_id, [])
     if not dry_run:
         _swept_docs[project_id] = []
@@ -240,8 +206,8 @@ def _rebind():
     sys.modules["firestore_client"] = db_module
 
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+from fastapi.testclient import TestClient
+import app as app_module
 
 app_module._auth_enabled = False
 client = TestClient(app_module.app)
@@ -257,7 +223,6 @@ def reset():
         "name": "Empty",
         "milestones": [],
     }
-    # proj-a has one stale doc waiting to be swept.
     _swept_docs["proj-a"] = ["doc-stale-1"]
     _rebind()
     yield
@@ -273,18 +238,16 @@ def test_admin_sweep_returns_summary_and_purges_per_project():
     assert body["days"] == 30
     assert body["dry_run"] is False
     assert body["projects_scanned"] == 2
-    assert body["ms_purged"] == 1     # ms-3 on proj-a
-    assert body["task_purged"] == 1   # e-3 on proj-a
-    assert body["doc_purged"] == 1    # doc-stale-1 on proj-a
+    assert body["ms_purged"] == 1
+    assert body["task_purged"] == 1
+    assert body["doc_purged"] == 1
     by_project = {p["project_id"]: p for p in body["projects"]}
     assert "proj-a" in by_project
     assert by_project["proj-a"]["ms_purged"] == ["ms-3"]
     assert by_project["proj-a"]["task_purged"] == ["e-3"]
     assert by_project["proj-a"]["doc_purged"] == ["doc-stale-1"]
-    # proj-b had nothing to sweep so it's not in the per-project list.
     assert "proj-b" not in by_project
 
-    # Data actually mutated: ms-3 is gone from proj-a.
     proj_a_ms = [m["id"] for m in _store["proj-a"]["milestones"]]
     assert "ms-3" not in proj_a_ms
 
@@ -307,12 +270,9 @@ def test_admin_sweep_dry_run_leaves_store_untouched():
     assert r.status_code == 200
     body = r.json()
     assert body["dry_run"] is True
-    # Counts are still reported.
     assert body["ms_purged"] == 1
     assert body["task_purged"] == 1
     assert body["doc_purged"] == 1
-    # But the underlying project data wasn't touched.
     assert _store == snapshot
-    # And no detail changelog was written (dry runs don't record).
     entries = mock_list_changelog("proj-a")
     assert not any(e.get("op") == "trash.sweep.detail" for e in entries)

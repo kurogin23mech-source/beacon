@@ -8,23 +8,6 @@ import (
 	"testing"
 )
 
-// 端末の種類を「名乗りが無ければプロセスに訊く」経路 (e-7261)。
-//
-// 実機で起きたこと (2026-11-02 実測): iTerm しか使っていない機械で、運用室の
-// 11 行のうち 4 行が「飛べる」と表示されたまま、押しても何も起きなかった。
-// 内訳は名乗りが届いていない 3 行 (名簿に居ない = harness "") と、bridge が
-// TERM_PROGRAM を継承できず下限値を送った 1 行 (harness "terminal")。どちらも
-// Apple Terminal の別名として登録されていたため、Terminal.app 用の AppleScript
-// を iTerm の tty に投げていた。対象が見つからないので無反応になる。
-//
-// ここで固定するのは 2 つの約束:
-//   1. 「分からない」を既定値で埋めない (嘘の「飛べる」を作らない)
-//   2. 分からないときはプロセスに訊いて、**実際に飛べるようにする**
-
-// fakeRunner は ps の応答を差し替える (pid → TERM_PROGRAM の値)。
-//
-// e-7266: プローブの継ぎ目は probeRunner (context を受ける) に分かれた。上限は
-// termProgramForPIDWith が自分で張るので、偽の実行器は ctx を無視してよい。
 func fakeRunner(env map[int]string, calls *[]string) probeRunner {
 	return func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if calls != nil {
@@ -37,7 +20,7 @@ func fakeRunner(env map[int]string, calls *[]string) probeRunner {
 			if !ok {
 				return nil, errors.New("no such process")
 			}
-			if v == "" { // 端末の外 (TERM_PROGRAM 無し)
+			if v == "" {
 				return []byte("/bin/claude PATH=/usr/bin SHELL=/bin/zsh\n"), nil
 			}
 			return []byte("/bin/claude PATH=/usr/bin TERM_PROGRAM=" + v +
@@ -49,7 +32,6 @@ func fakeRunner(env map[int]string, calls *[]string) probeRunner {
 
 func TestTermProgramForPID(t *testing.T) {
 	run := fakeRunner(map[int]string{10: "iTerm.app", 11: "Apple_Terminal", 12: ""}, nil)
-	// e-7265: 「読めたが端末ではない」と「読めなかった」を分けて返す。
 	for _, c := range []struct {
 		pid     int
 		want    string
@@ -79,15 +61,12 @@ func TestResolveHarnessPrefersDeclarationThenProcess(t *testing.T) {
 		want     string
 		why      string
 	}{
-		// 名乗りが端末を特定していれば信じる (別マシンでも効く唯一の材料)。
 		{10, "iterm2", "iterm2", "特定済みの名乗りは尊重する"},
 		{10, "apple-terminal", "apple-terminal", "特定済みの名乗りは尊重する (別端末でも)"},
 		{10, "terminal:iTerm.app", "terminal:iTerm.app", "生の形も特定済み"},
-		// 分からない名乗りはプロセスに訊く。
 		{10, "", "terminal:iTerm.app", "空 → プロセスの TERM_PROGRAM から導出"},
 		{10, "terminal", "terminal:iTerm.app", "下限値 → 同じく導出 (これが実機の 1 行)"},
 		{11, "", "terminal:Apple_Terminal", "Apple Terminal も同じ経路で導出"},
-		// 訊いても分からなければ不明のまま (= jumpVerdict が正直に落とす)。
 		{12, "", "", "端末の外のプロセスは導出できない"},
 		{99, "terminal", "terminal", "プロセスが居なければ名乗りのまま"},
 		{0, "", "", "pid が無ければ導出しない"},
@@ -100,9 +79,6 @@ func TestResolveHarnessPrefersDeclarationThenProcess(t *testing.T) {
 	}
 }
 
-// 導出した値が、既存の受け付け表でそのまま解決すること。
-// **語彙を増やしていない**ことの証明でもある: TERM_PROGRAM を小文字にした綴りが
-// rawNames そのものなので、導出結果は既存の生の形の経路で解ける。
 func TestDerivedHarnessResolvesToTheRightDriver(t *testing.T) {
 	run := fakeRunner(map[int]string{10: "iTerm.app", 11: "Apple_Terminal"}, nil)
 	for _, c := range []struct {
@@ -126,16 +102,15 @@ func TestDerivedHarnessResolvesToTheRightDriver(t *testing.T) {
 	}
 }
 
-// 一覧側: 名乗りが無い行だけ埋め、特定済みの行と別マシンの行は ps を叩かない。
 func TestResolveHarnessesOnlyAsksWhenNeeded(t *testing.T) {
 	var calls []string
 	run := fakeRunner(map[int]string{10: "iTerm.app", 20: "iTerm.app", 30: "iTerm.app"}, &calls)
 	sessions := []SessionOverview{
-		{PID: 10, Harness: ""},               // 訊く
-		{PID: 20, Harness: "terminal"},       // 訊く
-		{PID: 30, Harness: "iterm2"},         // 訊かない (特定済み)
-		{PID: 40, Harness: "", Remote: true}, // 訊かない (別マシン)
-		{PID: 0, Harness: ""},                // 訊かない (pid 無し)
+		{PID: 10, Harness: ""},
+		{PID: 20, Harness: "terminal"},
+		{PID: 30, Harness: "iterm2"},
+		{PID: 40, Harness: "", Remote: true},
+		{PID: 0, Harness: ""},
 	}
 	resolveHarnessesWith(run, sessions)
 
@@ -155,25 +130,19 @@ func TestResolveHarnessesOnlyAsksWhenNeeded(t *testing.T) {
 	}
 }
 
-// 飛ぶ本体でも再確定すること。画面は一覧で配った値を送ってくるので、古いタブや
-// API を直叩きする呼び出し元という **別の入口** が残る。片方だけ塞ぐと経路で
-// 挙動が割れる。
 func TestJumpResolvesHarnessItself(t *testing.T) {
 	var script string
 	run := func(name string, args ...string) ([]byte, error) {
 		switch {
 		case name == "ps":
-			return []byte("ttys003\n"), nil // tty 解決
+			return []byte("ttys003\n"), nil
 		case name == "osascript":
 			script = args[len(args)-1]
 			return []byte("true\n"), nil
 		}
 		return nil, errors.New("unexpected " + name)
 	}
-	// プローブは別の継ぎ目 (e-7266)。型が違うので、ここで run を渡すとコンパイル
-	// が通らない —— それが「経路で上限の有無が割れる」を構造的に止めている。
 	probe := fakeRunner(map[int]string{123: "iTerm.app"}, nil)
-	// 画面が空の harness を送ってきても、iTerm2 を狙うこと。
 	if err := jumpToTerminalWith(run, probe, "darwin", 123, ""); err != nil {
 		t.Fatalf("空 harness で飛べなかった: %v", err)
 	}
@@ -182,12 +151,6 @@ func TestJumpResolvesHarnessItself(t *testing.T) {
 	}
 }
 
-// 素性 (interactive / bg) で「飛べない理由」を割ること (e-7263)。
-//
-// 実測 (2026-11-02): Claude Code の台帳は kind='bg' と 'interactive' を区別して
-// 持っているのに viewer が読んで捨てていたため、バックグラウンドのセッション
-// (pe-schema-merge-status / pid 78608) が「この端末は前面化に未対応です」と
-// 表示されていた。対処が真逆になる 2 つの理由が 1 つの値に潰れていた形。
 func TestBackgroundSessionGetsItsOwnReason(t *testing.T) {
 	for _, c := range []struct {
 		kind    string
@@ -217,7 +180,6 @@ func TestBackgroundSessionGetsItsOwnReason(t *testing.T) {
 	}
 }
 
-// 素性より影響範囲の広い理由が先に出ること (順序の契約)。
 func TestBroaderReasonsWinOverKind(t *testing.T) {
 	if _, why := jumpVerdictKind(JumpBlockedExposed, false, 100, "iterm2", "bg", ""); why != JumpBlockedExposed {
 		t.Errorf("公開中は盤全体の話なので素性より先: got %q", why)
@@ -230,11 +192,6 @@ func TestBroaderReasonsWinOverKind(t *testing.T) {
 	}
 }
 
-// e-7265: 「プロセスを読めなかった」を端末種別の話に潰さないこと。
-//
-// 独立 AX レビューが ps を差し替えて実測し、権限不足 / プロセス消失 / ps の失敗が
-// すべて unsupported-terminal に合流することを指摘した。e-7263 でまさにその型
-// (対処が真逆の 2 理由の合流) を切り出した直後に、同じ PR で新しい合流を作っていた。
 func TestUnreadableProcessIsNotCalledAnUnsupportedTerminal(t *testing.T) {
 	for _, c := range []struct {
 		harness string
@@ -256,8 +213,6 @@ func TestUnreadableProcessIsNotCalledAnUnsupportedTerminal(t *testing.T) {
 			"読めたのに表に無い → 端末種別の話"},
 		{"", "bg", harnessProbeUnreadable, false, JumpBlockedBackgroundSession,
 			"素性が分かっているならそちらが上位 (より確定した事実)"},
-		// 3 値目 (読めたが端末を名乗っていない)。独立レビュー 2 体が、導出は 3 値
-		// 持つのに行の印へ写すところで 1 値が消え、判定まで届いていないと実測した。
 		{"", "", harnessProbeUnnamed, false, JumpBlockedTerminalUnnamed,
 			"名乗りが無く名乗りでも解決しない → 端末種別の話にしない"},
 		{"terminal", "", harnessProbeUnnamed, false, JumpBlockedTerminalUnnamed,
@@ -277,11 +232,6 @@ func TestUnreadableProcessIsNotCalledAnUnsupportedTerminal(t *testing.T) {
 	}
 }
 
-// 導出の 3 値が行の印へ**別々に**写ること。
-//
-// ここが欠けていた穴そのもの: probeNoTerminal は定義も単体試験も在ったのに、
-// 行の印へ写すところで probeOK と同じ空文字に畳まれ、判定へ届いていなかった。
-// 単体で「3 値返る」ことを測っても、変換で消えれば意味が無い — 変換を直接固定する。
 func TestRowMarkKeepsTheThreeProbeStatesApart(t *testing.T) {
 	marks := map[probeResult]string{
 		probeOK:         "",
@@ -303,12 +253,11 @@ func TestRowMarkKeepsTheThreeProbeStatesApart(t *testing.T) {
 	}
 }
 
-// 一覧側が「読めなかった」を行に残すこと (配線漏れの検出)。
 func TestResolveHarnessesMarksUnreadable(t *testing.T) {
 	run := fakeRunner(map[int]string{10: "iTerm.app"}, nil)
 	rows := []SessionOverview{
-		{PID: 10, Harness: ""}, // 読める
-		{PID: 99, Harness: ""}, // 居ない = 読めない
+		{PID: 10, Harness: ""},
+		{PID: 99, Harness: ""},
 	}
 	resolveHarnessesWith(run, rows)
 	if rows[0].HarnessProbe != "" {
@@ -323,8 +272,6 @@ func TestResolveHarnessesMarksUnreadable(t *testing.T) {
 	}
 }
 
-// 一覧の適用経路も素性を見ていること (applyJumpVerdicts が渡していないと、
-// 判定関数だけ直して「足した」つもりになる = 配線漏れ)。
 func TestApplyJumpVerdictsPassesKind(t *testing.T) {
 	rows := []SessionOverview{
 		{PID: 1, Harness: "iterm2", Kind: "bg"},
@@ -340,17 +287,10 @@ func TestApplyJumpVerdictsPassesKind(t *testing.T) {
 	}
 }
 
-// 押したときの経路でも「読めなかった」を端末種別の話にしないこと (e-7267)。
-//
-// 一覧の判定には process-unreadable を足したのに、jumpToTerminalWith は
-// `harness, _ =` でプローブの結果を捨てていた。実測で、一覧に居た pid がその後
-// 終了していて押したら「この端末 () への前面化は未対応です」が返った
-// —— 一覧側で分けた区別が、人が実際に操作する経路で使われていなかった。
 func TestJumpSaysTheProcessWasUnreadable(t *testing.T) {
 	run := func(name string, args ...string) ([]byte, error) {
 		return nil, errForTest("should not reach tty/osascript")
 	}
-	// プローブが失敗する (= プロセスが読めない)。
 	dead := func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 		return nil, errForTest("no such process")
 	}
@@ -374,8 +314,6 @@ func TestJumpSaysTheProcessWasUnreadable(t *testing.T) {
 	}
 }
 
-// 名乗りで解決するなら、プローブが失敗しても飛べること (読めなかったことを
-// 問題にしない)。一覧側の判定と同じ規則。
 func TestJumpStillWorksWhenDeclarationSuffices(t *testing.T) {
 	var script string
 	run := func(name string, args ...string) ([]byte, error) {

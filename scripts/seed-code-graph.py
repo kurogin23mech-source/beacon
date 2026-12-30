@@ -1,26 +1,4 @@
 #!/usr/bin/env python3
-"""seed-code-graph.py — コード理解グラフの種を既存台帳から materialize する (ms-156 e-5539)
-
-module 監査 (150 module) + application-map (value 文脈) を種に、node/edge schema に
-沿った adjacency を組み立て、Beacon-native な table-doc 2枚 (nodes / edges) として
-出力する。parse/変換の中身は純粋な ``lib/code_graph`` + ``lib/code_graph_seed`` が
-所有し、このスクリプトは取得 (beacon doc show) と出力 (json / emit / create) の
-orchestration に徹する (架構: architecture-tool-skill-separation)。
-
-使い方:
-  # 既存 doc を種に集計だけ (cloud read, 書き込みなし)
-  python3 scripts/seed-code-graph.py --json
-
-  # ローカル fixture から (cloud 不要・hermetic)
-  python3 scripts/seed-code-graph.py --from-files INVENTORY.md APP_MAP.md --json
-
-  # Beacon-native table-doc の内容を書き出す (格納 format の確認)
-  python3 scripts/seed-code-graph.py --emit-nodes nodes.md --emit-edges edges.md
-
-  # 生きた Beacon project に table-doc 2枚を作る (dogfood 格納, cloud write)
-  python3 scripts/seed-code-graph.py --create
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -32,18 +10,16 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 
-import code_graph  # noqa: E402
-import code_graph_curate  # noqa: E402
-import code_graph_derive  # noqa: E402
-import code_graph_seed  # noqa: E402
-import code_graph_store  # noqa: E402
-import table_doc  # noqa: E402
+import code_graph
+import code_graph_curate
+import code_graph_derive
+import code_graph_seed
+import code_graph_store
+import table_doc
 
-# 種となる既存 doc の既定 id (SPEC 関連セクション)。
-DEFAULT_INVENTORY_ID = "NC7bEWi08ELyNqgS6Mz0"   # module 監査 (150 module)
-DEFAULT_APP_MAP_ID = "application-map"           # 全貌マップ (value 文脈)
+DEFAULT_INVENTORY_ID = "NC7bEWi08ELyNqgS6Mz0"
+DEFAULT_APP_MAP_ID = "application-map"
 
-# 格納先は lib/code_graph_store で単一ソース化 (PR #675 maintainability-1)。
 NODES_DOC_ID = code_graph_store.NODES_DOC_ID
 EDGES_DOC_ID = code_graph_store.EDGES_DOC_ID
 NODES_TITLE = code_graph_store.NODES_TITLE
@@ -51,7 +27,6 @@ EDGES_TITLE = code_graph_store.EDGES_TITLE
 
 
 def _beacon_doc_show(doc_id: str) -> str:
-    """``beacon doc show <id>`` の本文を返す (frontmatter 込み raw)。"""
     out = subprocess.run(
         ["beacon", "doc", "show", doc_id],
         capture_output=True, text=True, cwd=REPO,
@@ -62,7 +37,6 @@ def _beacon_doc_show(doc_id: str) -> str:
 
 
 def _load_seed_text(args) -> tuple[str, str]:
-    """(inventory_markdown, app_map_text) を fixture か cloud doc から取得。"""
     if args.from_files:
         if len(args.from_files) < 1:
             raise SystemExit("--from-files には少なくとも inventory を渡してください")
@@ -117,11 +91,6 @@ def _summary(graph: "code_graph.CodeGraph") -> dict:
 
 
 def _persist_live_docs(graph, *, update: bool, nodes_doc: str, edges_doc: str) -> None:
-    """生きた Beacon project に nodes / edges の table-doc 2枚を書き込む (cloud write)。
-
-    ``update`` が False なら新規作成、True なら既存の doc id を上書き更新する
-    (毎回 --derive で再導出したグラフを同じ格納先に反映する運用)。
-    """
     sys.path.insert(0, os.path.join(REPO, "lib"))
     import commands_shared as cs
 
@@ -152,8 +121,6 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="集計を JSON で出す")
     ap.add_argument("--emit-nodes", metavar="PATH", help="nodes table-doc 内容を書き出す")
     ap.add_argument("--emit-edges", metavar="PATH", help="edges table-doc 内容を書き出す")
-    # PR #675 親レビュー #2: 新規作成と上書き更新は排他 (両指定で update が silent に勝つ
-    # 穴を argparse で塞ぐ)。
     persist = ap.add_mutually_exclusive_group()
     persist.add_argument("--create", action="store_true",
                          help="生きた Beacon project に table-doc 2枚を新規作成 (cloud write)")
@@ -169,7 +136,6 @@ def main() -> int:
     graph = code_graph_seed.build_seed_graph(inv, app)
     if args.derive:
         code_graph_derive.augment_with_machine_layer(graph, REPO)
-    # e-5588: 既存格納グラフの curated 層 (契約/意図) を再 seed 後も保存する。
     if args.update:
         existing = table_doc.parse_table(_beacon_doc_show(args.nodes_doc))
         kept = code_graph_curate.overlay_curated(graph, existing)

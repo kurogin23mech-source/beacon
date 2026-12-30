@@ -1,25 +1,3 @@
-"""Web UI decision-log render test (ms-162 e-5956, AX advisory b & c).
-
-`renderDecisionLog(decisions, opts)` is the portable render 部品 for the ms-154
-decision-arm stream, shared verbatim by the milestone card sub-tab and the
-opportunity / account modals (SHARED region of server/static/index.html,
-inherited by desktop/dist via desktop/build.py).
-
-This pins two AX-advisory fixes from the PR#698 independent review:
-
-  (b) loading vs empty — the stream loads lazily; while it is still loading the
-      per-target filtered result is empty only because nothing is fetched yet.
-      With {loading:true} the panel must show a placeholder, NOT '' and NOT an
-      "empty" state, so a target's decisions never look absent mid-fetch.
-
-  (c) label language parity — the panel heading reads "decision" to match the
-      English sub-tab label (siblings work-item / evidence / decision). The old
-      heading 決定ログ split languages with the tab that opens it; this test
-      fails if that regresses.
-
-Skipped when node is not installed.
-"""
-
 import os
 import shutil
 import subprocess
@@ -98,20 +76,12 @@ def test_decision_log_render(tmp_path):
 
 
 def test_decision_loading_wired_at_every_callsite():
-    """Every decision-log callsite must feed the loading flag through the ONE
-    shared getter isDecisionsPending() — not a re-typed `state.decisions === null`
-    sentinel. Guards the wiring the pure-fn test can't see, at all 3 callsites
-    (ms card sub-tab + opportunity modal + account modal). PR#722 review
-    consensus: AX + maintainability both flagged the inline-sentinel duplication
-    and the account/opp callsites being untested (ms-162 e-5956 b)."""
     with open(INDEX_HTML, encoding="utf-8") as f:
         html = f.read()
-    # single truth source getter exists
     assert "function isDecisionsPending()" in html, \
         "the shared 'is the decision stream pending?' getter must exist"
     assert "return state.decisions === null;" in html, \
         "isDecisionsPending must be the one place that reads the null sentinel"
-    # ms card sub-tab: loading-aware count (… not 0) + loading passed to the panel
     assert "const decLoading = isDecisionsPending();" in html, \
         "MS card must derive decLoading from the shared getter, not an inline sentinel"
     assert "const decCount = decLoading ? '…' : decisions.length;" in html, \
@@ -120,8 +90,6 @@ def test_decision_loading_wired_at_every_callsite():
         "decision tab must render the loading-aware count"
     assert "renderDecisionLog(decisions, { loading: decLoading })" in html, \
         "decision tab content must pass the loading flag through"
-    # opportunity + account modals: both must pass loading via the shared getter.
-    # (Maint#1: these callsites were previously untested and could silently break.)
     modal_calls = html.count(
         "renderDecisionLog(decisionsForTarget(state.decisions, "
     )
@@ -130,16 +98,11 @@ def test_decision_loading_wired_at_every_callsite():
     assert html.count(
         "), { loading: isDecisionsPending() })"
     ) >= 2, "both opportunity & account modal decision logs must pass loading via the getter"
-    # the inline sentinel must NOT be passed to renderDecisionLog anymore
     assert "loading: state.decisions === null" not in html, \
         "no callsite may re-type the null sentinel inline; all go through the getter"
 
 
 def test_root_header_has_no_progress_rollup():
-    """ms-162 fix (user 要望): the root header no longer renders the work-item
-    progress rollup (43% バー + 完遂/進行中 と、その概算 tooltip)。集約リストと共に
-    プロジェクト top を潰していたので除去した。header は 大目的 + arm chip + 直近の流れ
-    だけ。ここで rollup 由来のマークアップが silently 復活しないよう固定する。"""
     with open(INDEX_HTML, encoding="utf-8") as f:
         html = f.read()
     assert "const openTitle = openProvided" not in html, \

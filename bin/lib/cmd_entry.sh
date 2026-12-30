@@ -1,20 +1,8 @@
 # shellcheck shell=bash
-# beacon CLI — entry family (cmd_entry_purge / cmd_entry_move)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_entry_purge() {
-    # e-863: hard-delete recovery for duplicate entry-ID corruption.
-    # Like cmd_milestone_purge, intentionally does NOT call ensure_project.
     local entry_id="" reason="" index="" json_flag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in

@@ -1,11 +1,3 @@
-"""Tests for the Python entry-point of beacon-find-root (ms-62 / e-1512).
-
-The Python entry-point is what ``pip install beacon`` exposes on PATH as
-``beacon-find-root``. The Skills (= skills/*.md) call it as their bootstrap
-prerequisite check, so it must agree with the shell version
-(``bin/beacon-find-root``).
-"""
-
 import os
 import sys
 from pathlib import Path
@@ -65,7 +57,6 @@ def test_main_exit_one_on_miss(tmp_path, monkeypatch, capsys):
 
 
 def test_shell_and_python_versions_agree(tmp_path, monkeypatch):
-    """Run both implementations against the same cwd, assert the same result."""
     import subprocess
     project = tmp_path / "proj"
     project.mkdir()
@@ -74,9 +65,7 @@ def test_shell_and_python_versions_agree(tmp_path, monkeypatch):
     sub = project / "sub"
     sub.mkdir()
     monkeypatch.chdir(sub)
-    # Python version
     py_root = find_beacon_root()
-    # Shell version
     repo_root = Path(__file__).resolve().parent.parent
     shell_script = repo_root / "bin" / "beacon-find-root"
     if not shell_script.is_file() or not os.access(shell_script, os.X_OK):
@@ -95,8 +84,6 @@ def test_shell_and_python_versions_agree(tmp_path, monkeypatch):
 
 
 def test_cloud_only_project_is_found(tmp_path, monkeypatch):
-    """Right after ``beacon cloud join`` only cloud.json exists. Missing it made
-    every Skill stop with NO_BEACON."""
     project = tmp_path / "proj"
     (project / ".beacon").mkdir(parents=True)
     (project / ".beacon" / "cloud.json").write_text("{}")

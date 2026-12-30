@@ -1,38 +1,4 @@
 #!/usr/bin/env python3
-"""bcodex DM-wake watcher (= ms-93 / e-2534 + e-2535 daemon lifecycle 堅牢化).
-
-`bin/bcodex` launches this in the background after starting the Codex
-app-server + TUI. Its job is to keep the Beacon Codex receive daemon alive so
-DMs reach the session, using the two-phase design agreed by two AI bodies
-(memo ``Odd5UclF3fXXJTNMSjnB``):
-
-1. **pull-only start at t0** — before any Codex thread exists, start the
-   receive daemon in pull-only mode (no ``--app-server``, no thread id needed).
-   DMs are delivered from the very first moment, closing the pre-first-turn
-   drop window (= proposal 3, the 本命).
-2. **upgrade on thread** — once the Codex TUI thread appears in the Codex
-   state db (``state_<N>.sqlite``, resolved by glob so a schema version bump
-   does not silently break detection — e-2533), ``restart`` the daemon with
-   ``--app-server`` +
-   ``--codex-thread-id`` so pushed DMs *wake* Codex, not just queue.
-
-Robustness (the whole point of this rewrite — the old inline watcher fired a
-single ``restart``, swallowed its output to ``DEVNULL``, ignored the return
-code, never retried, and never verified the daemon actually came up):
-
-- **log, don't swallow** — every bridge call's output goes to
-  ``<cwd>/.beacon/codex/bcodex-watcher.log`` (= proposal 1).
-- **retry with backoff** — a non-zero bridge return code is retried a few
-  times before giving up (= proposal 2).
-- **verify liveness** — after start/restart, confirm the daemon is actually
-  running via ``bridge status``; if not, surface an explicit warning to the
-  user's stderr instead of dying silently (= proposal 4).
-
-The watcher exits when: the wrapper process (``--wrapper-pid``) is gone, the
-deadline elapses, or the upgrade to app-server dispatch succeeds (after which
-the detached daemon runs independently and the watcher has no more work).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -60,8 +26,6 @@ class Watcher:
         self.deadline_seconds = float(args.deadline_seconds)
         self.poll_interval = float(args.poll_interval)
         self.retries = int(args.retries)
-        # Backoff between bridge retries. Exponential (2**attempt, capped 8s) by
-        # default; a fixed override via BCODEX_WATCHER_BACKOFF keeps tests fast.
         override = os.environ.get("BCODEX_WATCHER_BACKOFF", "").strip()
         self.backoff_override = float(override) if override else None
 
@@ -78,8 +42,6 @@ class Watcher:
         self.started = int(time.time())
         self.seen: set[str] = set()
 
-    # -- logging / stderr ---------------------------------------------------
-
     def log(self, msg: str) -> None:
         line = f"{_now()} {msg}"
         try:
@@ -89,11 +51,8 @@ class Watcher:
             pass
 
     def warn_user(self, msg: str) -> None:
-        """User-visible warning: silent failure is exactly what we're killing."""
         print(f"[bcodex] {msg}", file=sys.stderr)
         self.log(f"USER-WARNING: {msg}")
-
-    # -- bridge plumbing ----------------------------------------------------
 
     def _env(self) -> dict:
         return {
@@ -103,10 +62,6 @@ class Watcher:
         }
 
     def run_bridge(self, action: str, *extra: str) -> bool:
-        """Run a bridge subaction with retry + backoff, output captured to log.
-
-        Returns True on the first zero return code, False after all retries.
-        """
         argv = [sys.executable, self.bridge, action, "--cwd", self.cwd, *extra]
         for attempt in range(1, self.retries + 1):
             try:
@@ -117,7 +72,7 @@ class Watcher:
                     stderr=subprocess.STDOUT,
                     text=True,
                 )
-            except Exception as exc:  # pragma: no cover - defensive
+            except Exception as exc:
                 self.log(f"{action} attempt {attempt}/{self.retries} raised: {exc}")
             else:
                 out = (proc.stdout or "").strip()
@@ -139,11 +94,6 @@ class Watcher:
         return False
 
     def daemon_alive(self) -> bool:
-        """Ask the bridge whether the receive-loop daemon is actually running.
-
-        Closes the gap where ``cmd_start`` returns 0 on the slow-start path
-        (= pidfile not yet visible) even though the daemon may not be up.
-        """
         argv = [sys.executable, self.bridge, "status", "--cwd", self.cwd]
         try:
             proc = subprocess.run(
@@ -153,21 +103,12 @@ class Watcher:
                 stderr=subprocess.STDOUT,
                 text=True,
             )
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:
             self.log(f"status raised: {exc}")
             return False
         return "daemon:  running" in (proc.stdout or "")
 
     def _resolve_state_db(self) -> Path | None:
-        """Resolve the Codex thread-state sqlite, tolerating schema version bumps.
-
-        Codex names this file ``state_<N>.sqlite`` (e.g. ``state_5.sqlite``);
-        a schema bump increments N. Hard-coding one N means a single bump
-        (state_6.sqlite) silently breaks thread detection — the daemon never
-        upgrades to app-server dispatch and DMs stop waking Codex (= e-2533).
-        So glob every ``state_*.sqlite`` and pick the highest version number,
-        falling back to the legacy fixed name, then an unsuffixed variant.
-        """
         candidates: list[tuple[int, Path]] = []
         try:
             for p in self.codex_home.glob("state_*.sqlite"):
@@ -181,7 +122,6 @@ class Watcher:
         if candidates:
             candidates.sort(key=lambda t: t[0], reverse=True)
             return candidates[0][1]
-        # fallback chain (= 複数 path 試行): legacy fixed name, then unsuffixed.
         for name in ("state_5.sqlite", "state.sqlite"):
             p = self.codex_home / name
             if p.is_file():
@@ -215,10 +155,7 @@ class Watcher:
                 return str(tid)
         return ""
 
-    # -- phases -------------------------------------------------------------
-
     def start_pull_only(self) -> None:
-        """Phase 1: bring the receive daemon up before any thread exists."""
         if self.run_bridge("start"):
             if not self.daemon_alive():
                 self.warn_user(
@@ -234,7 +171,6 @@ class Watcher:
             )
 
     def upgrade(self, tid: str) -> bool:
-        """Phase 2: restart the daemon with app-server dispatch on ``tid``."""
         extra = [
             "--app-server",
             "--app-server-url",
@@ -260,26 +196,11 @@ class Watcher:
         return True
 
     def wrapper_gone(self) -> bool:
-        """True once the bcodex wrapper process has exited.
-
-        ms-133 / e-6591: this was ``os.kill(self.wrapper_pid, 0)``. On Windows
-        that KILLS the wrapper — the watcher whose job is to keep the session
-        alive would terminate the very process it watches, every poll. The
-        probe in ``lib/pid_liveness.py`` never signals. Unknown degrades to
-        "still there" so the watcher keeps working rather than exiting early.
-        """
         if not self.wrapper_pid:
             return False
         return not self._pid_alive(self.wrapper_pid)
 
     def _pid_alive(self, pid: int) -> bool:
-        """Liveness probe via ``lib/pid_liveness.py``; fail-open to alive.
-
-        The lib dir is resolved by the shared ``scripts/_install_paths`` helper
-        rather than re-deriving the layout rule here — two independent reviews of
-        PR #764 flagged the local copy, and a duplicated layout rule is the same
-        class of silent divergence this whole change exists to close.
-        """
         try:
             from pid_liveness import pid_alive
         except Exception:
@@ -292,7 +213,6 @@ class Watcher:
         return pid_alive(pid)
 
     def _put_lib_on_path(self) -> bool:
-        """Add this install's lib dir to ``sys.path``. False if it can't be found."""
         if not self.install_root:
             return False
         try:
@@ -316,7 +236,6 @@ class Watcher:
                 return 0
             tid = self.latest_thread()
             if tid and self.upgrade(tid):
-                # Daemon now runs detached with wake dispatch; nothing left to do.
                 return 0
             time.sleep(self.poll_interval)
         self.log("deadline reached; watcher exiting")

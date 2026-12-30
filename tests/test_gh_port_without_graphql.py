@@ -1,14 +1,3 @@
-"""GraphQL を通さない環境でも、PR の head を確かめて取り込めること。
-
-クラウドの Claude Code は GitHub の GraphQL を断り、REST だけを通す。``gh pr view`` / ``gh pr merge`` は GraphQL を使うので、
-独立レビューの関門が「head を確かめられない」で閉じたままになり、レビュー済みの PR も ``beacon pr merge`` で取り込めなかった。
-
-固定する契約:
-1. 断りの理由が GraphQL のときだけ REST に替える。ほかの失敗は言い換えない
-2. 取り込む版 (sha) の固定は、どちらの経路でも外れない。``--auto`` は付けない
-3. GitHub の側の守り (必須の試験・承認) を REST で飛び越えない。管理者の鍵だと、REST の取り込みは揃っていなくても通る
-"""
-
 import json
 import types
 
@@ -18,7 +7,6 @@ import gh_port
 
 SHA = "a" * 40
 REFUSED = "HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API"
-# gh pr merge の断りは、gh pr view と書き出しが違う (2026-12-25 の実物の頭)
 REFUSED_MERGE = ('non-200 OK status code: 403 Forbidden body: "{\\"message\\":\\"GitHub GraphQL is not available from '
                  'Claude Code sessions; use the REST API (gh api repos/{owner}/{repo}/...)')
 MERGE = ["gh", "pr", "merge", "7", "--merge", "--match-head-commit", SHA, "--repo", "o/r"]
@@ -26,7 +14,6 @@ MERGE = ["gh", "pr", "merge", "7", "--merge", "--match-head-commit", SHA, "--rep
 
 @pytest.fixture
 def gh(monkeypatch):
-    """subprocess.run を差し替える。答えは (rc, stdout, stderr) を順に。頼まれた argv を返す。"""
     asked = []
 
     def answers(*todo):
@@ -53,7 +40,6 @@ def test_head_falls_back_to_rest(gh, over, state):
     got = gh_port.SubprocessGhAdapter().pr_head("7", "o/r")
     assert got == {"headRefOid": SHA, "state": state, "url": "https://github.com/o/r/pull/7"}
     assert asked[1] == ["gh", "api", "repos/o/r/pulls/7"]
-    # 片方の経路にだけ鍵を足すと、GraphQL が使えない環境でだけ黙って空になる
     assert set(got) == set(gh_port.PR_HEAD_FIELDS) == set(asked[0][-3].split(","))
 
 
@@ -77,7 +63,6 @@ def test_graphql_answer_is_used_as_is(gh):
 
 
 @pytest.mark.parametrize("err", ["HTTP 401: Bad credentials", "HTTP 403: Resource not accessible by integration",
-                                 # gh は、別の理由の 403 にも頼んだ先の URL を付ける
                                  "HTTP 403: Resource protected by organization SAML enforcement. (https://api.github.com/graphql)",
                                  "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)",
                                  "GraphQL: Could not resolve to a PullRequest with the number of 7."])
@@ -148,12 +133,10 @@ def test_merge_never_guesses_what_is_missing(gh, args):
 
 def test_run_stays_a_plain_pass_through(gh):
     asked = gh((1, "", REFUSED))
-    argv = ["gh", "pr", "edit", "7"]           # REST に替わるのは gh pr create だけ (test_cloud_pr_flow_e7606)
+    argv = ["gh", "pr", "edit", "7"]
     assert gh_port.SubprocessGhAdapter().run(argv).stderr == REFUSED
     assert asked == [argv]
 
-
-# --- 一覧と Issue (e-7599) -------------------------------------------------
 
 def _pr_row(n, **over):
     return {"number": n, "title": f"t{n}", "html_url": f"https://github.com/o/r/pull/{n}", "state": "open",
@@ -189,7 +172,6 @@ def test_rest_list_reads_every_page(gh):
 
 
 def test_a_page_that_fails_fails_the_whole_list(gh):
-    """読めた分だけを返すと、欠けた PR が「GitHub に無い」に見える。"""
     gh((1, "", REFUSED), (0, json.dumps([_pr_row(n) for n in range(100)]), ""), (1, "", "HTTP 502"))
     with pytest.raises(RuntimeError, match="502"):
         gh_port.SubprocessGhAdapter().pr_list_all()

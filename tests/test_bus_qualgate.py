@@ -1,10 +1,3 @@
-"""Tests for the outbound qualitative gate (ms-100 e-3308).
-
-Drives channel/bus-qualgate.mjs directly via node (the gate is Node-only, same
-pattern as tests/test_bus_budget_mcp_reply.py). Pins that armed mode holds
-外部宛 / 機密 / action付き autonomous replies structurally, while 通常会話
-(same-project DM and Trek-scoped channels) flows.
-"""
 from __future__ import annotations
 
 import json
@@ -60,8 +53,6 @@ def _gate(classification: str, armed: bool) -> dict:
     return json.loads(proc.stdout)
 
 
-# --- classification --------------------------------------------------------
-
 def test_same_project_dm_is_normal_chat():
     assert _classify({"channel": "dm", "senderProjectId": "p1",
                       "recipientProjectId": "p1"}) == "normal_chat"
@@ -73,15 +64,8 @@ def test_cross_project_dm_is_external():
 
 
 def test_trek_named_channel_cross_project_is_external_now():
-    """``trek-`` で始まる名前は事前承認済みではない (ms-185 e-7067)。
-
-    以前は前方一致で "normal_chat" に落ち、armed なセッションが別プロジェクトへ
-    自律送信できた。任意の名前が前方一致に当たるため、裏付け (= 人間の承認) と
-    判定が切り離されていた。今は保留 (= 人間に回す) 側に倒れる。
-    """
     assert _classify({"channel": "trek-progress-check", "senderProjectId": "p1",
                       "recipientProjectId": "p2"}) == "external"
-    # 任意の名前でも同じ (前方一致の復活をここで捕まえる)
     assert _classify({"channel": "trek-anything", "senderProjectId": "p1",
                       "recipientProjectId": "p2"}) == "external"
 
@@ -101,8 +85,6 @@ def test_authorised_actions_is_action():
                       "recipientProjectId": "p1",
                       "actionsAuthorized": ["task.add"]}) == "action"
 
-
-# --- gate decision ---------------------------------------------------------
 
 def test_not_armed_never_holds():
     assert _gate("external", armed=False)["hold"] is False

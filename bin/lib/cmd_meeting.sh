@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — meeting family (6 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_positional _require_audit_reason
 # requires-var: COMMANDS_PY BEACON_ACK_SENTINEL
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_meeting_schedule() {
     ensure_project
@@ -47,10 +37,6 @@ cmd_meeting_reschedule() {
             --at)             at="${2:-}"; shift 2 ;;
             --end)            end="${2:-}"; shift 2 ;;
             --event-id)       event_id="${2:-}"; shift 2 ;;
-            # ms-160 e-5981: python 側 cmd_meeting_reschedule は BEACON_MTG_CAL_NS /
-            # BEACON_MTG_CAL_ACCT を読むのに bash 側に旗が無く、CLI 経由では
-            # カレンダーの割り当てを表現できなかった。schedule 側と非対称だった
-            # ので、Skill は CLI を飛ばして commands.py を直叩きしていた。
             --calendar-ns)     cal_ns="${2:-}"; shift 2 ;;
             --calendar-account) cal_acct="${2:-}"; shift 2 ;;
             --set-transition) set_transition="1"; shift ;;
@@ -94,11 +80,6 @@ cmd_meeting_cancel() {
         esac
     done
     if [ -z "$mtg_id" ]; then echo "Usage: beacon meeting cancel <mtg-id> (--reason <text> | --acknowledge)"; exit 1; fi
-    # ms-166 e-6893/e-6895: bash は判断せず両方の合図を転送し、python 側の
-    # 唯一の規則 (terminal_gate.require_audit) に決めさせる。以前はここで
-    # 「理由が空なら sentinel」と bash が代替していたため、--reason と
-    # --acknowledge を両方渡したとき bash だけが黙って理由を優先し、python 側の
-    # 「両方渡したら拒否」に到達しなかった (フロントごとに規則が割れていた)。
     BEACON_MTG_ID="$mtg_id" BEACON_REASON="$reason" \
         BEACON_ACKNOWLEDGE="$acknowledge" \
         python3 "$COMMANDS_PY" meeting_cancel
@@ -106,8 +87,6 @@ cmd_meeting_cancel() {
 
 cmd_meeting_list() {
     ensure_project
-    # e-3909: <opp-id> is OPTIONAL — omit it to list meetings across ALL
-    # opportunities (symmetric with `opportunity list` / the global list-ended).
     local opp_id="" json_flag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in

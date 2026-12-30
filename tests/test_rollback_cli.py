@@ -1,11 +1,3 @@
-"""CLI tests for `beacon rollback` (ms-55 e-1647).
-
-The pure-logic tests in test_rollback.py cover plan / execute / report.
-This file exercises the env-var entry point exposed by cmd_rollback —
-making sure the bash dispatcher wiring (= the BEACON_ROLLBACK_* env
-vars) lines up with the Python side.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
+import commands
 
 
 def _run(cwd, *args):
@@ -50,12 +42,6 @@ def _clear_env(monkeypatch):
         "BEACON_JSON",
     ):
         monkeypatch.delenv(k, raising=False)
-    # ms-55 e-1727: the rollback history record path calls
-    # operations.apply_operation, which needs either a real local
-    # project.json or the firestore_client mock. CLI mechanics tests
-    # don't need the trail, so opt out by default; tests that *do*
-    # care about the record (= test_cli_records_history_on_execute)
-    # override BEACON_ROLLBACK_NO_RECORD explicitly.
     monkeypatch.setenv("BEACON_ROLLBACK_NO_RECORD", "1")
 
 
@@ -77,7 +63,6 @@ def test_cli_dirty_dry_run_does_not_mutate(monkeypatch, capsys, repo, tmp_path):
     out = capsys.readouterr().out
     assert "rehearsal" in out
     assert "dry run" in out
-    # Still dirty.
     s = subprocess.run(
         ["git", "status", "--porcelain"], cwd=repo,
         capture_output=True, text=True,
@@ -94,13 +79,11 @@ def test_cli_dirty_execute_stashes(monkeypatch, capsys, repo, tmp_path):
     out = capsys.readouterr().out
     assert "Executed" in out
     assert "stashed" in out
-    # Working tree should be clean now.
     s = subprocess.run(
         ["git", "status", "--porcelain"], cwd=repo,
         capture_output=True, text=True,
     )
     assert s.stdout.strip() == ""
-    # And the stash carries the reason.
     sl = subprocess.run(
         ["git", "stash", "list"], cwd=repo,
         capture_output=True, text=True,
@@ -119,7 +102,7 @@ def test_cli_json_mode(monkeypatch, capsys, repo, tmp_path):
     parsed = json.loads(out)
     assert parsed["dry_run"] is True
     assert parsed["plan"]["stash_working_tree"] is True
-    assert "result" not in parsed  # dry_run → no result key
+    assert "result" not in parsed
 
 
 def test_cli_invalid_commits_errors(monkeypatch, capsys, repo):
@@ -134,18 +117,9 @@ def test_cli_invalid_commits_errors(monkeypatch, capsys, repo):
 
 
 def test_cli_records_history_on_execute(monkeypatch, capsys, repo, tmp_path):
-    """ms-55 e-1727: a non-dry-run rollback that actually mutated the tree
-    writes a save entry to the active MS so `beacon search "rollback"`
-    can find it later."""
     _clear_env(monkeypatch)
-    # Override the default opt-out from _clear_env — this test wants
-    # the record path exercised end-to-end.
     monkeypatch.delenv("BEACON_ROLLBACK_NO_RECORD", raising=False)
 
-    # Set up a real local project.json so apply_operation has somewhere
-    # to write. Place it OUTSIDE the repo dir — otherwise the dirty
-    # working-tree stash sweeps project.json up with it (= it's an
-    # untracked file from git's POV).
     project_dir = tmp_path.parent / f"{tmp_path.name}-proj"
     project_dir.mkdir(exist_ok=True)
     project_file = project_dir / "project.json"
@@ -170,7 +144,6 @@ def test_cli_records_history_on_execute(monkeypatch, capsys, repo, tmp_path):
     }
     project_file.write_text(json.dumps(project_data))
 
-    # Make a dirty working tree so the rollback actually has work to do.
     (tmp_path / "wip.txt").write_text("dirty\n")
     monkeypatch.setenv("BEACON_ROLLBACK_CWD", repo)
     monkeypatch.setenv("BEACON_ROLLBACK_REASON", "test rollback for record")
@@ -180,12 +153,9 @@ def test_cli_records_history_on_execute(monkeypatch, capsys, repo, tmp_path):
     out = captured.out
     err = captured.err
 
-    # Surface assertions: report tells the user the trail was recorded.
     assert "Executed" in out
     assert "stashed" in out
     assert "Recorded:" in out, f"stdout=\n{out}\nstderr=\n{err}"
-    # The recorded entry should appear in the project file with
-    # type=save + source=rollback.
     saved = json.loads(project_file.read_text())
     entries = saved["milestones"][0]["entries"]
     rollback_entries = [
@@ -195,18 +165,13 @@ def test_cli_records_history_on_execute(monkeypatch, capsys, repo, tmp_path):
     ]
     assert len(rollback_entries) == 1, entries
     desc = rollback_entries[0]["description"]
-    # AC (2) — description carries the reason + commit hash + working
-    # tree change summary.
     assert "test rollback for record" in desc
     assert "stashed" in desc
     assert "working-tree" in desc
-    # AC: the entry meta.hash points at the HEAD we rolled back from.
     assert rollback_entries[0]["meta"].get("hash")
 
 
 def test_cli_records_skipped_for_noop(monkeypatch, capsys, repo, tmp_path):
-    """No-op rollback (clean tree, nothing to undo) should NOT pollute
-    history. Saves are only worth their bytes when something happened."""
     _clear_env(monkeypatch)
     monkeypatch.delenv("BEACON_ROLLBACK_NO_RECORD", raising=False)
     project_dir = tmp_path.parent / f"{tmp_path.name}-proj-noop"
@@ -231,8 +196,6 @@ def test_cli_records_skipped_for_noop(monkeypatch, capsys, repo, tmp_path):
 
 
 def test_cli_no_record_flag_skips_history(monkeypatch, capsys, repo, tmp_path):
-    """BEACON_ROLLBACK_NO_RECORD=1 disables the trail even when there's
-    work to record. Useful for one-off cleanups + the test escape hatch."""
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_ROLLBACK_NO_RECORD", "1")
     project_dir = tmp_path.parent / f"{tmp_path.name}-proj-noflag"
@@ -258,7 +221,6 @@ def test_cli_no_record_flag_skips_history(monkeypatch, capsys, repo, tmp_path):
 
 
 def test_cli_explicit_commits_with_upstream(monkeypatch, capsys, repo, tmp_path):
-    """With an upstream, --commits N triggers a soft reset."""
     _clear_env(monkeypatch)
     bare = tmp_path.parent / "remote2.git"
     if bare.exists():
@@ -267,7 +229,6 @@ def test_cli_explicit_commits_with_upstream(monkeypatch, capsys, repo, tmp_path)
     _run(repo, "git", "init", "-q", "--bare", str(bare))
     _run(repo, "git", "remote", "add", "origin", str(bare))
     _run(repo, "git", "push", "-q", "-u", "origin", "main")
-    # Make an un-pushed commit.
     (tmp_path / "a.txt").write_text("x\n")
     _run(repo, "git", "add", "a.txt")
     _run(repo, "git", "commit", "-q", "-m", "add a")

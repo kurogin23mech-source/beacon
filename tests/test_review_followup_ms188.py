@@ -7,10 +7,10 @@ import types
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
-import commands  # noqa: E402
-import commands_shared  # noqa: E402
-import gh_port  # noqa: E402
-import review_followup as rf  # noqa: E402
+import commands
+import commands_shared
+import gh_port
+import review_followup as rf
 
 REPO = "o/r"
 

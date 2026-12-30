@@ -1,10 +1,3 @@
-"""Tests for the ms-81 doctor state-machine warnings (e-1921, SPEC AC #9).
-
-Pins the four warning families. Each test feeds a minimal project dict
-into the helper directly; we avoid invoking the full cmd_doctor because
-that pulls in PATH / cloud / skill checks that are out of scope here.
-"""
-
 import os
 import sys
 

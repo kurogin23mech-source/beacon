@@ -10,6 +10,15 @@ This is the Beacon tool itself. For using Beacon in your own project, run `beaco
 - **Session end**: Use `/beacon-session-end` Skill
 - **Session notes**: Use `/beacon-note` Skill (or `beacon note "text"`) to jot down ephemeral memos that survive compaction. Cleared at session end.
 
+## Comments and docstrings (this repository only)
+
+- コメントと docstring は書かない。理由は Beacon の決定ログ、制約は型とテストに置く (`scripts/check-no-comments.py` が、書いた時点・コミット・CI で差し戻す)
+- コードが見えない相手に渡す文面 (`--help`、エラー文、MCP の説明) は、値として書く。書くのは、知らないと誤った操作や報告につながることだけ
+- 説明が必要になる実装は、まず命名・構造・テストで解決する
+- 着手前に、触るファイルの理由を読む: `beacon decision list --file <path>`
+- 決定ログに理由を書くのは、知らない人や AI が「直して」壊しそうな場合だけ: `beacon decision record --file <path> --what "<決定>" --rationale "<なぜ>"`。返った短い ID (`dec-xxxxxxxx`) をテスト名に `test_dec_xxxxxxxx_…` と入れると、テストが落ちたときに `beacon decision show` で理由に戻れる
+- 消した古いコメントは `git show 49cbc99:<path>` で読める
+
 ## Development Rules (not covered by Skills)
 
 - Manage milestones with `beacon milestone` commands directly (no Skill for this yet)

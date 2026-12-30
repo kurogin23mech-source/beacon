@@ -1,11 +1,3 @@
-"""bus directory human picker surfaces session intent (ms-160 e-5809 / e-5813).
-
-attention_required (= 「人間の判断待ち」旗) and the AI-authored focus intent are
-stored in each session row's ``intent`` block and already returned by the
-directory endpoints, but the human picker printed only sid/health. These pin
-that the picker now shows both (pure client-side display).
-"""
-
 from __future__ import annotations
 
 import os
@@ -15,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-import cmd_bus  # noqa: E402
+import cmd_bus
 
 
 class _FakeClient:
@@ -28,7 +20,6 @@ class _FakeClient:
 
 @pytest.fixture
 def _clean_env(monkeypatch):
-    # default (cross-project) path, no filters
     for k in ("BEACON_DIR_CWD_ONLY", "BEACON_BUS_PROJECT_ID", "BEACON_DIR_USER",
               "BEACON_DIR_MACHINE", "BEACON_DIR_AGENT", "BEACON_DIR_LIVE",
               "BEACON_DIR_HEALTHY", "BEACON_JSON"):

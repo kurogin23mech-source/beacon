@@ -1,16 +1,3 @@
-"""Web UI Acquisition (顧客獲得 / 施策) read-only view tests (ms-132 e-4562).
-
-The sales shell gains an Acquisition tab that lists 施策 as first-class cards and,
-under each, its linked attack-list (table-doc) with 打診フェーズ progress. The render
-helpers live in the SHARED region of server/static/index.html (so desktop/dist
-inherits them via desktop/build.py). This test extracts those pure functions and
-exercises them under node with browser globals stubbed, so a regression in the
-view fails CI. The view is read-only — advancing phases stays a CLI/Skill action.
-
-Skipped when node is not installed (the acquisition model/CLI is covered by the
-Python tests; this only guards the browser-side render).
-"""
-
 import os
 import shutil
 import subprocess
@@ -35,7 +22,6 @@ def _slice(html: str, start_marker: str, end_marker: str) -> str:
 def _extract_blocks() -> str:
     with open(INDEX_HTML, encoding="utf-8") as f:
         html = f.read()
-    # table-doc helpers (reused by the attack-list render) + the acquisition view.
     helpers = _slice(html, "function docFormatIsTable", "function renderDocumentsSection")
     acq = _slice(html, "function renderAcquisitionsSection", "function _salesPhaseFilterClass")
     assert "function _renderAttackList" in acq, "acquisition render helpers not found"

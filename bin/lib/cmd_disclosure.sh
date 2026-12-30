@@ -1,20 +1,7 @@
 # shellcheck shell=bash
-# beacon CLI — disclosure family (2 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
-# ms-113 e-3734: Account の cross-project 開示リンク管理。
-# ms-113 generalization: 任意の Target を cross-project 開示する汎用動詞。
-# 旧 `beacon account link/unlink` を id で任意 Target を引く形に持ち上げた。
 cmd_disclose() {
     ensure_project
     local resource_id="" project=""

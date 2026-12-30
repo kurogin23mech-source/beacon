@@ -1,39 +1,3 @@
-"""ms-95 / e-1490 — periodic refresh of .beacon/bridges/<sid>.json.
-
-Incident pinned by these tests: 2026-06-XX e-1482 dogfood. A 3rd bclaude
-launched in a separate worktree was healthy on the live process side, but
-`bus directory --live --healthy` silently dropped it from the listing. Root
-cause: `writeBridgeClaim()` ran exactly once at cold-start
-(`stampColdStartMetadata()`); if bus.mjs ever died and was respawned, the
-existing `.beacon/bridges/<sid>.json` kept the original pid / parent_pid /
-cwd values, so directory readers saw a dead pid and pruned the entry even
-though the bridge was alive.
-
-The fix wires `refreshBridgeClaim()` into the poll loop. It is self-gated
-on two triggers (drift OR periodic timer), so a steady-state bridge
-rewrites the JSON at most once per `BRIDGE_CLAIM_REFRESH_MS` (default 60s).
-That's cheap (~250 bytes per minute), but enough to recover from any
-sudden drift within a single retro/ops loop instead of waiting on a manual
-restart.
-
-These tests are structural pins on the bus.mjs source so the regression
-cannot land via a partial revert. They do NOT spin up a Node bridge — that
-level of integration is the 3-bclaude dogfood (AC #2) which a subagent
-cannot run; it's a manual smoke before release.
-
-Four defenses are pinned:
-
-  (a) **BRIDGE_CLAIM_REFRESH_MS constant exists and is env-overridable** —
-      named knob so ops can tighten or loosen the refresh cadence without
-      editing source.
-  (b) **refreshBridgeClaim() helper exists** and is gated on drift OR
-      timer expiry (= "don't rewrite the same bytes every 5s").
-  (c) **writeBridgeClaim() updates the last-written tracker** so the gate
-      in (b) has a real signal to compare against.
-  (d) **loop() calls refreshBridgeClaim()** inside the while body — the
-      load-bearing wiring step.
-"""
-
 from __future__ import annotations
 
 import re
@@ -66,9 +30,6 @@ class TestBridgeClaimRefreshConstant:
 
     def test_constant_default_is_60_seconds(self):
         src = _read()
-        # 60000ms is the disk-friendly default — frequent enough to recover
-        # from drift within a single retro loop, sparse enough to be a
-        # rounding error on IO load.
         m = re.search(
             r"BEACON_BUS_BRIDGE_CLAIM_REFRESH_MS\s*\|\|\s*['\"](\d+)['\"]",
             src,
@@ -82,8 +43,6 @@ class TestBridgeClaimRefreshConstant:
 
     def test_constant_logged_at_startup(self):
         src = _read()
-        # Visibility: the startup log line includes the active value so
-        # support can confirm refresh cadence from bridge log alone.
         assert "bridge_claim_refresh=" in src
 
 
@@ -106,18 +65,12 @@ class TestRefreshHelper:
         )
         assert m, "Could not locate refreshBridgeClaim function body"
         body = m.group(1)
-        # Drift gate: compare current process pid/ppid/cwd against the
-        # last-written tracker so a steady-state bridge skips disk IO.
         assert "process.pid" in body and "lastClaimPid" in body, (
             "Drift gate must compare process.pid vs lastClaimPid so a "
             "no-op iteration doesn't rewrite the same bytes (e-1490)."
         )
         assert "process.ppid" in body and "lastClaimPpid" in body
         assert "CWD" in body and "lastClaimCwd" in body
-        # Timer gate: rewrite at least once per BRIDGE_CLAIM_REFRESH_MS
-        # regardless of drift — this is the load-bearing fallback so a
-        # bridge that survives a crash gets a fresh mtime + authoritative
-        # snapshot reasserted periodically.
         assert "BRIDGE_CLAIM_REFRESH_MS" in body, (
             "Timer gate must consult BRIDGE_CLAIM_REFRESH_MS (e-1490)."
         )
@@ -125,11 +78,7 @@ class TestRefreshHelper:
             "Timer gate needs a write-time tracker to compare against "
             "Date.now() (e-1490)."
         )
-        # Must actually invoke the writer when gated through.
         assert "writeBridgeClaim()" in body
-        # Must be wrapped in try/catch so a transient fs error doesn't
-        # kill the poll loop — refresh is best-effort observability,
-        # never load-bearing for event delivery.
         assert "try {" in body and "catch" in body, (
             "refreshBridgeClaim must wrap its logic in try/catch — a "
             "drift-check throw must not kill the poll loop (e-1490)."
@@ -144,8 +93,6 @@ class TestRefreshHelper:
         )
         assert m, "Could not locate writeBridgeClaim function body"
         body = m.group(1)
-        # Without these assignments, the drift gate in refreshBridgeClaim
-        # always sees null vs real-value drift and rewrites every iteration.
         assert "lastClaimPid = process.pid" in body, (
             "writeBridgeClaim must record what pid it wrote so the drift "
             "gate has a real signal (e-1490)."
@@ -177,9 +124,6 @@ class TestLoopIntegration:
 
     def test_refresh_call_is_inside_while(self):
         src = _read()
-        # Defense against "refreshBridgeClaim sits after the while loop
-        # exit" mistake — it must be inside the iteration body so it runs
-        # repeatedly, not once at shutdown.
         m = re.search(
             r"while \(!stopping\) {(.*?)\n    }\n",
             src,
@@ -194,15 +138,7 @@ class TestLoopIntegration:
         )
 
     def test_refresh_not_awaited(self):
-        """refreshBridgeClaim is sync fs — no await needed.
-
-        Pin this so future hands don't accidentally turn it into an async
-        helper that needs withWatchdog. The whole point of doing this off
-        the network path is that disk-only ops don't need the e-1667
-        watchdog scaffolding.
-        """
         src = _read()
-        # Find the loop iteration body specifically (inside while).
         m = re.search(
             r"while \(!stopping\) {(.*?)\n    }\n",
             src,
@@ -210,8 +146,6 @@ class TestLoopIntegration:
         )
         assert m, "Could not locate while(!stopping) body"
         body = m.group(1)
-        # The exact call line should be "refreshBridgeClaim()" not
-        # "await refreshBridgeClaim(...)" or "withWatchdog(refresh...)".
         assert re.search(r"\n      refreshBridgeClaim\(\)\n", body) \
             or re.search(r"\n      refreshBridgeClaim\(\) *\n", body), (
             "refreshBridgeClaim() should be called bare (sync). Wrapping "

@@ -4,9 +4,6 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
-// ms-72 e-1779: HTTP plumbing (PATCH/DELETE/POST-with-body) lives in cloud_http,
-// member/invitation Tauri bindings live in member. Both reuse the auth-token +
-// 401-refresh helpers defined here (load_auth_token, refresh_id_token).
 mod cloud_http;
 mod member;
 
@@ -51,14 +48,6 @@ fn start_file_watcher(app_handle: tauri::AppHandle, project_dir: &str) -> Option
 
 const DEFAULT_API_URL: &str = "https://beacon-ai.dev";
 
-/// ms-64 / e-1461: resolve api_url from the active profile so Tauri talks to
-/// whichever backend the user's CLI is currently configured against. Honors
-/// the same precedence chain as lib/profile.py's `_resolve_api_url`:
-///
-///   1. BEACON_API_URL env var
-///   2. cwd .beacon/cloud.json `api_url` field
-///   3. ~/.beacon/profiles/<BEACON_PROFILE | default>/profile.json `api_url`
-///   4. DEFAULT_API_URL
 pub(crate) fn resolve_api_url() -> String {
     if let Ok(env_url) = std::env::var("BEACON_API_URL") {
         if !env_url.is_empty() {
@@ -100,17 +89,12 @@ pub(crate) fn resolve_api_url() -> String {
     DEFAULT_API_URL.to_string()
 }
 
-/// Tauri command exposing the active profile's api_url to the JS frontend
-/// (layer.js). Used to build WS URLs + Web deep links instead of hardcoding
-/// `beacon-ai.dev`. Returns a String so JS can `await invoke(...)` it.
 #[tauri::command]
 fn cloud_get_api_url() -> String {
     resolve_api_url()
 }
 
-/// Find a beacon project by checking multiple sources
 fn find_project_dir() -> Option<String> {
-    // 1. CLI argument: beacon-desktop /path/to/project
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 {
         let candidate = &args[1];
@@ -118,7 +102,6 @@ fn find_project_dir() -> Option<String> {
         if p.join(".beacon/project.json").exists() {
             return Some(candidate.clone());
         }
-        // Maybe they passed the .beacon dir itself
         if p.join("project.json").exists() {
             if let Some(parent) = p.parent() {
                 return Some(parent.to_string_lossy().to_string());
@@ -126,7 +109,6 @@ fn find_project_dir() -> Option<String> {
         }
     }
 
-    // 2. Check env var
     if let Ok(dir) = std::env::var("BEACON_PROJECT_DIR") {
         let p = std::path::Path::new(&dir).join(".beacon/project.json");
         if p.exists() {
@@ -134,7 +116,6 @@ fn find_project_dir() -> Option<String> {
         }
     }
 
-    // 3. Walk up from CWD
     if let Ok(cwd) = std::env::current_dir() {
         let mut dir = cwd.as_path();
         loop {
@@ -158,7 +139,6 @@ struct ProjectInfo {
     mode: String,
 }
 
-/// Scan home directory for beacon projects (max depth 3)
 fn scan_beacon_projects() -> Vec<ProjectInfo> {
     let mut results = Vec::new();
     let home = match std::env::var("HOME") {
@@ -167,7 +147,6 @@ fn scan_beacon_projects() -> Vec<ProjectInfo> {
     };
     let home_path = std::path::Path::new(&home);
 
-    // Scan direct children and tools/ subdirectory
     let search_dirs: Vec<std::path::PathBuf> = {
         let mut dirs = Vec::new();
         if let Ok(entries) = std::fs::read_dir(home_path) {
@@ -175,7 +154,6 @@ fn scan_beacon_projects() -> Vec<ProjectInfo> {
                 let p = entry.path();
                 if p.is_dir() {
                     dirs.push(p.clone());
-                    // Also check one level deeper (e.g. ~/tools/beacon)
                     if let Ok(sub) = std::fs::read_dir(&p) {
                         for s in sub.flatten() {
                             if s.path().is_dir() {
@@ -222,8 +200,6 @@ fn list_projects() -> Vec<ProjectInfo> {
     scan_beacon_projects()
 }
 
-/// Load auth token from ~/.beacon/credentials.json
-/// HOME is used on macOS/Linux; USERPROFILE is used on Windows.
 pub(crate) fn load_auth_token() -> Option<String> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -231,15 +207,12 @@ pub(crate) fn load_auth_token() -> Option<String> {
     let path = std::path::Path::new(&home).join(".beacon/credentials.json");
     let content = std::fs::read_to_string(&path).ok()?;
     let data: serde_json::Value = serde_json::from_str(&content).ok()?;
-    // Prefer id_token (needed for API auth), fall back to token
     data.get("id_token")
         .or_else(|| data.get("token"))
         .and_then(|v| v.as_str())
         .map(String::from)
 }
 
-/// Refresh the id_token using the refresh_token from credentials.json.
-/// Updates credentials.json in-place on success and returns the new id_token.
 pub(crate) fn refresh_id_token() -> Option<String> {
     let home = std::env::var("HOME").ok()?;
     let creds_path = std::path::Path::new(&home).join(".beacon/credentials.json");
@@ -279,8 +252,6 @@ pub(crate) fn refresh_id_token() -> Option<String> {
     Some(new_id_token)
 }
 
-/// Make an authenticated GET request to the Cloud API.
-/// Always reads a fresh token from disk. On 401, auto-refreshes via refresh_token and retries once.
 fn cloud_get(path: &str) -> Result<String, String> {
     let token = load_auth_token()
         .ok_or("Not authenticated. Run: beacon auth login")?;
@@ -337,19 +308,12 @@ fn cloud_get_retro(state: State<AppState>, week: String) -> Result<String, Strin
     cloud_get(&format!("/api/projects/{}/retros/{}", pid, week))
 }
 
-/// ms-46 e-745: Tauri 側でも Notes タブを動かすため、session notes を取得する。
-/// Cloud: /api/projects/{id}/notes
-/// Local: 後続で `beacon note list --json` を呼ぶ別 command が要るが、当面 cloud のみ。
 #[tauri::command]
 fn cloud_list_notes(state: State<AppState>) -> Result<String, String> {
     let pid = state.cloud_project_id.lock().unwrap().clone().ok_or("No cloud project selected")?;
     cloud_get(&format!("/api/projects/{}/notes", pid))
 }
 
-/// ms-57 e-1073: Tauri cloud mode の Session Log タブ用バインディング。
-/// Web UI と同じく GET /api/projects/{id}/session_logs?limit=N を叩く。
-/// e-1041 で layer.js 側は `invoke('cloud_list_session_logs', { limit })` を
-/// 呼んで fail-soft していたが、Rust 側が未配線で常に空配列だった。
 #[tauri::command]
 fn cloud_list_session_logs(state: State<AppState>, limit: Option<u32>) -> Result<String, String> {
     let pid = state.cloud_project_id.lock().unwrap().clone().ok_or("No cloud project selected")?;
@@ -357,11 +321,6 @@ fn cloud_list_session_logs(state: State<AppState>, limit: Option<u32>) -> Result
     cloud_get(&format!("/api/projects/{}/session_logs?limit={}", pid, n))
 }
 
-/// ms-162 e-5838: Tauri cloud mode の decision-log 用バインディング。
-/// Web UI と同じく GET /api/projects/{id}/decisions?limit=N を叩く。layer.js は
-/// e-5833 以来 `invoke('cloud_list_decisions', { limit })` を呼んで fail-soft して
-/// いたが Rust 側が未配線で常に空だった (= desktop の決定ログが空のまま)。返りは
-/// {decisions:[...], count} なので layer.js 側で .decisions を取り出す。
 #[tauri::command]
 fn cloud_list_decisions(state: State<AppState>, limit: Option<u32>) -> Result<String, String> {
     let pid = state.cloud_project_id.lock().unwrap().clone().ok_or("No cloud project selected")?;
@@ -369,11 +328,6 @@ fn cloud_list_decisions(state: State<AppState>, limit: Option<u32>) -> Result<St
     cloud_get(&format!("/api/projects/{}/decisions?limit={}", pid, n))
 }
 
-/// ms-162 e-5838: Tauri cloud mode の deliverable(生み出した価値) 用バインディング。
-/// Web UI と同じく GET /api/projects/{id}/deliverables を叩く。返りは
-/// {deliverables:[...], count, all_resolved, unresolved} なので layer.js 側で
-/// .deliverables を取り出す。これで Web で作った produced-value パネルが desktop
-/// でも実データで描画される (e-5837 の Web 部品 + この binding = Web/Desktop 一致)。
 #[tauri::command]
 fn cloud_list_deliverables(state: State<AppState>) -> Result<String, String> {
     let pid = state.cloud_project_id.lock().unwrap().clone().ok_or("No cloud project selected")?;
@@ -418,26 +372,16 @@ fn is_authenticated(_state: State<AppState>) -> bool {
     load_auth_token().is_some()
 }
 
-/// Return the current id_token for live-update WebSocket auth. Caller embeds
-/// it in the `?token=` query param to /ws/projects/{id}. We do NOT pre-refresh
-/// here — refresh only triggers on a 401-equivalent (server WS close 4403), at
-/// which point JS calls `cloud_refresh_auth_token` and reconnects. Mirrors the
-/// HTTP path in cloud_get(), keeping the live cycle deterministic instead of
-/// hidden behind a silent always-refresh.
 #[tauri::command]
 fn cloud_get_auth_token() -> Result<String, String> {
     load_auth_token().ok_or_else(|| "Not authenticated. Run: beacon auth login".to_string())
 }
 
-/// Force a token refresh and return the new id_token. Called by JS when the
-/// WebSocket is closed with code 4403 (token expired). Returns Err if refresh
-/// fails (user must sign in again).
 #[tauri::command]
 fn cloud_refresh_auth_token() -> Result<String, String> {
     refresh_id_token().ok_or_else(|| "Token expired and refresh failed. Run: beacon auth login".to_string())
 }
 
-/// Run a beacon CLI command and return its JSON output
 fn run_beacon(project_dir: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new("beacon")
         .args(args)
@@ -541,7 +485,6 @@ fn list_retros(state: State<AppState>) -> Result<String, String> {
 
 fn chrono_format(secs: u64) -> String {
     let days_since_epoch = (secs / 86400) as i64;
-    // Calculate date from days since 1970-01-01
     let mut y = 1970i64;
     let mut remaining = days_since_epoch;
     loop {
@@ -580,26 +523,11 @@ fn get_retro_content(state: State<AppState>, week: String) -> Result<String, Str
 fn load_project_json(state: State<AppState>) -> Result<String, String> {
     let dir = state.project_dir.lock().unwrap();
     let dir = dir.as_deref().ok_or("No project directory set. Launch from a beacon project directory or set BEACON_PROJECT_DIR.")?;
-    // ms-160 e-5816: read the source of truth, not the mirror. In local mode
-    // the SQLite store (.beacon/project.db) is authoritative and
-    // .beacon/project.json is only a best-effort mirror refreshed after each
-    // commit — a swallowed mirror-write failure leaves the file stale while
-    // SQLite holds the current state. `beacon project dump` assembles the
-    // project from the active store (SQLite locally, authoritative in cloud),
-    // so it never returns stale data.
-    // Only trust the CLI output if it is actually JSON. `run_beacon` returns
-    // Ok on any zero-exit, so a future dump-format change or a stray warning /
-    // traceback on stdout must NOT be handed to the frontend as project data —
-    // validate here and fall back to the mirror otherwise (a malformed dump is
-    // a CLI-unavailable case for our purposes).
     let dumped = run_beacon(dir, &["project", "dump"])
         .ok()
         .filter(|out| serde_json::from_str::<serde_json::Value>(out).is_ok());
     match dumped {
         Some(out) => Ok(out),
-        // Fall back to the mirror file when the CLI is unreachable (e.g. a
-        // packaged app with no `beacon` on PATH) or returned non-JSON, so the
-        // desktop still shows something rather than failing hard.
         None => {
             let path = std::path::Path::new(dir).join(".beacon/project.json");
             std::fs::read_to_string(&path).map_err(|e| format!(
@@ -616,13 +544,11 @@ fn load_project_json(state: State<AppState>) -> Result<String, String> {
 fn cloud_diagnose() -> String {
     let mut lines = vec![];
 
-    // 1. HOME env
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| "(not set)".into());
     lines.push(format!("HOME/USERPROFILE: {}", home));
 
-    // 2. credentials.json
     let creds_path = std::path::Path::new(&home).join(".beacon/credentials.json");
     lines.push(format!("credentials path: {}", creds_path.display()));
     lines.push(format!("credentials exists: {}", creds_path.exists()));
@@ -639,7 +565,6 @@ fn cloud_diagnose() -> String {
         }
     }
 
-    // 3. API call
     match load_auth_token() {
         None => lines.push("token: None (not authenticated)".into()),
         Some(token) => {
@@ -658,12 +583,7 @@ fn cloud_diagnose() -> String {
     lines.join("\n")
 }
 
-/// Find a project dir in a second-instance args vector and switch to it.
-/// Called by tauri-plugin-single-instance when another `open -a Beacon --args /path`
-/// (or `beacon-desktop /path`) is invoked while an instance is already running.
-/// This eliminates the `pkill -x Beacon` warm-start workaround in /beacon-init.
 fn switch_project_from_args(app: &tauri::AppHandle, args: &[String]) {
-    // Look through args (skipping argv[0]) for the first path containing .beacon/project.json
     let candidate = args.iter().skip(1).find_map(|a| {
         let p = std::path::Path::new(a);
         if p.join(".beacon/project.json").exists() {
@@ -679,7 +599,6 @@ fn switch_project_from_args(app: &tauri::AppHandle, args: &[String]) {
         *state.project_dir.lock().unwrap() = Some(dir.clone());
         let w = start_file_watcher(app.clone(), &dir);
         *state.watcher.lock().unwrap() = w;
-        // Notify frontend so it can clear state and reload via load_project_json
         let _ = app.emit("project-changed", &dir);
     }
 }
@@ -687,24 +606,15 @@ fn switch_project_from_args(app: &tauri::AppHandle, args: &[String]) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // F27: single-instance — when a second launch happens (e.g. /beacon-init
-        // re-running `open -a Beacon --args /new/path`), forward args to the
-        // running instance instead of starting a new process. Replaces the
-        // pkill warm-start workaround.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             log::info!("single-instance fired, args: {:?}", args);
             switch_project_from_args(app, &args);
-            // Bring window to front so user sees the switch
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
         }))
-        // ms-72 e-1779: shell plugin enables `window.__TAURI__.shell.open(url)`
-        // from layer.js, used by the account-menu Admin item to open the Web
-        // admin page in the user's default browser. Capability already grants
-        // `shell:allow-open` in capabilities/default.json.
         .plugin(tauri_plugin_shell::init())
         .manage(AppState {
             project_dir: Mutex::new(find_project_dir()),
@@ -755,7 +665,6 @@ pub fn run() {
             cloud_list_decisions,
             cloud_list_deliverables,
             cloud_get_api_url,
-            // ms-72 e-1779 — Member admin + invitation flow + sign-out.
             member::cloud_list_members,
             member::cloud_invite_member,
             member::cloud_change_member_role,

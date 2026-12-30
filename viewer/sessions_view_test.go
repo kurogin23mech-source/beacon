@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// コミット件名からタスク番号を拾えること。
-//
-// この経路が壊れると、画面には「—」が並ぶだけで、**分からないのか機能していない
-// のか区別が付かない**。だから機械で確かめておく。
 func TestTaskFromSubject(t *testing.T) {
 	cases := []struct{ subject, want, why string }{
 		{"feat(ms-170): 画面を足す (e-6342)", "e-6342", "末尾の括弧"},
@@ -28,7 +24,6 @@ func TestTaskFromSubject(t *testing.T) {
 	}
 }
 
-// コミット件名からも対象を拾えること (ブランチが main のままの作業のため)。
 func TestTargetFromCommitSubject(t *testing.T) {
 	if got := targetFromBranch("feat(ms-170): 画面を足す"); got != "ms-170" {
 		t.Errorf("件名から対象を拾えていない: %q", got)
@@ -38,8 +33,6 @@ func TestTargetFromCommitSubject(t *testing.T) {
 	}
 }
 
-// 場所の表記ゆれを吸収して名簿と突き合わせられること。
-// ここがズレると、名乗っているセッションを見落として推測に落ちる。
 func TestNormalisePath(t *testing.T) {
 	a := normalisePath(`C:\Users\dolph\Documents\Projects\beacon`)
 	b := normalisePath("c:/users/dolph/documents/projects/beacon/")
@@ -48,7 +41,6 @@ func TestNormalisePath(t *testing.T) {
 	}
 }
 
-// 配下の記録から、番号で説明を引けること (入れ子も辿る)。
 func TestFindEntryLabel(t *testing.T) {
 	entries := []Entry{
 		{ID: "e-1", Description: "親"},
@@ -67,10 +59,6 @@ func TestFindEntryLabel(t *testing.T) {
 	}
 }
 
-// 他のマシンで動いている bclaude セッションも一覧に出ること。
-//
-// 名簿はどのマシンのものも載るが、手元の記録には無い。手元の記録を並べるだけだと
-// **他のマシンの分が丸ごと抜ける** (2026-09-10 の指摘で発覚)。
 func TestRemoteNamedSessionsAreIncluded(t *testing.T) {
 	named := []SessionRow{{
 		ID: "sv-remote", Who: "someone@example.com", Machine: "Mac-mini",
@@ -79,7 +67,6 @@ func TestRemoteNamedSessionsAreIncluded(t *testing.T) {
 		Activity: "テストを書いている",
 		Live:     true, LastActive: "2030-01-01T00:00:00Z",
 	}}
-	// 手元の記録は空 (= このマシンでは何も動いていない) とする。
 	view := AllSessions(24*time.Hour, time.Now(), named)
 
 	var found *SessionOverview
@@ -94,8 +81,6 @@ func TestRemoteNamedSessionsAreIncluded(t *testing.T) {
 	if !found.Remote {
 		t.Error("別のマシンであることが分からない")
 	}
-	// 別マシンは手元のプロセス観測が無い (Running=false) が、サーバの transport live
-	// で生きている (TransportLive=true)。生存判定は合成 alive() で見る (e-6454)。
 	if !found.Named || found.Running || !found.TransportLive || !alive(*found) {
 		t.Errorf("名乗り/生存 (transport live) が落ちている: %+v", found)
 	}
@@ -106,26 +91,17 @@ func TestRemoteNamedSessionsAreIncluded(t *testing.T) {
 	if found.Machine != "Mac-mini" || found.Who != "someone@example.com" {
 		t.Errorf("誰のどのマシンかが落ちている: %+v", found)
 	}
-	// activity (今何をしているか) は名簿の値がそのまま運ばれること。
-	// ここが落ちると運用室の activity 欄が常に空になり「分からない」と区別が付かない。
 	if found.Activity != "テストを書いている" {
 		t.Errorf("activity が名簿から引き継がれていない: %q", found.Activity)
 	}
 }
 
-// コンテキスト使用率 (context_pct) が名簿から運用室の各行へ運ばれること (e-6500)。
-//
-// 圧縮が近いセッションを一目で出すための表示源なので、**両方の組み立て経路**
-// (手元にも痕跡がある名乗りセッション / 別マシンだけの名乗りセッション) で落ちない
-// ことを確かめる。落ちると運用室のバッジが常に出ず「圧迫されている」を見逃す。
-// 未申告 (nil) と 0% (使いたて) は別物なので、0 が nil に化けないことも確かめる。
 func TestContextPctCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	ts := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	pct57 := 57
 	pct0 := 0
 
-	// (1) 手元にも痕跡がある名乗りセッション + (2) 別マシンだけの名乗りセッション。
 	local := []LocalSessionRow{
 		{Tool: "claude-code", Directory: "/Users/x/local", LastActive: ts},
 	}
@@ -160,10 +136,6 @@ func TestContextPctCarriedToOverview(t *testing.T) {
 	}
 }
 
-// activity_kind (Activity の意味 work/wait) が名簿から運用室の各行へ運ばれること
-// (ms-159 e-6533, #755 review AX-F1/F2)。**両方の組み立て経路** (手元にも痕跡がある
-// 名乗り / 別マシンだけの名乗り) で落ちないことを確かめる。ここが落ちると、空の
-// activity を「待機・理由不明」と「稼働・表示なし」に描き分けられなくなる。
 func TestActivityKindCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	ts := now.Add(-1 * time.Hour).Format(time.RFC3339)
@@ -192,8 +164,6 @@ func TestActivityKindCarriedToOverview(t *testing.T) {
 	}
 }
 
-// 名乗っていないセッションには context_pct が付かないこと (nil = バッジ非表示)。
-// context_pct はサーバの名簿にしか無い値なので、手がかり推測の行にでっち上げない。
 func TestUnnamedSessionHasNoContextPct(t *testing.T) {
 	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	local := []LocalSessionRow{
@@ -209,21 +179,14 @@ func TestUnnamedSessionHasNoContextPct(t *testing.T) {
 	}
 }
 
-// 生存の真値は bus heartbeat 一本 (ms-171 e-6431)。
-//
-// 会話ログが 24h カットオフより古くても、名簿に居る (= サーバの心拍が続いている)
-// セッションは運用室に残る。会話が止まっているだけの armed / 受信待ちのセッションを
-// 取りこぼさない (cairn-sales が運用室に出なかった実バグ、2026-09-13)。
-// 一方、名乗っていない古い痕跡は従来どおりカットオフで落とす (痕跡ログで溢れさせない)。
 func TestBusLiveSurvivesConversationCutoff(t *testing.T) {
 	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-36 * time.Hour).Format(time.RFC3339) // 会話は 36h 前 = カットオフ外
+	old := now.Add(-36 * time.Hour).Format(time.RFC3339)
 
 	local := []LocalSessionRow{
 		{Tool: "claude-code", Directory: "/Users/x/cairn-sales", LastActive: old},
 		{Tool: "claude-code", Directory: "/Users/x/orphan", LastActive: old},
 	}
-	// cairn-sales だけが名簿に居る (別プロジェクトだが cross-project 名簿なので入る)。
 	named := []SessionRow{{
 		ID: "sv-cairn", Who: "me@example.com", Agent: "claude-code",
 		Cwd: "/Users/x/cairn-sales", ProjectID: "cairn-abc",
@@ -247,12 +210,9 @@ func TestBusLiveSurvivesConversationCutoff(t *testing.T) {
 	if !cairn.Named || cairn.SessionID != "sv-cairn" {
 		t.Errorf("名乗り/識別子が落ちている: %+v", cairn)
 	}
-	// 生存は transport live で確定 (会話ログ由来でない)。Running (ローカルプロセス
-	// 観測) は上書きされず false のまま、alive() は真 (e-6454 の出自分離)。
 	if !cairn.TransportLive || cairn.Running || !alive(*cairn) {
 		t.Errorf("transport live による生存が落ちている / Running を誤上書き: %+v", cairn)
 	}
-	// 宛先ルーティング用に、そのセッション自身のプロジェクトが載っていること (e-6396)。
 	if cairn.Project == nil || cairn.Project.ProjectID != "cairn-abc" {
 		t.Errorf("DM 宛先のプロジェクトが載っていない: %+v", cairn.Project)
 	}
@@ -261,8 +221,6 @@ func TestBusLiveSurvivesConversationCutoff(t *testing.T) {
 	}
 }
 
-// 名乗っていないセッションは、会話時刻が新しければ従来どおり出ること (回帰防止)。
-// Gate A は「名乗っている古いもの」を救うだけで、名乗っていないものの規則は変えない。
 func TestUnnamedRecentSessionStillShown(t *testing.T) {
 	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
 	recent := now.Add(-1 * time.Hour).Format(time.RFC3339)
@@ -284,9 +242,6 @@ func TestUnnamedRecentSessionStillShown(t *testing.T) {
 	}
 }
 
-// 別マシンの名乗りセッションが、宛先ルーティング用に自分のプロジェクトを運ぶこと
-// (ms-171 e-6396)。これが無いと、横断一覧からの DM が「今見ているプロジェクト」に
-// 誤ルートして、別プロジェクトの live セッションに構造的に届かない (2026-09-11 dogfood)。
 func TestRemoteSessionCarriesOwnProjectForDM(t *testing.T) {
 	named := []SessionRow{{
 		ID: "sv-remote", Who: "peer@example.com", Machine: "Mac-mini",
@@ -308,21 +263,12 @@ func TestRemoteSessionCarriesOwnProjectForDM(t *testing.T) {
 	}
 }
 
-// 同じフォルダ + 道具の重複痕跡に、live 名簿の識別子や稼働を漏らさないこと
-// (思想レビュー finding 2026-09-14)。突合キーはフォルダ + 道具粒度なので、1 つの
-// live セッションが居るフォルダに古い死んだ痕跡があると、素朴に突合すると死んだ
-// 痕跡まで「稼働中」+ live の SessionID を貰い、偽の稼働に見える。**キーあたり最新
-// 1 行だけ** を名乗りの主にすることで、これを防ぐ。
 func TestDuplicateLocalTraceDoesNotInheritLiveIdentity(t *testing.T) {
 	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
-	newer := now.Add(-1 * time.Hour).Format(time.RFC3339) // live セッションの主
-	// 同フォルダの重複痕跡 (プロセスは死んでいる)。カットオフ内 (3h < 24h) にして
-	// 「主でないから名乗り扱いされない」ことを確かめる (カットオフで消えるのとは別の経路)。
+	newer := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	older := now.Add(-3 * time.Hour).Format(time.RFC3339)
 
 	local := []LocalSessionRow{
-		// 入力順をわざと古い→新しいにして、並べ替え (新しい順) が効いて主が正しく
-		// 選ばれることも確かめる。古い方はプロセスが死んでいる (Running:false)。
 		{Tool: "claude-code", Directory: "/Users/x/proj", LastActive: older, Running: false},
 		{Tool: "claude-code", Directory: "/Users/x/proj", LastActive: newer, Running: true},
 	}
@@ -348,8 +294,6 @@ func TestDuplicateLocalTraceDoesNotInheritLiveIdentity(t *testing.T) {
 				t.Errorf("主の SessionID が名簿と一致しない: %q", s.SessionID)
 			}
 		} else {
-			// 名乗りの主でない古い重複は、live の識別子を貰わず、実際のプロセス生存
-			// (false) のまま = 稼働中に見えない。
 			if s.SessionID != "" {
 				t.Errorf("重複行が live の SessionID を継いでいる: %q", s.SessionID)
 			}
@@ -363,15 +307,10 @@ func TestDuplicateLocalTraceDoesNotInheritLiveIdentity(t *testing.T) {
 	}
 }
 
-// claimedCutoff 側の規則を単独で殺すケース (保守性レビュー finding 2026-09-14):
-// 同一キーの重複痕跡が **両方ともカットオフより古い** とき、最新 1 行 (claimer) だけが
-// transport live で残り、残りは落ちること。cutoff loop の claimer 規則が「roster に
-// 居る行は全部カットオフ免除」へ退化していないかを pin する (退化すると古い死んだ
-// 重複が溢れて並ぶ = selectKept の存在理由そのものが silent に壊れる)。
 func TestAllDuplicatesBeyondCutoffKeepOnlyClaimer(t *testing.T) {
 	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
-	newer := now.Add(-30 * time.Hour).Format(time.RFC3339) // 主だがカットオフ外
-	older := now.Add(-40 * time.Hour).Format(time.RFC3339) // さらに古い重複
+	newer := now.Add(-30 * time.Hour).Format(time.RFC3339)
+	older := now.Add(-40 * time.Hour).Format(time.RFC3339)
 	local := []LocalSessionRow{
 		{Tool: "claude-code", Directory: "/Users/x/p", LastActive: older, Running: false},
 		{Tool: "claude-code", Directory: "/Users/x/p", LastActive: newer, Running: false},
@@ -395,8 +334,6 @@ func TestAllDuplicatesBeyondCutoffKeepOnlyClaimer(t *testing.T) {
 	}
 }
 
-// 同一キーに複数の live 名簿が畳まれたら、その事実を CollapsedPeers で開示すること
-// (AX review finding 2026-09-14)。粒度不足で個別に出せないが、黙って消さない。
 func TestCollapsedPeersDisclosed(t *testing.T) {
 	named := []SessionRow{
 		{ID: "sv-a", Agent: "claude-code", Cwd: "/Users/x/p", ProjectID: "p", Live: true, LastActive: "2030-01-01T00:00:00Z"},
@@ -420,13 +357,7 @@ func TestCollapsedPeersDisclosed(t *testing.T) {
 	}
 }
 
-// 名乗っていない (= このマシンで拾っただけの) セッションには activity が付かないこと。
-// activity の真実源はサーバ (ms-159) の名簿であって、手元の推測ではない。
-// 空欄は「分からない」であって「何もしていない」ではない、という不変条件を機械で守る。
 func TestUnnamedSessionHasNoActivity(t *testing.T) {
-	// 名簿を空にして AllSessions を呼ぶと、手元で拾ったセッションだけになる。
-	// このマシンの実セッションは環境依存なので、名簿が空でも落ちないこと + 出た行に
-	// activity が (名簿由来でないので) 付かないことだけを確かめる。
 	view := AllSessions(24*time.Hour, time.Now(), nil)
 	for _, s := range view.Sessions {
 		if !s.Named && s.Activity != "" {
@@ -436,10 +367,7 @@ func TestUnnamedSessionHasNoActivity(t *testing.T) {
 	}
 }
 
-// 手元の記録と名簿の両方に在るセッションを、二重に並べないこと。
 func TestNamedSessionOnThisMachineIsNotDuplicated(t *testing.T) {
-	// 手元にも在る場所を名簿が指している状況を作る。
-	// (このマシンの記録は環境依存なので、突き合わせの規則だけを確かめる)
 	a := normalisePath(`C:\Users\x\proj`)
 	b := normalisePath("c:/users/x/proj/")
 	if a != b {
@@ -447,10 +375,6 @@ func TestNamedSessionOnThisMachineIsNotDuplicated(t *testing.T) {
 	}
 }
 
-// --- 運用室の絞り込み (ms-173 e-6401) --------------------------------------
-
-// 「要対応」の判定: 生きているのに道具が止まっているものだけ。
-// 別マシンのものは道具の状態が手元に無いので、既定の false を待機と取り違えない。
 func TestNeedsAttention(t *testing.T) {
 	cases := []struct {
 		name string
@@ -473,7 +397,6 @@ func TestNeedsAttention(t *testing.T) {
 	}
 }
 
-// 「自分」の判定: 名乗っているものは持ち主で、名乗っていないものはこのマシンの分。
 func TestIsSelf(t *testing.T) {
 	me := "me@example.com"
 	cases := []struct {
@@ -500,44 +423,36 @@ func TestIsSelf(t *testing.T) {
 	}
 }
 
-// 表示範囲 scope (自分/要対応/全て) がそれぞれ正しい集合を返すこと。
 func TestFilterSessions(t *testing.T) {
 	me := "me@example.com"
 	pA := &ProjectRef{Name: "A"}
 	pB := &ProjectRef{Name: "B"}
 	sessions := []SessionOverview{
-		{Who: "", Project: pA, Running: true, ToolRunning: true},                // 自分/A/作業中
-		{Who: "me@example.com", Project: pB, Running: true, ToolRunning: false}, // 自分/B/要対応
-		{Who: "other@example.com", Project: pA, Remote: true, Running: true},    // 他人/A
+		{Who: "", Project: pA, Running: true, ToolRunning: true},
+		{Who: "me@example.com", Project: pB, Running: true, ToolRunning: false},
+		{Who: "other@example.com", Project: pA, Remote: true, Running: true},
 	}
 
-	// 既定 (self): 他人を畳む。
 	if got := FilterSessions(sessions, SessionFilter{}, me); len(got) != 2 {
 		t.Errorf("既定 self で自分の 2 件にならない: %d 件", len(got))
 	}
-	// all: 全部。
 	if got := FilterSessions(sessions, SessionFilter{Scope: "all"}, me); len(got) != 3 {
 		t.Errorf("all で 3 件にならない: %d 件", len(got))
 	}
-	// attention: 生きていて道具が止まっている 1 件。
 	got := FilterSessions(sessions, SessionFilter{Scope: "attention"}, me)
 	if len(got) != 1 || got[0].Project.Name != "B" {
 		t.Errorf("attention で B の 1 件にならない: %+v", got)
 	}
-	// 未知の scope は self に倒す。
 	if got := FilterSessions(sessions, SessionFilter{Scope: "???"}, me); len(got) != 2 {
 		t.Errorf("未知 scope が self に倒れていない: %d 件", len(got))
 	}
-	// 入力を変更しないこと。
 	if len(sessions) != 3 {
 		t.Errorf("入力が変更された: %d 件", len(sessions))
 	}
 }
 
-// 規模で崩れないこと (doc scale-contract-principle: 一覧処理には規模テストを 1 本)。
-// 多数セッション × 多プロジェクトでも絞り込みが数と対象を取り違えない。
 func TestFilterSessionsAtScale(t *testing.T) {
-	const projects, perProject = 40, 25 // 1000 セッション
+	const projects, perProject = 40, 25
 	me := "me@example.com"
 	refs := make([]*ProjectRef, projects)
 	for i := range refs {
@@ -548,14 +463,14 @@ func TestFilterSessionsAtScale(t *testing.T) {
 	for p := 0; p < projects; p++ {
 		for k := 0; k < perProject; k++ {
 			s := SessionOverview{Project: refs[p]}
-			if k%3 == 0 { // 1/3 は他人 (別マシン)
+			if k%3 == 0 {
 				s.Who = "other@example.com"
 				s.Remote = true
 				s.Running = true
 			} else {
-				s.Who = "" // このマシン = 自分
+				s.Who = ""
 				wantSelf++
-				if k%2 == 0 { // 自分のうち一部は待機中 = 要対応
+				if k%2 == 0 {
 					s.Running = true
 					s.ToolRunning = false
 					wantAttention++
@@ -578,9 +493,6 @@ func TestFilterSessionsAtScale(t *testing.T) {
 	}
 }
 
-// groupByProjectName は運用室の画面が行うグルーピングを再現する (テスト用)。
-// 画面 (page.html) は project.name をキーに束ねる。ここでは規模で崩れないことを
-// 確かめるために同じ規則を Go で当てる (キー導出が壊れれば選択肢とグループがズレる)。
 func groupByProjectName(sessions []SessionOverview) map[string][]SessionOverview {
 	groups := map[string][]SessionOverview{}
 	for _, s := range sessions {
@@ -593,11 +505,8 @@ func groupByProjectName(sessions []SessionOverview) map[string][]SessionOverview
 	return groups
 }
 
-// 運用室が規模で崩れないこと (ms-173 e-6406 / doc scale-contract-principle)。
-// 多数セッション × 多 root target で、グルーピング・フィルタ・端末へ飛ぶ対象解決の
-// 3 つが数と対象を取り違えないことを 1 本で pin する。
 func TestOpsRoomAtScale(t *testing.T) {
-	const projects, perProject = 50, 20 // 1000 セッション × 50 プロジェクト
+	const projects, perProject = 50, 20
 	me := "me@example.com"
 	harnesses := []string{"apple-terminal", "iterm2", "kitty", "vscode", ""}
 	refs := make([]*ProjectRef, projects)
@@ -610,21 +519,20 @@ func TestOpsRoomAtScale(t *testing.T) {
 		for k := 0; k < perProject; k++ {
 			h := harnesses[k%len(harnesses)]
 			s := SessionOverview{Project: refs[p], Harness: h}
-			if k%4 == 0 { // 1/4 は別マシン (他人・pid 無し・飛べない)
+			if k%4 == 0 {
 				s.Who = "other@example.com"
 				s.Remote = true
 				s.Running = true
 			} else {
-				s.Who = "" // このマシン = 自分
+				s.Who = ""
 				s.PID = 1000 + p*perProject + k
 				wantSelf++
 				if k%2 == 0 {
-					s.Running, s.ToolRunning = true, false // 待機中 = 要対応
+					s.Running, s.ToolRunning = true, false
 					wantAttention++
 				} else {
 					s.Running, s.ToolRunning = true, true
 				}
-				// 飛べる想定: このマシン (pid>0・非 Remote) かつ対応端末。
 				if jumpableHarness(h) {
 					wantJumpEligible++
 				}
@@ -632,11 +540,9 @@ func TestOpsRoomAtScale(t *testing.T) {
 			sessions = append(sessions, s)
 		}
 	}
-	// 受け口 (/api/sessions) と同じく、最終判定をここで全行に書き込む (e-6427)。
 	applyJumpVerdicts(sessions, "")
 	total := projects * perProject
 
-	// (1) グルーピング: プロジェクト数ちょうどに束ね、取りこぼし/重複が無い。
 	groups := groupByProjectName(sessions)
 	if len(groups) != projects {
 		t.Errorf("グループ数がプロジェクト数と合わない: %d / %d", len(groups), projects)
@@ -649,7 +555,6 @@ func TestOpsRoomAtScale(t *testing.T) {
 		t.Errorf("グループ合計が総数と合わない (取りこぼし/重複): %d / %d", sum, total)
 	}
 
-	// (2) フィルタ: self / attention / all が規模でも正しい数を返す。
 	if got := FilterSessions(sessions, SessionFilter{Scope: "all"}, me); len(got) != total {
 		t.Errorf("all が全件を返さない: %d / %d", len(got), total)
 	}
@@ -660,8 +565,6 @@ func TestOpsRoomAtScale(t *testing.T) {
 		t.Errorf("attention が件数と合わない: %d / %d", len(got), wantAttention)
 	}
 
-	// (3) 端末へ飛ぶ対象解決: Jumpable は最終 1 値 (e-6427) なので、画面がしていた
-	// ような AND の再構成なしにそのまま数えられることを規模で確かめる。
 	gotJumpEligible := 0
 	for _, s := range sessions {
 		if s.Jumpable {
@@ -671,7 +574,6 @@ func TestOpsRoomAtScale(t *testing.T) {
 	if gotJumpEligible != wantJumpEligible {
 		t.Errorf("飛べる対象の解決が規模で崩れている: %d / %d", gotJumpEligible, wantJumpEligible)
 	}
-	// 飛べる対象は必ず「自分のみ」表示に含まれる (見失い防止の要): self ⊇ jump対象。
 	self := FilterSessions(sessions, SessionFilter{Scope: "self"}, me)
 	selfJump := 0
 	for _, s := range self {
@@ -684,7 +586,6 @@ func TestOpsRoomAtScale(t *testing.T) {
 	}
 }
 
-// itoaSmall は小さな整数を文字列にする (テスト内でプロジェクト名を作るためだけの簡易版)。
 func itoaSmall(n int) string {
 	if n == 0 {
 		return "0"
@@ -697,10 +598,6 @@ func itoaSmall(n int) string {
 	return string(digits)
 }
 
-// 担当の決まり方 (target_source) が名簿から運用室の各行へ運ばれること (e-6549)。
-// 運用室のカード木は "fork" の行を子として字下げするので、**両方の組み立て経路**
-// (手元にも痕跡がある名乗り / 別マシンだけの名乗り) で落ちると親子表示が silent に
-// 全部フラットになる。
 func TestTargetSourceCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	ts := now.Add(-1 * time.Hour).Format(time.RFC3339)
@@ -726,17 +623,12 @@ func TestTargetSourceCarriedToOverview(t *testing.T) {
 	}
 }
 
-// identity 突合 (e-6446): ローカル行が bridge の名乗り札から自分の識別子を引けたら、
-// 名簿とはフォルダ+道具の推測ではなく session_id で突合されること。実測シナリオ
-// (2026-09-18): 同キーに幽霊名簿行 (8日前の旧 sid・担当 ms-121 凍結) が live のまま
-// 残り、last-write-wins が幽霊を選ぶと「担当 ms-121 + context% 無し」の誤カードが出た。
 func TestIdentityJoinBySessionID(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
 	stale := now.Add(-8 * 24 * time.Hour).Format(time.RFC3339)
 	pct := 16
 	named := []SessionRow{
-		// 幽霊が index 上で後勝ちになる順にわざと置く (旧実装なら幽霊が主を奪う)。
 		{ID: "sv-current", Agent: "claude-code", Cwd: "/Users/x/p", ProjectID: "p",
 			Live: true, LastActive: fresh, Target: "ms-173", TargetLabel: "運用室",
 			ContextPct: &pct},
@@ -770,7 +662,6 @@ func TestIdentityJoinBySessionID(t *testing.T) {
 	if joined.CollapsedPeers != 0 {
 		t.Errorf("identity 突合は exact なのに CollapsedPeers=%d", joined.CollapsedPeers)
 	}
-	// 幽霊はローカル行に化けず、自分の行として独立に出る (黙って消さない)。
 	if ghost == nil {
 		t.Fatal("live な幽霊名簿行が黙って消えた (開示されるべき)")
 	}
@@ -779,14 +670,11 @@ func TestIdentityJoinBySessionID(t *testing.T) {
 	}
 }
 
-// identity 突合が使えない行の fallback は、last-write-wins (入力順の偶然) ではなく
-// 最新 (laterActive) を主に選ぶこと (e-6563: 入力順で幽霊が勝つ経路の determinism 修正)。
 func TestFallbackPrefersFreshestNamedRow(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
 	stale := now.Add(-8 * 24 * time.Hour).Format(time.RFC3339)
 	named := []SessionRow{
-		// 新しい方を先、古い方を後に置く — last-write-wins なら古い方が勝ってしまう順。
 		{ID: "sv-new", Agent: "claude-code", Cwd: "/Users/x/p", ProjectID: "p",
 			Live: true, LastActive: fresh},
 		{ID: "sv-old", Agent: "claude-code", Cwd: "/Users/x/p", ProjectID: "p",
@@ -807,10 +695,6 @@ func TestFallbackPrefersFreshestNamedRow(t *testing.T) {
 	t.Fatal("fallback 突合の主が出ていない")
 }
 
-// サーバの正典 state (awaiting_human 等) が名簿から運用室の行まで運ばれること
-// (e-6562)。これが欠けると「選択肢を出して答え待ち」のカードを確認待ち (橙) に
-// できない — 実測 (2026-09-18): awaiting_human の親セッションが activity_kind=work
-// (legacy server の head-subject 代理値) で作業中に見えた。
 func TestServerStateCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
@@ -837,9 +721,6 @@ func TestServerStateCarriedToOverview(t *testing.T) {
 	}
 }
 
-// 画面の確認待ち判定がサーバの正典 state を読むこと (e-6562)。判定の文字列が
-// page.html から消えたら (リネーム / 条件の退化)、このテストが赤くなる —
-// TestJumpBlockedLiteralMatchesPage と同型の Go↔画面 drift ガード。
 func TestConfirmConditionReadsServerState(t *testing.T) {
 	page, err := os.ReadFile("page.html")
 	if err != nil {
@@ -851,13 +732,6 @@ func TestConfirmConditionReadsServerState(t *testing.T) {
 	}
 }
 
-// 「作業中」(緑) の判定が状態 (ローカル道具の busy / サーバ正典 state=running) だけを
-// 読むこと。activity_kind は「activity 文字列の読み方」のラベルで、wait 状態以外は
-// idle でも unknown でも常に "work" が付く (lib/working_target.derive_activity_kind の
-// 設計)。判定源に流用すると、kind を stamp するサーバの下で待機中の全行が作業中に
-// 化ける — 2026-09-23 の本番デプロイ直後に実測 (旧サーバは kind を送らず偶然無害、
-// kind が全行に載った瞬間に発火した)。TestConfirmConditionReadsServerState と同型の
-// Go↔画面 drift ガード。
 func TestWorkConditionReadsCanonicalStateNotActivityKind(t *testing.T) {
 	page, err := os.ReadFile("page.html")
 	if err != nil {
@@ -873,10 +747,6 @@ func TestWorkConditionReadsCanonicalStateNotActivityKind(t *testing.T) {
 	}
 }
 
-// 名簿由来フィールドの転写が local (このマシンの行に紐づく) / remote (別マシンの
-// 追補) の両構築パスで一致すること (e-6428)。転写の書き手は applyNamed 1 関数 —
-// このテストは「どちらかのパスが applyNamed を迂回して手書き転写に戻る」退行を
-// 赤くする (context_pct #750 の取りこぼしの再発防止)。
 func TestNamedTranscriptionIdenticalAcrossBothPaths(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
@@ -891,14 +761,12 @@ func TestNamedTranscriptionIdenticalAcrossBothPaths(t *testing.T) {
 		State: "awaiting_human",
 	}
 
-	// パス A: このマシンの行と identity 突合。
 	local := []LocalSessionRow{{
 		Tool: "claude-code", Directory: "/Users/x/p", LastActive: fresh,
 		Running: true, SessionID: "sv-full",
 	}}
 	viaLocal := assembleSessions(local, []SessionRow{n}, 24*time.Hour, now)
 
-	// パス B: 手元に痕跡が無い → remote 追補。
 	viaRemote := assembleSessions(nil, []SessionRow{n}, 24*time.Hour, now)
 
 	pick := func(v SessionsView) *SessionOverview {
@@ -914,7 +782,6 @@ func TestNamedTranscriptionIdenticalAcrossBothPaths(t *testing.T) {
 		t.Fatalf("両パスに行が出ていない: local=%v remote=%v", a != nil, b != nil)
 	}
 
-	// 名簿由来フィールドの射影 (転写対象の列挙はここ 1 箇所)。
 	type namedFields struct {
 		Named         bool
 		SessionID     string
@@ -925,7 +792,7 @@ func TestNamedTranscriptionIdenticalAcrossBothPaths(t *testing.T) {
 		ActivityKind  string
 		ServerState   string
 		Harness       string
-		ContextPct    int // deref 済み (-1 = nil)
+		ContextPct    int
 		TargetSource  string
 		TargetID      string
 		TargetLabel   string
@@ -958,11 +825,6 @@ func TestNamedTranscriptionIdenticalAcrossBothPaths(t *testing.T) {
 	}
 }
 
-// 中断 (interrupted) がサーバの正典 state として名簿から運用室の行まで運ばれること
-// (ms-177 / e-6643)。TestServerStateCarriedToOverview と同型だが、状態を 1 つ足した
-// ときに「転写は awaiting_human でだけ確かめられている」状態を残さないために、
-// このマシンの行・別マシンの行の両構築パスで実測する (転写の唯一の書き手 applyNamed を
-// 迂回する退行を赤くする)。
 func TestInterruptedStateCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
@@ -991,11 +853,6 @@ func TestInterruptedStateCarriedToOverview(t *testing.T) {
 	}
 }
 
-// 画面が止まり方を 2 つに割って読むこと、かつ**中断を既定で畳まないこと** (ms-177)。
-// 後者がこのテストの主眼: 中断を赤くしても既定の畳み対象に入れてしまえば誰の目にも
-// 入らず、色を変えただけで「事故で落ちた作業が沈む」穴がそのまま残る。畳む対象は
-// page.html の HIDDEN_BY_DEFAULT_STATES 1 行だけで決まる形にしてあるので、その 1 行を
-// 実測する (prose の走査でなく判定点そのものを見る)。
 func TestStopBucketSplitAndInterruptNotHiddenByDefault(t *testing.T) {
 	raw, err := os.ReadFile("page.html")
 	if err != nil {
@@ -1003,38 +860,27 @@ func TestStopBucketSplitAndInterruptNotHiddenByDefault(t *testing.T) {
 	}
 	page := string(raw)
 
-	// 1. 止まり方の判定がサーバの正典 state を読むこと (画面側で live と宣言から
-	//    再計算する = 導出が 2 箇所に割れる退行を赤くする)。
 	if !strings.Contains(page, `s.server_state === "interrupted"`) {
 		t.Error("page.html が中断を server_state=interrupted で判定していない — " +
 			"中断が「終了」と同じ灰色に戻り、事故死が見分けられない (ms-177)")
 	}
 
-	// 2. 語彙に中断があること。
 	if !strings.Contains(page, `interrupted: {label: "中断"`) {
 		t.Error("page.html の状態語彙 (OPS_STATES) に中断が無い")
 	}
 
-	// 3. 既定で畳む状態は「終了」だけであること。ここが本命の drift ガード。
 	const wantHidden = `const HIDDEN_BY_DEFAULT_STATES = ["stop"];`
 	if !strings.Contains(page, wantHidden) {
 		t.Errorf("page.html の既定畳み対象が %s になっていない — "+
 			"中断が畳まれると赤くしても誰も気づけず、ms-177 が無意味になる", wantHidden)
 	}
 
-	// 4. 畳み判定が HIDDEN_BY_DEFAULT_STATES を経由すること (定数を置いたまま
-	//    フィルタ側が生の比較に戻ると、3 のガードは緑のまま素通りする)。
 	if !strings.Contains(page, `HIDDEN_BY_DEFAULT_STATES.includes(liveness(s).key)`) {
 		t.Error("page.html の畳み判定が HIDDEN_BY_DEFAULT_STATES を経由していない — " +
 			"定数が飾りになり、上の 1 行ガードが素通りする")
 	}
 }
 
-// 止まった「作業中」が、一度も宣言していない行と同じ見た目に沈まないこと
-// (ms-173 独立レビュー AX-4)。server_state=unknown には 2 経緯があり、
-// stale-running (= 作業中と言ったのに止まった) は許可待ちの疑いが濃いので人が見に
-// 行くべき行。never-declared (= 一度も言っていない) は従来どおり待機中で良い。
-// 由来はサーバが運ぶ 1 項目 (state_origin) で、画面側で declared_at から再計算しない。
 func TestStateOriginCarriedToOverview(t *testing.T) {
 	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
@@ -1055,7 +901,6 @@ func TestStateOriginCarriedToOverview(t *testing.T) {
 	for _, s := range view.Sessions {
 		got[s.SessionID] = s.ServerStateOrigin
 	}
-	// 両構築パス (このマシンの行 / 別マシンの追補) の両方で運ばれること。
 	if got["sv-stuck"] != "stale-running" {
 		t.Errorf("このマシンの行に state_origin が運ばれていない: %q — "+
 			"止まった「作業中」が待機中と区別できなくなる", got["sv-stuck"])
@@ -1065,9 +910,6 @@ func TestStateOriginCarriedToOverview(t *testing.T) {
 	}
 }
 
-// 画面が由来を実際に読んでいること。運ぶだけ運んで消費側が無いと、項目を足しても
-// 誰の目にも入らない (= 「足した」≠「効いている」)。
-// TestConfirmConditionReadsServerState と同型の Go↔画面 drift ガード。
 func TestStuckRunningSurfacesInPage(t *testing.T) {
 	page, err := os.ReadFile("page.html")
 	if err != nil {
@@ -1079,9 +921,6 @@ func TestStuckRunningSurfacesInPage(t *testing.T) {
 			"stale-running の行が待機中に沈み、許可待ちで止まったセッションに " +
 			"誰も気づけない (ms-173 独立レビュー AX-4)")
 	}
-	// e-7262: その推論が、同じ行の**より新しい観測**に負けること。手元の道具が
-	// idle を申告したら「作業中のまま止まっている」の前提は崩れているので、
-	// 確認待ちにしてはならない。この 1 行が落ちると誤発火が戻る。
 	if !strings.Contains(string(page), `&& s.state !== "idle"`) {
 		t.Error("page.html の stale-running 分岐が s.state を見ていない — " +
 			"ローカルが idle と言っている行まで「確認待ち」で出てしまう " +
@@ -1089,13 +928,6 @@ func TestStuckRunningSurfacesInPage(t *testing.T) {
 	}
 }
 
-// 「要対応のみ」が「生きている全部」に退化しないこと (ms-173 AC2)。
-//
-// 退化の経緯: 判定が ToolRunning だけを見ていたが、実運用の行をすべて作る台帳経路は
-// その欄を立てないため、!ToolRunning が生きている全行で真になっていた。当時の単体
-// テストは ToolRunning を手で立てていたので、本番の signal が死んでいても緑だった。
-// ここでは **台帳経路が実際に作る形** (ToolRunning 未設定 + State/ServerState あり) で
-// 判定を縛る。
 func TestToolWorkingReadsEachSourceInOrder(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -1120,8 +952,6 @@ func TestToolWorkingReadsEachSourceInOrder(t *testing.T) {
 		{"出自がひとつも無ければ動いていない",
 			SessionOverview{}, false, workingUnspoken},
 
-		// --- 出自が食い違うとき、どちらが勝つか (#804 独立レビュー: 優先順の
-		// 契約がコメントに書かれているのに試験で一度も踏まれていなかった) ---
 		{"人を待っている宣言は、粗いプロセス生存に勝つ",
 			SessionOverview{ToolRunning: true, ServerState: "awaiting_human"},
 			false, workingFromServerState},
@@ -1141,7 +971,6 @@ func TestToolWorkingReadsEachSourceInOrder(t *testing.T) {
 			SessionOverview{ToolRunning: true, State: "idle"},
 			false, workingFromToolState},
 
-		// --- 正典に無い値をサーバが話したら、黙って次点に流さない ---
 		{"順位付けしていないサーバ状態は、ローカル申告に流さず止める",
 			SessionOverview{ServerState: "some_future_state", State: "busy"},
 			false, workingFromUnrankedServerState},
@@ -1155,9 +984,6 @@ func TestToolWorkingReadsEachSourceInOrder(t *testing.T) {
 	}
 }
 
-// 台帳経路が実際に作る行で「要対応」が正しく割れること。
-// ToolRunning は **立てない** (台帳経路は立てないため) — ここを手で立てると、
-// 退化を見逃した当時のテストと同じ偽の緑に戻る。
 func TestNeedsAttentionOnLedgerShapedRows(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1184,8 +1010,6 @@ func TestNeedsAttentionOnLedgerShapedRows(t *testing.T) {
 	}
 }
 
-// 要対応が全件と一致してしまう退化を、集合として捕まえる (個別の脚だけを縛ると、
-// 新しい出自が足されたときに同じ退化が別の経路で戻りうる)。
 func TestAttentionIsStrictSubsetWhenWorkingRowsExist(t *testing.T) {
 	p := &ProjectRef{ProjectID: "p1", Name: "P1"}
 	rows := []SessionOverview{
@@ -1207,13 +1031,6 @@ func TestAttentionIsStrictSubsetWhenWorkingRowsExist(t *testing.T) {
 	}
 }
 
-// 順位付け表が正典集合を取りこぼしていないこと。
-//
-// 既定値に落ちる形だと、新しい状態が足されても試験が緑のまま片側へ流れる
-// (ms-177 の interrupted が roster の順位表を素通りしたのと同じ型)。Python の
-// 正典集合との突き合わせは tests/test_go_attention_state_parity.py が行う。
-// ここは Go 側だけで言える不変条件 — 順位表が空でなく、キーが正規化済みで、
-// 読み出し口が表と一致すること — を縛る。
 func TestRecognisedServerStatesMatchesRankingTable(t *testing.T) {
 	got := recognisedServerStates()
 	if len(got) != len(serverStateWorking) {
@@ -1228,8 +1045,6 @@ func TestRecognisedServerStatesMatchesRankingTable(t *testing.T) {
 			t.Errorf("順位表のキーが正規化されていない: %q (toolWorking は小文字化して引く)", st)
 		}
 	}
-	// 稼働と判定する状態がちょうど 1 つ (running) であること。ここが増えると
-	// 「要対応」から落ちる行が静かに増えるので、意図的な変更として試験を直させる。
 	working := 0
 	for _, v := range serverStateWorking {
 		if v {

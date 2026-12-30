@@ -1,12 +1,3 @@
-"""ms-127 e-4867: the bin/lib/cmd_*.sh `# requires-fn/var:` seam is a verified
-contract, not a comment that can silently rot.
-
-The god-module split moves cmd_<verb>() bodies into sourced family files that
-depend on helpers defined in bin/beacon (the dispatcher). Each family file
-declares those cross-file deps machine-readably. This test locks in that the
-drift checker (1) passes when the real family files' declarations match
-bin/beacon, and (2) fails when a declared symbol is absent.
-"""
 from __future__ import annotations
 
 import importlib.util
@@ -20,13 +11,11 @@ def _load_checker():
         "_cli_help_drift_e4867", ROOT / "scripts" / "check-cli-help-drift.py"
     )
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     return mod
 
 
 def test_real_family_files_declarations_are_satisfied():
-    """Every `# requires-fn/var:` in the real bin/lib/cmd_*.sh resolves to a
-    function / variable actually present in bin/beacon."""
     mod = _load_checker()
     r = mod.collect_requires_drift()
     assert r["ok"], (
@@ -36,9 +25,7 @@ def test_real_family_files_declarations_are_satisfied():
 
 
 def test_broken_requires_fn_is_caught(tmp_path):
-    """A family file that declares a non-existent helper fails the guard."""
     mod = _load_checker()
-    # minimal fake dispatcher + a family file with a bogus requires-fn.
     bin_dir = tmp_path / "bin"
     (bin_dir / "lib").mkdir(parents=True)
     (bin_dir / "beacon").write_text(
@@ -60,16 +47,12 @@ def test_broken_requires_fn_is_caught(tmp_path):
 
 
 def test_empty_requires_fn_does_not_bleed_into_next_line(tmp_path):
-    """A family with NO function deps writes an empty `# requires-fn:` line.
-    The parser must not let that empty declaration swallow the following
-    `# requires-var:` line (a \\s*+(.+) regex would — regression guard)."""
     mod = _load_checker()
     bin_dir = tmp_path / "bin"
     (bin_dir / "lib").mkdir(parents=True)
     (bin_dir / "beacon").write_text(
         "#!/usr/bin/env bash\nCOMMANDS_PY=x\n", encoding="utf-8"
     )
-    # cmd_init-style: no fn deps, only a var dep.
     (bin_dir / "lib" / "cmd_init.sh").write_text(
         "# requires-fn:\n"
         "# requires-var: COMMANDS_PY\n"
@@ -78,14 +61,11 @@ def test_empty_requires_fn_does_not_bleed_into_next_line(tmp_path):
         encoding="utf-8",
     )
     r = mod.collect_requires_drift(bin_dir / "beacon")
-    assert r["ok"], r  # COMMANDS_PY exists; empty fn list must not report bogus symbols
+    assert r["ok"], r
     assert r["missing_requires_fn"] == []
 
 
 def test_undeclared_cross_lib_cmd_call_is_caught(tmp_path):
-    """A family fn that calls a cmd_* defined in ANOTHER family file must
-    declare it in `# requires-cmd:`; an undeclared cross-lib call is caught
-    (completeness / reverse-direction check)."""
     mod = _load_checker()
     bin_dir = tmp_path / "bin"
     (bin_dir / "lib").mkdir(parents=True)
@@ -93,15 +73,12 @@ def test_undeclared_cross_lib_cmd_call_is_caught(tmp_path):
     (bin_dir / "lib" / "cmd_status.sh").write_text(
         "# requires-fn:\ncmd_status() {\n    echo s\n}\n", encoding="utf-8"
     )
-    # cmd_launch calls cmd_status (another file) on its own line — how bash
-    # actually invokes a function as a command — but does NOT declare it.
     (bin_dir / "lib" / "cmd_launch.sh").write_text(
         "# requires-fn:\ncmd_launch() {\n    cmd_status\n}\n", encoding="utf-8"
     )
     r = mod.collect_requires_drift(bin_dir / "beacon")
     assert not r["ok"]
     assert any("cmd_launch.sh: cmd_status" in x for x in r["undeclared_cross_lib_cmd"])
-    # declaring it satisfies the guard.
     (bin_dir / "lib" / "cmd_launch.sh").write_text(
         "# requires-fn:\n# requires-cmd: cmd_status\ncmd_launch() {\n    cmd_status\n}\n",
         encoding="utf-8",
@@ -111,7 +88,6 @@ def test_undeclared_cross_lib_cmd_call_is_caught(tmp_path):
 
 
 def test_bogus_requires_cmd_is_caught(tmp_path):
-    """A `# requires-cmd:` naming a cmd_* defined nowhere is caught."""
     mod = _load_checker()
     bin_dir = tmp_path / "bin"
     (bin_dir / "lib").mkdir(parents=True)
@@ -126,7 +102,6 @@ def test_bogus_requires_cmd_is_caught(tmp_path):
 
 
 def test_satisfied_requires_passes_on_fixture(tmp_path):
-    """A family file whose declarations all resolve passes the guard."""
     mod = _load_checker()
     bin_dir = tmp_path / "bin"
     (bin_dir / "lib").mkdir(parents=True)

@@ -1,18 +1,3 @@
-"""Tests for entry / operation purge — duplicate-ID recovery (e-863).
-
-The entry-level and operation-level analogues of milestone_purge (Issue #14).
-validate_project rejects loading a project with duplicate IDs of ANY kind, so
-the hard-delete recovery path must be symmetric — milestone-only recovery
-would re-create Issue #14 one level down (entries / operations).
-
-Covers:
-  1. core.find_entries / find_operations (lookup, nested, duplicates)
-  2. core.entry_purge / operation_purge (single, dup+index, errors, audit meta)
-  3. validate_project blocks dup entry/op, purge unblocks (recovery flow)
-  4. CLI cmd_entry_purge / cmd_operation_purge (reason required, dup listing,
-     index correctness, changelog, residual-dirty, strict-load after cleanup)
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,12 +11,8 @@ import pytest
 _LIB = os.path.join(os.path.dirname(__file__), "..", "lib")
 sys.path.insert(0, _LIB)
 
-import core  # noqa: E402
+import core
 
-
-# ---------------------------------------------------------------------------
-# Builders
-# ---------------------------------------------------------------------------
 
 def _entry(eid, etype="task", desc=None, status="todo", children=None):
     e = {"id": eid, "type": etype, "description": desc or f"entry {eid}", "status": status}
@@ -56,10 +37,6 @@ def _project(milestones=None, operations=None):
     return {"name": "test", "milestones": milestones or [],
             "operations": operations or []}
 
-
-# ---------------------------------------------------------------------------
-# 1. find_entries / find_operations
-# ---------------------------------------------------------------------------
 
 class TestFinders:
     def test_find_entries_top_level(self):
@@ -96,10 +73,6 @@ class TestFinders:
         data = _project(operations=[_op("op-1", title="A"), _op("op-1", title="B")])
         assert len(core.find_operations(data, "op-1")) == 2
 
-
-# ---------------------------------------------------------------------------
-# 2. entry_purge
-# ---------------------------------------------------------------------------
 
 class TestEntryPurge:
     def test_purge_single(self):
@@ -165,10 +138,6 @@ class TestEntryPurge:
         assert "purged_at" in meta and "purged_by" in meta
 
 
-# ---------------------------------------------------------------------------
-# 3. operation_purge
-# ---------------------------------------------------------------------------
-
 class TestOperationPurge:
     def test_purge_single(self):
         data = _project(operations=[_op("op-1"), _op("op-2")])
@@ -197,10 +166,6 @@ class TestOperationPurge:
         assert len(core.find_operations(data, "op-1")) == 1
 
 
-# ---------------------------------------------------------------------------
-# 4. recovery flow: validate blocks, purge unblocks
-# ---------------------------------------------------------------------------
-
 class TestRecoveryFlow:
     def test_dup_entry_blocks_then_purge_unblocks(self):
         data = _project([
@@ -210,7 +175,7 @@ class TestRecoveryFlow:
         with pytest.raises(ValueError, match="Duplicate IDs"):
             core.validate_project(data)
         core.entry_purge(data, "e-1", reason="dup recovery", index=2)
-        core.validate_project(data)  # now clean
+        core.validate_project(data)
 
     def test_dup_operation_blocks_then_purge_unblocks(self):
         data = _project(operations=[_op("op-1", title="A"), _op("op-1", title="B")])
@@ -219,10 +184,6 @@ class TestRecoveryFlow:
         core.operation_purge(data, "op-1", reason="dup recovery", index=1)
         core.validate_project(data)
 
-
-# ---------------------------------------------------------------------------
-# 5. CLI integration
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def project_dir(monkeypatch):
@@ -235,12 +196,6 @@ def project_dir(monkeypatch):
         monkeypatch.setenv("BEACON_PROJECT_FILE", str(beacon_dir / "project.json"))
         monkeypatch.delenv("BEACON_CLOUD", raising=False)
         monkeypatch.setenv("BEACON_OPERATIONS_BACKEND", "local")
-        # ms-95 e-2438: use monkeypatch.delitem so sys.modules["firestore_client"]
-        # is auto-restored after the test. A raw `sys.modules.pop()` leaks across
-        # the test boundary; the next `import firestore_client` (e.g. inside
-        # `_apply_mock` for test_invitation_api) re-loads the real module, wiping
-        # the in-memory mocks adjacent test modules set up on the *previous*
-        # firestore_client object → DefaultCredentialsError on CI.
         if "firestore_client" in sys.modules:
             monkeypatch.delitem(sys.modules, "firestore_client")
         yield Path(tmp)
@@ -267,7 +222,7 @@ def test_cli_entry_purge_requires_reason(project_dir, monkeypatch, capsys):
     _write(project_dir, _project([_ms("ms-1", entries=[_entry("e-1")])]))
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
     monkeypatch.setenv("BEACON_REASON", "")
-    import commands  # type: ignore
+    import commands
     with pytest.raises(SystemExit) as ei:
         commands.cmd_entry_purge()
     assert ei.value.code == 1
@@ -282,7 +237,7 @@ def test_cli_entry_purge_dup_lists_options(project_dir, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
     monkeypatch.setenv("BEACON_REASON", "dup")
     monkeypatch.delenv("BEACON_INDEX", raising=False)
-    import commands  # type: ignore
+    import commands
     with pytest.raises(SystemExit) as ei:
         commands.cmd_entry_purge()
     assert ei.value.code == 1
@@ -299,8 +254,8 @@ def test_cli_entry_purge_index_and_changelog(project_dir, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
     monkeypatch.setenv("BEACON_REASON", "dup recovery")
     monkeypatch.setenv("BEACON_INDEX", "2")
-    import commands  # type: ignore
-    commands.cmd_entry_purge()  # must not raise
+    import commands
+    commands.cmd_entry_purge()
 
     remaining = core.find_entries(_read(project_dir), "e-1")
     assert len(remaining) == 1 and remaining[0]["description"] == "keep"
@@ -309,8 +264,6 @@ def test_cli_entry_purge_index_and_changelog(project_dir, monkeypatch, capsys):
 
 
 def test_cli_entry_purge_two_dups_one_purge_cleans(project_dir, monkeypatch):
-    # 2 duplicates: a single purge removes one and leaves exactly one e-1,
-    # so the project is no longer corrupt and strict load_project succeeds.
     _write(project_dir, _project([
         _ms("ms-1", entries=[_entry("e-1")]),
         _ms("ms-2", entries=[_entry("e-1")]),
@@ -318,15 +271,13 @@ def test_cli_entry_purge_two_dups_one_purge_cleans(project_dir, monkeypatch):
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
     monkeypatch.setenv("BEACON_REASON", "dup")
     monkeypatch.setenv("BEACON_INDEX", "1")
-    import commands  # type: ignore
+    import commands
     commands.cmd_entry_purge()
-    data = commands.load_project()  # strict load now works
+    data = commands.load_project()
     assert len(core.find_entries(data, "e-1")) == 1
 
 
 def test_cli_entry_purge_three_dups_residual_dirty(project_dir, monkeypatch, capsys):
-    # 3 duplicates: one purge leaves 2 → still dirty, saved via unsafe path
-    # with a residual warning, and strict load_project still refuses.
     _write(project_dir, _project([
         _ms("ms-1", entries=[_entry("e-1")]),
         _ms("ms-2", entries=[_entry("e-1")]),
@@ -335,7 +286,7 @@ def test_cli_entry_purge_three_dups_residual_dirty(project_dir, monkeypatch, cap
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
     monkeypatch.setenv("BEACON_REASON", "removing one of three")
     monkeypatch.setenv("BEACON_INDEX", "1")
-    import commands  # type: ignore
+    import commands
     commands.cmd_entry_purge()
     out = capsys.readouterr().out
     assert "residual duplicates remain" in out
@@ -352,7 +303,7 @@ def test_cli_operation_purge_index(project_dir, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_OP_ID", "op-1")
     monkeypatch.setenv("BEACON_REASON", "dup recovery")
     monkeypatch.setenv("BEACON_INDEX", "2")
-    import commands  # type: ignore
+    import commands
     commands.cmd_operation_purge()
     ops = core.find_operations(_read(project_dir), "op-1")
     assert len(ops) == 1 and ops[0]["title"] == "A"

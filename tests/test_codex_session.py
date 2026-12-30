@@ -1,19 +1,3 @@
-"""Tests for ms-93 / e-2497 Codex stable session storage.
-
-Pins the Codex 2026-06-25 design feedback:
-
-- session record path is sharded by project_id × stable_instance_key
-  (= cwd hash + parent_pid), so multi-project / multi-Codex parallel
-  runs don't collide on one sid
-- ``acquire_codex_session`` reuses the existing record when present and
-  not closed (= sid stability across CLI bounces inside one Codex run)
-- Graceful shutdown stamps ``closed=true`` + ``last_seen`` and keeps
-  the file in place for post-mortem (= Codex preferred over deletion)
-- Reusing a path that holds a closed record archives the closed record
-  as ``<path>.closed`` and mints a fresh sid (= no silent reuse of a
-  sid the server already knows is gone)
-"""
-
 import json
 import os
 import sys
@@ -23,11 +7,6 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 import codex_session as cs
-
-
-# ------------------------------------------------------------------ #
-# Pure helpers
-# ------------------------------------------------------------------ #
 
 
 class TestDeriveStableInstanceKey:
@@ -70,11 +49,6 @@ class TestCodexSessionPath:
         assert a != b
 
 
-# ------------------------------------------------------------------ #
-# acquire / heartbeat / close lifecycle
-# ------------------------------------------------------------------ #
-
-
 class TestAcquireCodexSession:
     def test_fresh_mint_when_no_file(self, tmp_path):
         s = cs.acquire_codex_session(
@@ -111,14 +85,11 @@ class TestAcquireCodexSession:
             project_id="proj-1", cwd="/tmp/run", parent_pid=1, pid=2,
             home=str(tmp_path),
         )
-        # Simulate CLI bounce: pid changes, parent_pid + cwd stay.
         second = cs.acquire_codex_session(
             project_id="proj-1", cwd="/tmp/run", parent_pid=1, pid=3,
             home=str(tmp_path),
         )
-        # Same sid — that's the whole point.
         assert second.session_id == first.session_id
-        # pid updated to reflect the new loop instance.
         assert second.pid == 3
 
     def test_closed_file_archived_and_fresh_sid_minted(self, tmp_path):
@@ -136,7 +107,6 @@ class TestAcquireCodexSession:
             home=str(tmp_path),
         )
         assert second.session_id != first.session_id
-        # Closed record archived for post-mortem.
         archive = path.with_suffix(".json.closed")
         assert archive.is_file()
 
@@ -152,7 +122,6 @@ class TestAcquireCodexSession:
         assert a.session_id != b.session_id
 
     def test_same_cwd_different_parent_pid_isolated(self, tmp_path):
-        # Two parallel Codex processes from the same cwd must not share sid.
         a = cs.acquire_codex_session(
             project_id="proj-1", cwd="/tmp/run", parent_pid=1, pid=10,
             home=str(tmp_path),
@@ -175,17 +144,14 @@ class TestHeartbeat:
             "proj-1", cs.derive_stable_instance_key("/tmp/run", 1),
             home=str(tmp_path),
         )
-        # Force a measurable timestamp delta.
         import time as _time
         _time.sleep(1.1)
         cs.heartbeat_codex_session(path)
         reloaded = cs.read_codex_session(path)
         assert reloaded.last_active != first_active
-        # sid unchanged.
         assert reloaded.session_id == s.session_id
 
     def test_no_op_on_missing(self, tmp_path):
-        # Doesn't raise — caller can heartbeat into nowhere safely.
         path = tmp_path / "does-not-exist.json"
         cs.heartbeat_codex_session(path)
 
@@ -200,7 +166,6 @@ class TestHeartbeat:
         )
         cs.close_codex_session(path)
         cs.heartbeat_codex_session(path)
-        # Closed record stays closed; last_active unchanged.
         reloaded = cs.read_codex_session(path)
         assert reloaded.closed is True
 
@@ -221,7 +186,6 @@ class TestClose:
         assert reloaded.last_seen != ""
 
     def test_file_not_deleted_on_close(self, tmp_path):
-        # Codex feedback: keep file for post-mortem, don't unlink.
         s = cs.acquire_codex_session(
             project_id="proj-1", cwd="/tmp/run", parent_pid=1, pid=2,
             home=str(tmp_path),

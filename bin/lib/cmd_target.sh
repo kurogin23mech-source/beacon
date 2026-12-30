@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — target family (15 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_target_review_request() {
     ensure_project
@@ -67,11 +57,6 @@ cmd_target_attach_evidence() {
 
 cmd_target_attach_disposition() {
     ensure_project
-    # #551 SHOULD-1: the flag is --disposition (its value domain is
-    # done|superseded|blocks-attainment). --verdict is accepted as a migration alias
-    # so old scripts don't break, but its value domain differs from
-    # attach-review-evidence's --verdict (attained|partial|not-attained) — the two
-    # collided. commands.py steers a caller who mixes them up.
     local entry_id="" task="" disposition="" verdict_alias="" reason="" source=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -155,17 +140,12 @@ cmd_target_advance() {
 
 cmd_target_close() {
     ensure_project
-    # ms-146 e-5336: --field carries the 照合結果 (the check against the line drawn
-    # at the start) for a class that declares completion_check. The Python side
-    # accepts ONLY that one declared key and errors on anything else, so this is
-    # not a general field writer smuggled into the completion verb.
     local kind="" target_id="" reason="" fields="" acknowledge=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --class)  kind="${2:-}";   shift 2 ;;
             --field)  fields="${fields}${2:-}"$'\n'; shift 2 ;;
             --reason) reason="${2:-}"; shift 2 ;;
-            # ms-166 e-6893: close は終端遷移なので監査エントリが要る。
             --acknowledge) acknowledge="1"; shift ;;
             -?*)      _guard_positional "$1" "Usage: beacon target close --class <kind> <target-id> [--field <照合結果field>=<値>] (--reason <text> | --acknowledge)" ;;
             *)        target_id="$1";  shift ;;
@@ -241,16 +221,11 @@ cmd_target_work_item() {
             --class)  kind="${2:-}";   shift 2 ;;
             --desc)   desc="${2:-}";   shift 2 ;;
             --field)  fields="${fields}${2:-}"$'\n'; shift 2 ;;
-            # ms-166 e-6894: 旗が「コマンド行に現れた」ことを値とは別に記録する
-            # (値の有無から推論すると、環境に残った BEACON_REASON で list が
-            #  拒否される)。
             --reason) reason="${2:-}"; audit_given=1; shift 2 ;;
-            # ms-166 e-6893: done / cancel は終端遷移なので監査エントリが要る。
             --acknowledge) acknowledge="1"; audit_given=1; shift ;;
             --json)   json=1;          shift ;;
             -?*)      _guard_positional "$1" "Usage: beacon target work-item <add|done|cancel|list> --class <kind> <target-id> [--field key=value ...] [(--reason <text> | --acknowledge)] ..." ;;
-            *)        # ms-124 AX review: reject excess positional instead of
-                      # silently overwriting target-id / item-id.
+            *)
                       if [[ $_pos -eq 0 ]]; then target_id="$1";
                       elif [[ $_pos -eq 1 ]]; then item_id="$1";
                       else echo "Error: 余分な引数 '$1' (Usage: beacon target work-item <add|done|cancel|list> --class <kind> <target-id> [<item-id>])" >&2; exit 1; fi
@@ -267,8 +242,6 @@ cmd_target_work_item() {
 
 cmd_target_evidence() {
     ensure_project
-    # First token may be an action (add|list); default to add when the first
-    # token is a flag or a target-id (back-compat with the bare-add form).
     local action=""
     case "${1:-}" in add|list) action="$1"; shift ;; esac
     local kind="" target_id="" summary="" ev_for="" json=0 fields="" _pos=0
@@ -280,8 +253,7 @@ cmd_target_evidence() {
             --field)   fields="${fields}${2:-}"$'\n'; shift 2 ;;
             --json)    json=1;           shift ;;
             -?*)       _guard_positional "$1" "Usage: beacon target evidence <add|list> --class <kind> <target-id> [--summary <text>] [--for <item-id>] [--field key=value ...] [--json]" ;;
-            *)         # ms-124 AX review: reject excess positional instead of
-                       # last-wins silently mis-recording to another target.
+            *)
                        if [[ $_pos -eq 0 ]]; then target_id="$1";
                        else echo "Error: 余分な引数 '$1' (Usage: beacon target evidence <add|list> --class <kind> <target-id> ...)" >&2; exit 1; fi
                        _pos=$((_pos+1)); shift ;;
@@ -302,7 +274,7 @@ cmd_target_ball() {
             --class)  kind="${2:-}";   shift 2 ;;
             --reason) reason="${2:-}"; shift 2 ;;
             -?*)      _guard_positional "$1" "Usage: beacon target ball --class <kind> <target-id> <self|counterpart|none> [--reason <text>]" ;;
-            *)        # ms-124 AX review: reject excess positional.
+            *)
                       if [[ $_pos -eq 0 ]]; then target_id="$1";
                       elif [[ $_pos -eq 1 ]]; then ball="$1";
                       else echo "Error: 余分な引数 '$1' (Usage: beacon target ball --class <kind> <target-id> <self|counterpart|none>)" >&2; exit 1; fi
@@ -318,12 +290,10 @@ cmd_target_class_add() {
     ensure_project
     local kind="" label="" profession="" dtype="" id_prefix="" collection=""
     local fields="" req_fields="" phases="" term_phases="" stdin=0
-    # ms-146 e-5344: the child arms (WorkItem / Evidence) carry their own field
-    # declarations, so a data-defined class can name what its 業務 / 証跡 hold.
     local wi_fields="" req_wi_fields="" ev_fields="" req_ev_fields=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --kind|--class)   kind="${2:-}";       shift 2 ;;  # --class alias (target 側と語彙統一)
+            --kind|--class)   kind="${2:-}";       shift 2 ;;
             --label)          label="${2:-}";      shift 2 ;;
             --profession)     profession="${2:-}"; shift 2 ;;
             --type)           dtype="${2:-}";      shift 2 ;;
@@ -339,9 +309,7 @@ cmd_target_class_add() {
             --required-evidence-field)  req_ev_fields="${req_ev_fields}${2:-}"$'\n'; shift 2 ;;
             --stdin)          stdin=1;             shift ;;
             -?*)              _guard_positional "$1" "Usage: beacon target-class add --kind <k> --label <l> --profession <p> --type <single-shot|persistent> --id-prefix <pfx-> --collection <coll> [...]" ;;
-            *)                # ms-124 AX review: reject stray positional instead
-                              # of silently discarding it (a bare kind is a
-                              # common mistake for --kind).
+            *)
                               echo "Error: 余分な引数 '$1' — target-class add はフラグで指定します (--kind/--class <k> --label <l> ...)" >&2; exit 1 ;;
         esac
     done
@@ -363,9 +331,6 @@ cmd_target_class_update() {
     local kind=""
     local fields="" req_fields="" wi_fields="" req_wi_fields=""
     local ev_fields="" req_ev_fields="" ph_fields="" req_ph_fields=""
-    # Destructive intents are captured so the python layer can refuse them BY
-    # NAME with the reason (ms-146 e-5346) — an "unknown flag" error would leave
-    # the author unable to tell "missing" from "deliberately forbidden".
     local rm_fields="" rn_fields="" budget="" stall="" profession=""
     local completion=""
     while [[ $# -gt 0 ]]; do
@@ -419,9 +384,6 @@ cmd_target_class_list() {
     BEACON_JSON="$json" python3 "$COMMANDS_PY" target_class_list
 }
 
-# ms-150 (全 target 一律 adoptable): adopt a built-in / catalog target-class into
-# this project's adopted set. `<kind>` adopts one class; `--profession-defaults`
-# backfills this profession's built-in defaults (union) into a stale/legacy set.
 cmd_target_class_adopt() {
     ensure_project
     local kind="" defaults=0 json=0

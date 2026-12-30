@@ -1,12 +1,3 @@
-"""Codex exec-worker fallback (ms-93 / e-2519 AC 2).
-
-Pins option B: when the app-server (D) transport is unavailable but the bridge
-is armed, each DM spawns a one-shot ``codex exec`` worker whose reply is sent
-back. Because ``ExecWorkerClient`` is a drop-in for ``BridgeAppServerClient``,
-the same ``dispatch_kept_event`` seam (= AC 7) drives it end-to-end — so this
-also proves the fallback closes the idle→DM→autonomous-reply loop.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -64,11 +55,6 @@ def _evt(event_id="evt-1", sender="sv-peer", text="what's the status?"):
     }
 
 
-# ------------------------------------------------------------------ #
-# Argv + prompt shape
-# ------------------------------------------------------------------ #
-
-
 def test_build_exec_argv_is_json_output_last_message_conservative_sandbox():
     ew = _load_exec_worker_module()
     argv = ew.build_exec_argv(
@@ -80,12 +66,8 @@ def test_build_exec_argv_is_json_output_last_message_conservative_sandbox():
     assert argv[argv.index("--output-last-message") + 1] == "/tmp/out.txt"
     assert argv[argv.index("-s") + 1] == "read-only"
     assert "--skip-git-repo-check" in argv
-    # `codex exec` has NO -a/--ask-for-approval flag (it's already
-    # non-interactive); passing it makes the worker fail with
-    # "unexpected argument '-a'" (caught by a live daemon dogfood 2026-07-08).
     assert "-a" not in argv
     assert "--ask-for-approval" not in argv
-    # Prompt is the final positional argument.
     assert argv[-1] == "the prompt"
 
 
@@ -106,13 +88,7 @@ def test_build_prompt_embeds_message_and_sender():
     prompt = ew.build_exec_prompt(_evt(sender="sv-abc", text="ping"))
     assert "ping" in prompt
     assert "sv-abc" in prompt
-    # Instruction-first so the reply is sent verbatim without confirmation.
     assert "concisely" in prompt.lower()
-
-
-# ------------------------------------------------------------------ #
-# dispatch_dm_and_wait: spawn worker, read last message
-# ------------------------------------------------------------------ #
 
 
 def test_dispatch_reads_last_message_file_and_wraps_notifications():
@@ -120,7 +96,6 @@ def test_dispatch_reads_last_message_file_and_wraps_notifications():
     captured = {}
 
     def fake_run(argv, *, cwd, timeout_s):
-        # The worker writes its final message to the --output-last-message file.
         out_path = argv[argv.index("--output-last-message") + 1]
         Path(out_path).write_text("here is the status: all green", encoding="utf-8")
         captured["argv"] = argv
@@ -165,7 +140,6 @@ def test_dispatch_falls_back_to_stdout_when_no_output_file():
     ew = _load_exec_worker_module()
 
     def fake_run(argv, *, cwd, timeout_s):
-        # Worker succeeded but wrote nothing to the file; stdout carries text.
         class _Proc:
             returncode = 0
             stderr = ""
@@ -179,11 +153,6 @@ def test_dispatch_falls_back_to_stdout_when_no_output_file():
         rsp["_notifications"]
     )
     assert text == "reply via stdout"
-
-
-# ------------------------------------------------------------------ #
-# End-to-end via the shared dispatch seam (= B fallback closes the loop)
-# ------------------------------------------------------------------ #
 
 
 def test_exec_worker_closes_autonomous_loop_via_dispatch_seam():

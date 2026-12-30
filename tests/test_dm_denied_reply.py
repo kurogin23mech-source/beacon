@@ -1,34 +1,3 @@
-"""Denied notification reply chain (ms-70 / e-1717).
-
-When the receiver presses ``beacon dm respond deny <event_id>``, the
-sender AI on the other side of the bus is potentially blocked waiting
-on a bus event whose human gatekeeper has just said "no". Without a
-reply, that AI would either spin forever or rely on a side-channel
-heartbeat to give up. e-1717 closes the loop: the server endpoint
-emits a T5 (= AI autonomous, info-disclosure-forbidden, short-ping
-schema) envelope addressed back to the original sender_session_id so
-the sending AI can read the "denied by receiver" signal off the same
-bus it was listening on and abandon the action.
-
-The 4 ACs pinned here (per the e-1717 task brief):
-  (a) deny → reply event is appended to the bus_events collection,
-      addressed back to the original sender_session_id.
-  (b) reply.envelope.in_reply_to == original event_id (= chain anchor).
-  (c) reply.payload carries the structured "denied by receiver" signal
-      — kind="deny", status="denied_by_receiver" (the parse anchor),
-      and ack=<receiver email or sub>.
-  (d) approve → no reply event is appended (= normal bus delivery
-      resumes once the sidecar flips to approved; reply would be
-      pure noise).
-
-The endpoint state-machine is exercised through a small mirror of the
-production handler's decision tree (same pattern as
-tests/test_dm_respond_cli.py for e-1716) so the test does not need to
-spin up FastAPI / auth / project membership plumbing. The mirror is
-kept tight against the real endpoint — any divergence between the two
-shows up as a test failure on the next refactor of either side.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -38,22 +7,9 @@ import sys
 import pytest
 
 
-# ---------------------------------------------------------------------------
-# Path setup — mirror tests/test_dm_respond_cli.py so server/ and lib/ are
-# importable from the test process.
-# ---------------------------------------------------------------------------
-
 _REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, os.path.join(_REPO_ROOT, "server"))
 sys.path.insert(0, os.path.join(_REPO_ROOT, "lib"))
-
-
-# ---------------------------------------------------------------------------
-# Firestore fake (in-memory). Same shape as test_dm_respond_cli.py — kept
-# self-contained so parallel test execution is safe. Extends the e-1716
-# fake with a small ``add`` method on collections so append_bus_event
-# can write reply events into the in-memory bus_events subcollection.
-# ---------------------------------------------------------------------------
 
 
 class _FakeFirestoreClient:
@@ -117,9 +73,6 @@ class _FakeCollectionRef:
         )
 
     def add(self, data):
-        """Mirror of Firestore CollectionRef.add: assign auto-id, store, return
-        a (write_result, doc_ref) tuple where doc_ref.id is the assigned id.
-        """
         doc_id = self.client.next_auto_id()
         if self.parent is None:
             self.client.docs[(self.name, doc_id)] = dict(data)
@@ -240,41 +193,20 @@ def firestore_client(monkeypatch):
     monkeypatch.setitem(sys.modules, "google.cloud", fake_google_cloud)
     monkeypatch.setitem(sys.modules, "google.cloud.firestore", fake_firestore_module)
 
-    # ms-95 e-2438: use monkeypatch.delitem so the prior sys.modules
-    # ["firestore_client"] entry (with adjacent test modules' mocks) is restored
-    # after this fixture tears down. A raw pop here would leak the deletion
-    # across the test boundary; the next `import firestore_client` would re-load
-    # the real module, wiping the mocks → DefaultCredentialsError on CI for
-    # downstream tests (e.g. test_invitation_api, test_trash_sweep).
     if "firestore_client" in sys.modules:
         monkeypatch.delitem(sys.modules, "firestore_client")
     import firestore_client as fc
     monkeypatch.setattr(fc, "get_db", lambda: fake_db)
     yield fc
-    # No manual pop on teardown — monkeypatch.delitem auto-restores the prior
-    # firestore_client module reference and undoes the get_db setattr.
 
 
 @pytest.fixture
 def envelope_module():
-    """Import the envelope module under the same path setup as firestore_client.
-
-    The envelope module is independent of Firestore so no fake is required —
-    we just need it on sys.path with the secret env var set so issue_envelope
-    can sign envelopes deterministically across tests.
-    """
     os.environ.setdefault("BEACON_ENVELOPE_SECRET", "test-secret-e1717")
     sys.modules.pop("envelope", None)
     import envelope as env_mod
     yield env_mod
 
-
-# ---------------------------------------------------------------------------
-# Endpoint mirror: same shape as test_dm_respond_cli.py's _endpoint_decide,
-# extended with the e-1717 deny → reply-chain append. Kept close to the real
-# handler in server/app.py:respond_dm_approval — any drift here is the signal
-# to re-pin the production code path.
-# ---------------------------------------------------------------------------
 
 PID = "proj-x"
 EVT = "evt-original-aaa"
@@ -288,9 +220,6 @@ def _endpoint_decide(fc, env_mod, project_id: str, event_id: str, *,
                      decision: str,
                      caller_uid: str,
                      caller_email: str = "") -> dict:
-    """Mirror of POST /api/projects/{pid}/dm/approval/{event_id} with
-    the e-1717 denied-reply chain spliced in on the deny branch.
-    """
     norm = (decision or "").strip().lower()
     if norm not in ("approve", "deny"):
         raise RuntimeError(f"HTTP 400: invalid decision {decision!r}")
@@ -334,7 +263,6 @@ def _endpoint_decide(fc, env_mod, project_id: str, event_id: str, *,
         decision_at=now,
     )
 
-    # e-1717: deny → emit T5 reply addressed back to original sender_session_id.
     if norm == "deny":
         original_event = fc.get_bus_event(project_id, event_id)
         if original_event is not None:
@@ -382,14 +310,6 @@ def _endpoint_decide(fc, env_mod, project_id: str, event_id: str, *,
 def _seed_original_event(fc, *,
                          sender_session_id=SENDER_SESSION_ID,
                          project_id=PID) -> str:
-    """Insert an original bus_event the way post_bus_event would for a
-    pending DM-action envelope. Kept minimal: only the fields the deny-reply
-    chain reads (sender_session_id, envelope) are populated.
-
-    Returns the auto-assigned event_id so tests can seed the matching
-    sidecar row under the same id (= what production does: the sidecar
-    is keyed by event_id from append_bus_event's return value).
-    """
     return fc.append_bus_event(project_id, {
         "channel": "dm",
         "sender_session_id": sender_session_id,
@@ -413,7 +333,6 @@ def _seed_original_event(fc, *,
 
 def _seed_pending(fc, *, event_id=EVT, receiver=USER_RECEIVER,
                   sender=USER_SENDER, project_id=PID):
-    """Insert a pending sidecar row exactly the way dm_gate dispatcher would."""
     return fc.put_bus_event_approval(
         project_id, event_id,
         approval_status="pending",
@@ -422,15 +341,8 @@ def _seed_pending(fc, *, event_id=EVT, receiver=USER_RECEIVER,
     )
 
 
-# ---------------------------------------------------------------------------
-# Helper: list bus_events for the project from the in-memory fake.
-# ---------------------------------------------------------------------------
-
 def _list_bus_events(fc, project_id: str) -> list[dict]:
     rows = []
-    # COLLECTION resolves to "projects" in prod, "projects-dev" otherwise.
-    # We don't pin which one — accept either since the env-dependent value
-    # leaks through firestore_client at import time.
     for key, data in fc.get_db().subdocs.items():
         if (key[0] in ("projects", "projects-dev")
                 and key[1] == project_id
@@ -439,18 +351,13 @@ def _list_bus_events(fc, project_id: str) -> list[dict]:
     return rows
 
 
-# ===========================================================================
-# AC (a): deny → exactly one reply event appended addressed back to the
-# original sender_session_id.
-# ===========================================================================
-
 def test_deny_appends_reply_addressed_to_sender_session(
         firestore_client, envelope_module):
     original_event_id = _seed_original_event(firestore_client)
     _seed_pending(firestore_client, event_id=original_event_id)
 
     before = _list_bus_events(firestore_client, PID)
-    assert len(before) == 1  # only the original
+    assert len(before) == 1
 
     _endpoint_decide(
         firestore_client, envelope_module, PID, original_event_id,
@@ -463,23 +370,12 @@ def test_deny_appends_reply_addressed_to_sender_session(
     assert len(after) == 2, (
         f"expected 1 original + 1 deny-reply, got {len(after)} rows"
     )
-    # Identify the reply by event_id != original.
     replies = [r for r in after if r["event_id"] != original_event_id]
     assert len(replies) == 1
     reply = replies[0]
-    # The reply is routed back to the original sender's session via
-    # payload.recipient_session_id (= bus convention, see app.py:3958-4002
-    # for the receive-side router that reads this field).
     assert reply["payload"]["recipient_session_id"] == SENDER_SESSION_ID
-    # Channel must be "dm" so the original sender's bus listener — which
-    # subscribes to ["dm", "operation-trigger"] — actually sees the reply.
     assert reply["channel"] == "dm"
 
-
-# ===========================================================================
-# AC (b): reply envelope.in_reply_to == original event_id (chain anchor),
-# and the payload also surfaces in_reply_to as a parse-cheap signal.
-# ===========================================================================
 
 def test_deny_reply_in_reply_to_matches_original(
         firestore_client, envelope_module):
@@ -499,25 +395,12 @@ def test_deny_reply_in_reply_to_matches_original(
     ]
     assert len(replies) == 1
     reply = replies[0]
-    # Envelope-level chain anchor — what the 9-step verify pipeline reads
-    # on the sender's side to traverse the reply chain back to the
-    # original envelope. This is the structural realization of "this
-    # reply belongs to that envelope".
     assert reply["envelope"]["in_reply_to"] == original_event_id
-    # Payload-level mirror so receivers who don't unpack the envelope
-    # still see the chain key on the cheap path.
     assert reply["payload"]["in_reply_to"] == original_event_id
-    # T5 floor per AC 3: server-issued, info-disclosure-forbidden, no
-    # actions, no scope.
     assert reply["envelope"]["tier"] == "T5"
     assert reply["envelope"]["actions_authorized"] == []
     assert reply["envelope"]["scope"] is None
 
-
-# ===========================================================================
-# AC (c): payload carries the structured "denied by receiver" signal —
-# kind / status (the parse anchor) / ack with the receiver email.
-# ===========================================================================
 
 def test_deny_reply_payload_carries_denied_by_receiver_signal(
         firestore_client, envelope_module):
@@ -537,22 +420,13 @@ def test_deny_reply_payload_carries_denied_by_receiver_signal(
     ]
     assert len(replies) == 1
     payload = replies[0]["payload"]
-    # Structural "denied by receiver" — kept in ping-shape fields because
-    # T5 forbids free-text values. status is the canonical parse anchor:
-    # the substring "denied" + "receiver" both appear in it.
     assert payload["kind"] == "deny"
     assert payload["status"] == "denied_by_receiver"
     assert "denied" in payload["status"]
     assert "receiver" in payload["status"]
-    # Receiver email/ack (caps at 32 chars per T5 short-ping schema).
     assert payload["ack"] == RECEIVER_EMAIL
     assert len(payload["ack"]) <= 32
 
-
-# ===========================================================================
-# AC (d): approve → no reply event is appended (= normal delivery resumes
-# once the sidecar flips to approved; reply would be pure noise).
-# ===========================================================================
 
 def test_approve_does_not_append_reply(firestore_client, envelope_module):
     original_event_id = _seed_original_event(firestore_client)
@@ -575,16 +449,8 @@ def test_approve_does_not_append_reply(firestore_client, envelope_module):
     )
 
 
-# ===========================================================================
-# Defensive: when the original bus_event cannot be found (= shouldn't
-# happen but is theoretically possible if the bus collection was pruned),
-# the deny decision must still succeed — the sidecar is the source of
-# truth, the reply is best-effort downstream notification.
-# ===========================================================================
-
 def test_deny_succeeds_when_original_event_missing(
         firestore_client, envelope_module):
-    # Sidecar exists but no matching bus_event (= bus collection pruned).
     _seed_pending(firestore_client, event_id=EVT)
 
     row = _endpoint_decide(
@@ -594,11 +460,8 @@ def test_deny_succeeds_when_original_event_missing(
         caller_email=RECEIVER_EMAIL,
     )
 
-    # The deny still lands in the sidecar — that's the durable state.
     assert row["approval_status"] == "denied"
     assert row["decision_by"] == USER_RECEIVER
 
-    # No reply was appended (= original event missing); the sidecar is
-    # what callers trust.
     replies = _list_bus_events(firestore_client, PID)
     assert replies == []

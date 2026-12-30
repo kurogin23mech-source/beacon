@@ -1,33 +1,3 @@
-"""Tests for the Python tool-record hook (``beacon_cli.hooks.save_hook``).
-
-This is the ``beacon-hook-save`` console script — the leg
-``commands._resolve_hook_command`` prefers FIRST when it writes
-``settings.json``, so on pipx / wheel / Windows installs it is the hook that
-actually runs.
-
-WHAT CHANGED, and why this file was rewritten (ms-180)
-------------------------------------------------------
-This module used to be an independent translation of the old bash hook, with its
-own ``_MONITORED_SOURCES`` table naming two Google-Drive servers and a
-``_SKIP_OPERATION_PREFIXES`` read/write filter. The previous version of this file
-pinned exactly those internals (``_source_for``, ``_is_write_operation``, "skips
-unmonitored tool", "skips read operations").
-
-ms-180 removed that hand-written table: which tools get recorded, and where, is
-now a DECLARATION in the tool ledger (``.beacon/tools.json``), consulted once in
-``lib/tool_record_hook.handle``. So those old tests were pinning the behaviour
-the milestone exists to delete — they are not regressions to preserve, and the
-previous file is kept at ``.trash/test_save_hook_py.py.pre-ms180`` for reference.
-
-ms-180 ALSO only rewrote the bash leg at first, leaving this one on the old
-table — so on the preferred install path the ledger did nothing and nothing said
-so. An independent philosophy review of PR #802 found that. The tests below are
-therefore mostly about PARITY and DELEGATION: this leg must reach the same
-decision as the bash leg, because there is one definition and two wrappers.
-Per-leg behavioural duplicates are in
-``tests/test_tool_record_hook_parity_ms180.py``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -41,8 +11,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_REPO_ROOT / "lib"))
 
-from beacon_cli.hooks import save_hook  # noqa: E402
-import tool_ledger as tl                # noqa: E402
+from beacon_cli.hooks import save_hook
+import tool_ledger as tl
 
 BASH_LEG = _REPO_ROOT / "bin" / "beacon-save-hook.sh"
 
@@ -90,17 +60,11 @@ def _entries(root: Path) -> list:
         encoding="utf-8"))["milestones"][0]["entries"]
 
 
-# ---------------------------------------------------------------------------
-# The hand-written table is gone (= what the old tests pinned).
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("removed", ["_MONITORED_SOURCES", "_source_for",
                                       "_is_write_operation",
                                       "_SKIP_OPERATION_PREFIXES",
                                       "_active_milestone_id"])
 def test_the_hand_written_filter_is_gone(removed):
-    """These were the old per-tool policy. Keeping any of them would mean the
-    policy still lives in code rather than in the ledger (SPEC 方針3)."""
     assert not hasattr(save_hook, removed), (
         f"{removed} is back; the record decision belongs to the ledger")
 
@@ -111,10 +75,6 @@ def test_the_module_delegates_to_the_shared_decision():
         encoding="utf-8")
     assert "tool_record_hook" in source
 
-
-# ---------------------------------------------------------------------------
-# Parity with the bash leg — the property the philosophy review found broken.
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("leg", ["python", "bash"])
 def test_a_declared_record_sink_records_on_either_leg(beacon_project, leg):
@@ -138,9 +98,6 @@ def test_an_undeclared_tool_records_nothing_on_either_leg(beacon_project, leg):
 
 
 def test_a_non_mcp_tool_records_when_the_ledger_says_so(beacon_project):
-    """The old filter dropped everything that was not an MCP call. The ledger
-    accepts any 道具, so a declared non-MCP tool must record — this is also why
-    the install matcher is "*" rather than "mcp__"."""
     _declare(beacon_project, tl.build_record(
         "Bash", purpose="デプロイを打つ", effect=tl.EFFECT_STATE_CHANGE,
         recorder=tl.RECORDER_SAVE))
@@ -151,9 +108,6 @@ def test_a_non_mcp_tool_records_when_the_ledger_says_so(beacon_project):
 
 
 def test_a_read_operation_records_when_the_ledger_says_so(beacon_project):
-    """The old filter hardcoded read/get/list/search as never-record. That is now
-    a per-tool DECLARATION: reading a customer's mail is evidence, grepping code
-    is not (SPEC 方針3)."""
     _declare(beacon_project, tl.build_record(
         "mcp__gmail__search_emails", purpose="顧客のメールを確認する",
         effect=tl.EFFECT_READ_ONLY, recorder=tl.RECORDER_EVIDENCE))
@@ -162,10 +116,6 @@ def test_a_read_operation_records_when_the_ledger_says_so(beacon_project):
                                     {"query": "A社"})) == 0
     assert len(_entries(beacon_project)) == 1
 
-
-# ---------------------------------------------------------------------------
-# Fail-safe contract (unchanged from the old file's intent).
-# ---------------------------------------------------------------------------
 
 def test_main_returns_zero_outside_a_beacon_project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -184,7 +134,6 @@ def test_the_python_leg_exits_cleanly_on_malformed_input(tmp_path, body):
 
 
 def test_the_python_leg_is_silent_on_stdout(beacon_project):
-    """A recording hook must inject nothing into the model's context."""
     import os
     _declare(beacon_project, tl.build_record(
         "mcp__gmail__send_email", purpose="送る", effect=tl.EFFECT_OUTWARD,

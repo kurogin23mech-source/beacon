@@ -1,35 +1,17 @@
-"""Tests for the unified retro / retrospect query base (ms-79 / e-1836).
-
-Verifies:
-  - Backwards compat: a plain call with no extensions returns the same
-    shape as lib/search.search_project (single source of truth holds).
-  - Extension flags: include_bus_dm / include_session_logs / include_trek
-    each merge their respective entity rows into the result set.
-  - Source / actor / claimant filters: post-filter behavior on result
-    rows, with meta.source / meta.actor / claim_holder fallback rules.
-  - Source facet: counts by human / auto-op / dm / trek / session_log.
-"""
-
 from __future__ import annotations
 
 import os
 import sys
 import pytest
 
-# Make lib/ importable the same way the CLI does.
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-import retro_query  # noqa: E402
+import retro_query
 
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 def _project_with_one_human_one_autop_commit() -> dict:
-    """Two commits on ms-1: one human, one auto-op (= envelope context)."""
     return {
         "milestones": [
             {
@@ -48,7 +30,6 @@ def _project_with_one_human_one_autop_commit() -> dict:
                             "hash": "abc1234",
                             "message": "human commit",
                             "actor": {"machine": "mac.local", "agent": "claude-mac"},
-                            # no source → defaults to "human"
                         },
                     },
                     {
@@ -73,16 +54,10 @@ def _project_with_one_human_one_autop_commit() -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Backwards compat
-# ---------------------------------------------------------------------------
-
 def test_backcompat_empty_filters_returns_search_shape():
     project = _project_with_one_human_one_autop_commit()
     result = retro_query.retro_query(project)
-    # Standard shape from search.search_project
     assert set(result.keys()) >= {"results", "total", "limit", "offset", "facets"}
-    # Both commits should appear
     ids = {r["id"] for r in result["results"]}
     assert {"e-100", "e-101"}.issubset(ids)
 
@@ -94,10 +69,6 @@ def test_facets_include_source():
     assert src_facet.get("human") == 1
     assert src_facet.get("auto-op") == 1
 
-
-# ---------------------------------------------------------------------------
-# Source / actor / claimant filters (UC10-F2 / F3)
-# ---------------------------------------------------------------------------
 
 def test_filter_source_human_only():
     project = _project_with_one_human_one_autop_commit()
@@ -155,13 +126,8 @@ def test_filter_claimant_via_ms_claim_holder():
     }
     result = retro_query.retro_query(project, claimant="alice")
     ids = {r["id"] for r in result["results"]}
-    # Both the ms itself and its entry should be reachable via claimant.
     assert "e-1" in ids
 
-
-# ---------------------------------------------------------------------------
-# Extension entity merge (UC10-F1 / F4)
-# ---------------------------------------------------------------------------
 
 def test_include_session_logs_merges_fork_sessions():
     project = _project_with_one_human_one_autop_commit()
@@ -180,22 +146,17 @@ def test_include_session_logs_merges_fork_sessions():
     )
     types = {r["entity_type"] for r in result["results"]}
     assert "session_log" in types
-    # marker for "fork 由来" / Skill output
     fork_rows = [r for r in result["results"] if r["entity_type"] == "session_log"]
     assert fork_rows[0]["from_fork"] is True
 
 
 def test_session_log_surfaces_worked_target_stamp():
-    """ms-164 e-5942 (read-side): the renderer reads the worked-Target stamp the
-    write side actually persists (target_ids / target_id / target_source), not the
-    phantom ms_id / fork_parent_session_id the original e-1835 renderer read."""
     project = _project_with_one_human_one_autop_commit()
     session_logs = [
         {
             "session_id": "sv-fork-1",
             "summary": "Fork session advanced ms-1 and ms-2",
             "created_at": "2026-06-15T12:00:00Z",
-            # what session_log.aggregate_session actually writes:
             "target_ids": ["ms-1", "ms-2"],
             "target_id": "ms-1",
             "target_source": "fork",
@@ -205,16 +166,12 @@ def test_session_log_surfaces_worked_target_stamp():
         project, include_session_logs=True, session_logs=session_logs,
     )
     row = next(r for r in result["results"] if r["entity_type"] == "session_log")
-    # multi-attribution surfaced; single ms_id back-compat = first worked target
     assert row["target_ids"] == ["ms-1", "ms-2"]
     assert row["ms_id"] == "ms-1"
-    # target_source == "fork" drives the fork marker (no fork_parent_session_id)
     assert row["from_fork"] is True
 
 
 def test_session_log_legacy_fields_still_attribute():
-    """Back-compat: a pre-stamp cached row carrying only the legacy ms_id /
-    fork_parent_session_id still attributes and flags fork."""
     project = {"milestones": [], "operations": []}
     session_logs = [
         {
@@ -235,8 +192,6 @@ def test_session_log_legacy_fields_still_attribute():
 
 
 def test_session_log_scoped_to_target_by_ms_filter():
-    """ms-164 e-5942 (AC1): a per-Target retrospect (ms=<id>) keeps only the
-    session logs attributed to that Target — no cross-Target leak."""
     project = _project_with_one_human_one_autop_commit()
     session_logs = [
         {"session_id": "sv-a", "summary": "worked ms-1", "created_at": "2026-06-15",
@@ -252,14 +207,6 @@ def test_session_log_scoped_to_target_by_ms_filter():
 
 
 def test_session_log_legacy_only_row_survives_ms_scope_filter():
-    """ms-164 e-5942 (independent-review PR#716): a legacy row carrying ONLY the
-    old ms_id (no target_ids) must still survive an ms=<id> scoped retrospect.
-
-    The per-target filter (step 4b) runs on the RENDERED result list, so
-    ``_render_session_log`` has already promoted ms_id → target_ids before the
-    filter reads it. This encodes that ordering as a contract (both AX and
-    maintainability judges mis-read it as a raw pre-render read that would
-    silently drop legacy rows — this test refutes that and locks the truth)."""
     project = {"milestones": [{"id": "ms-9", "title": "T",
                                "status": "in_progress", "entries": []}],
                "operations": []}
@@ -270,7 +217,6 @@ def test_session_log_legacy_only_row_survives_ms_scope_filter():
     )
     assert [r["id"] for r in kept["results"]
             if r["entity_type"] == "session_log"] == ["sv-legacy"]
-    # and a non-matching legacy row is correctly excluded (no cross-Target leak)
     dropped = retro_query.retro_query(
         project, ms="ms-OTHER", include_session_logs=True, session_logs=legacy,
     )
@@ -279,10 +225,6 @@ def test_session_log_legacy_only_row_survives_ms_scope_filter():
 
 
 def test_session_log_scoped_to_target_by_op_filter():
-    """ms-164 e-5942 (independent-review PR#716): the per-target filter is
-    class-generic — an op=<id> scope keeps only session logs attributed to that
-    Operation target, symmetric with the ms= path (the op leg of
-    ``target_scope = ms or op``)."""
     project = {"milestones": [], "operations": [
         {"id": "op-1", "title": "Health watch", "status": "open", "entries": []}]}
     session_logs = [
@@ -340,10 +282,6 @@ def test_include_trek_merges_trek_summaries():
     assert trek_rows[0]["from_trek"] is True
 
 
-# ---------------------------------------------------------------------------
-# Source label resolution
-# ---------------------------------------------------------------------------
-
 def test_session_log_classified_as_session_log_source():
     project = {"milestones": [], "operations": []}
     session_logs = [{"session_id": "s-1", "summary": "x", "created_at": "2026-06-15"}]
@@ -366,7 +304,6 @@ def test_dm_classified_as_dm_source():
 
 
 def test_pagination_after_post_filter():
-    """Post-filters then standard pagination — total should reflect filter."""
     project = _project_with_one_human_one_autop_commit()
     result = retro_query.retro_query(project, source=["human"], limit=10)
     assert result["total"] == 1

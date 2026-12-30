@@ -1,20 +1,7 @@
-"""e-5012: the Capability × profession coverage matrix, CI-enforced (green side).
-
-Runs every GREEN abstraction-consuming capability against dev, sales, AND the
-synthetic profession, and asserts each surfaces that profession's Target and work
-item. A NEW shared capability added to ``GREEN_PROBES`` that does not light up the
-synthetic profession fails here — the positive forcing function that keeps
-"declare a manifest ⇒ every shared capability lights up" true (ms-142 の芯).
-
-RED debt is NOT tracked here (leader 裁定 (A)): a capability that misses a new
-profession lives in the ledger ratchets, and ``test_matrix_ratchet_reconcile.py``
-(e-5013) pins matrix ↔ ratchet consistency.
-"""
 from __future__ import annotations
 
-# sys.path (lib / tests) is centralized in tests/conftest.py (ms-142 e-5144).
-import pytest  # noqa: E402
-from capability_profession_matrix import PROFESSIONS, GREEN_PROBES  # noqa: E402
+import pytest
+from capability_profession_matrix import PROFESSIONS, GREEN_PROBES
 
 
 def _cases():
@@ -39,8 +26,5 @@ def test_green_cell_lights_up(prof, cap, probe, spec):
 
 
 def test_matrix_covers_the_synthetic_profession():
-    # The whole point: the synthetic profession (arms unlike dev/sales) is one of
-    # the columns, so every GREEN capability is proven declaration-driven, not
-    # dev-shaped.
     assert "compliance" in PROFESSIONS
     assert GREEN_PROBES, "the matrix must probe at least one shared capability"

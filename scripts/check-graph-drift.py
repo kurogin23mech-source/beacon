@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""check-graph-drift.py — コード理解グラフの 0-drift 検証 (ms-156 e-5540)
-
-``check-map-drift.py`` が surface (CLI/API/Skill) を「実在 vs 地図」で突くのと同じ
-機械照合を、**module node と import 由来の ``depends-on`` 辺** に一般化する。
-グラフ (Beacon table-doc 2枚) が現在ソースからズレていれば書き漏れ / 幽霊を出す。
-
-真値 = REPO 配下のソース (lib/*.py・server/*.py・channel/*.mjs)。照合対象の grafo は
-生きた Beacon の table-doc (既定) か、``--nodes/--edges`` で渡すローカルの table-doc
-ファイル (hermetic / CI 用)。
-
-使い方:
-  python3 scripts/check-graph-drift.py                 # 生きた doc を照合
-  python3 scripts/check-graph-drift.py --nodes-file n.md --edges-file e.md   # ファイルを照合
-  python3 scripts/check-graph-drift.py --json          # 機械可読
-exit 0 = drift 無し / 1 = drift 有り / 2 = fatal / 3 = skip (beacon 本体でない)
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -28,23 +11,20 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 
-import code_graph  # noqa: E402
-import code_graph_derive as derive  # noqa: E402
-import code_graph_store  # noqa: E402
-import table_doc  # noqa: E402
+import code_graph
+import code_graph_derive as derive
+import code_graph_store
+import table_doc
 
 SKIP_EXIT = 3
 
 
 def _is_beacon_source_project(repo: str) -> bool:
-    """REPO が beacon 本体か (照合の真値源が在るか) を軽く判定する。"""
     return (os.path.isfile(os.path.join(repo, "lib", "commands.py"))
             and os.path.isdir(os.path.join(repo, "lib"))
             and bool(globmod.glob(os.path.join(repo, "server", "*.py"))))
 
 
-# PR #675 親レビュー #4: fatal (cloud/取得失敗) は exit 2 で drift (exit 1) と区別する。
-# 同 exit だと AI が「drift だから再 seed」と誤リトライループに入る。
 FATAL_EXIT = 2
 
 
@@ -97,7 +77,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Check the code-graph for drift vs source.")
     ap.add_argument("--nodes-file", metavar="PATH", help="nodes table-doc ファイルを照合")
     ap.add_argument("--edges-file", metavar="PATH", help="edges table-doc ファイルを照合")
-    # 既定 None にして「片方だけ指定 = 別 doc の nodes/edges を混ぜる」穴を検知可能にする。
     ap.add_argument("--nodes-doc", default=None, help="nodes の doc id (live)")
     ap.add_argument("--edges-doc", default=None, help="edges の doc id (live)")
     ap.add_argument("--json", action="store_true")
@@ -108,8 +87,6 @@ def main() -> int:
         print(json.dumps({"skipped": True}) if args.json else msg)
         return SKIP_EXIT
 
-    # PR #675 AX-2 + 親レビュー #3: file も doc も必ずペア (片方だけは別ソースの混在 /
-    # silent フォールバックを生むので拒否)。
     if bool(args.nodes_file) != bool(args.edges_file):
         ap.error("--nodes-file と --edges-file はペアで指定してください (片方だけは不可)")
     if bool(args.nodes_doc) != bool(args.edges_doc):
@@ -122,7 +99,7 @@ def main() -> int:
         else:
             nodes_doc = args.nodes_doc or code_graph_store.NODES_DOC_ID
             edges_doc = args.edges_doc or code_graph_store.EDGES_DOC_ID
-            node_content = _beacon_doc_show(nodes_doc)  # 取得失敗は exit 2
+            node_content = _beacon_doc_show(nodes_doc)
             edge_content = _beacon_doc_show(edges_doc)
     except OSError as exc:
         sys.stderr.write(f"fatal: ファイル読み込みに失敗: {exc}\n")

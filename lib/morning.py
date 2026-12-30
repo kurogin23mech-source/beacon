@@ -1,25 +1,3 @@
-"""Morning briefing aggregator (ms-55 e-1650).
-
-The output surface of the ms-55 両輪 design. After a night of
-autonomous execution, the user opens `beacon morning` and sees a
-4-category summary:
-
-  ✓ 完了 (Completed):   work that ran end-to-end without halting
-  ⚠ 停止 (Halted):      stop signals raised + rollback status
-  ✗ skip (Skipped):     work auto-deferred because a dependency halted
-  ⏱ 介入要望 (Needs hand): everything else needing the human's eyes
-                          (= STUCK timeouts, expired credentials, etc.)
-
-This module is pure aggregation. It takes a list of events (= bus
-events on the relevant channels — `stop-signal`, `claim-signal` — plus
-any synthetic records the CLI cares to add) and a window
-(`since` / `until` datetimes) and produces a structured digest.
-
-The CLI in lib/commands.py wraps this with the I/O — reading events
-from the bus, projecting them into the structured input format, and
-formatting the output for terminal vs JSON consumption.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -30,14 +8,10 @@ import stop_signal as _stop
 import claims as _claims
 
 
-# ---------------------------------------------------------------------------
-# Bucket constants
-# ---------------------------------------------------------------------------
-
-BUCKET_COMPLETED = "completed"      # ✓
-BUCKET_HALTED = "halted"            # ⚠
-BUCKET_SKIPPED = "skipped"          # ✗
-BUCKET_NEEDS_ATTENTION = "needs_attention"  # ⏱
+BUCKET_COMPLETED = "completed"
+BUCKET_HALTED = "halted"
+BUCKET_SKIPPED = "skipped"
+BUCKET_NEEDS_ATTENTION = "needs_attention"
 
 BUCKETS = (
     BUCKET_COMPLETED,
@@ -47,23 +21,8 @@ BUCKETS = (
 )
 
 
-# ---------------------------------------------------------------------------
-# Briefing record types
-# ---------------------------------------------------------------------------
-
 @dataclass
 class BriefingEntry:
-    """One row in the morning briefing.
-
-    Fields:
-      bucket: one of BUCKETS.
-      title: short summary shown in the digest.
-      detail: optional extended text (= reason, target ref, ...).
-      at: ISO8601 timestamp of when this happened.
-      source: short tag for traceability (e.g. "stop-signal",
-        "claim-release", "stuck-detector").
-      ref: optional reference id (event_id / claim_id / commit_hash).
-    """
     bucket: str
     title: str
     detail: str = ""
@@ -74,11 +33,6 @@ class BriefingEntry:
 
 @dataclass
 class Briefing:
-    """Structured output of build_briefing.
-
-    Counters per bucket let consumers render headlines without
-    re-scanning the entries list.
-    """
     since: str = ""
     until: str = ""
     entries: list[BriefingEntry] = field(default_factory=list)
@@ -87,10 +41,6 @@ class Briefing:
     def by_bucket(self, bucket: str) -> list[BriefingEntry]:
         return [e for e in self.entries if e.bucket == bucket]
 
-
-# ---------------------------------------------------------------------------
-# Time helpers
-# ---------------------------------------------------------------------------
 
 def _parse_iso(ts: str) -> Optional[datetime]:
     if not ts:
@@ -119,10 +69,6 @@ def _in_window(ts: str, *, since: Optional[datetime],
     return True
 
 
-# ---------------------------------------------------------------------------
-# Aggregator
-# ---------------------------------------------------------------------------
-
 def build_briefing(
     events: list[dict],
     *,
@@ -130,28 +76,6 @@ def build_briefing(
     until: Optional[datetime] = None,
     extra_entries: Optional[list[BriefingEntry]] = None,
 ) -> Briefing:
-    """Reduce a bus event stream + extra synthetic records into a
-    bucketed briefing.
-
-    Args:
-      events: bus events. Stop / resume on `stop-signal` and
-        claim/response/release on `claim-signal` are recognized;
-        other channels are ignored. Each event must have `channel`,
-        `payload`, and `created_at`.
-      since / until: optional window. Events outside are dropped.
-      extra_entries: synthetic records the caller wants in the digest
-        without inventing fake bus events (e.g. commit summaries
-        pulled from `git log`).
-
-    Returns a Briefing with the entries sorted ascending by `at`.
-
-    Bucketing rules:
-      * stop signal with reason_kind="stuck" → 介入要望
-      * other stop signals → 停止
-      * claim_release with outcome="completed" → 完了
-      * claim_release with outcome="abandoned" → skip
-      * extra_entries are inserted verbatim with their declared bucket
-    """
     entries: list[BriefingEntry] = []
 
     for ev in events or []:
@@ -189,8 +113,6 @@ def build_briefing(
                     ref=stop.get("event_id") or "",
                 ))
                 continue
-            # resume on stop-signal channel is informational only;
-            # don't surface in the briefing.
             continue
 
         if channel == _claims.CLAIM_CHANNEL:
@@ -214,8 +136,6 @@ def build_briefing(
                     ref=release.get("event_id") or "",
                 ))
                 continue
-            # claim / claim_response are intermediate state, not part
-            # of the morning surface.
             continue
 
     if extra_entries:
@@ -242,10 +162,6 @@ def build_briefing(
     )
 
 
-# ---------------------------------------------------------------------------
-# Rendering
-# ---------------------------------------------------------------------------
-
 _BUCKET_LABELS = {
     BUCKET_COMPLETED: ("✓ 完了 (Completed)", "✓"),
     BUCKET_HALTED: ("⚠ 停止 (Halted)", "⚠"),
@@ -255,12 +171,6 @@ _BUCKET_LABELS = {
 
 
 def render_briefing(briefing: Briefing) -> str:
-    """Format a Briefing for terminal display.
-
-    Order is fixed: 完了 → 停止 → skip → 介入要望. Empty buckets are
-    still shown with a "(none)" placeholder so the operator knows the
-    aggregator looked at it.
-    """
     lines: list[str] = []
     lines.append("Beacon morning briefing")
     if briefing.since or briefing.until:

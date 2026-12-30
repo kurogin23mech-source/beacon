@@ -1,17 +1,3 @@
-"""Logic tests for server/dynamodb_client.py Phase 2 (e-1544).
-
-Covers the 9 functions ported in Phase 2:
-- list_retros / get_retro / save_retro
-- list_documents / get_document / save_document
-- list_document_revisions / get_document_revision
-- delete_document (soft) / sweep_trashed_documents (hard + cascade)
-
-Uses moto's mock_aws to run the real boto3 code paths against an
-in-memory DynamoDB so schema choices (PK=project_id, SK=doc_id /
-revision_id="{doc_id}#{rev:06d}") are exercised end-to-end, not just
-syntax-checked.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -25,11 +11,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 @pytest.fixture
 def db(monkeypatch):
-    """Boot a moto-backed DynamoDB and return the freshly-imported client.
-
-    The module is reimported per test so the lazy ``_RESOURCE`` cache
-    does not leak between tests (different mock_aws contexts).
-    """
     monkeypatch.setenv("BEACON_STORE_BACKEND", "dynamodb")
     monkeypatch.setenv("BEACON_ENV", "dev")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
@@ -109,13 +90,12 @@ def test_list_documents_excludes_soft_deleted(db):
 
 
 def test_revisions_pushed_on_overwrite_and_isolated_per_doc(db):
-    # Doc A: 3 saves -> 2 revisions (v1, v2) stored, v3 is current
     db.save_document(PID, "doc-a", "Doc A", "body 1")
     db.save_document(PID, "doc-a", "Doc A v2", "body 2", updated_by="bob")
     db.save_document(PID, "doc-a", "Doc A v3", "body 3", updated_by="carol")
 
     revs = db.list_document_revisions(PID, "doc-a")
-    assert [r["rev"] for r in revs] == [2, 1]  # DESC
+    assert [r["rev"] for r in revs] == [2, 1]
 
     rev1 = db.get_document_revision(PID, "doc-a", 1)
     assert rev1["title"] == "Doc A"
@@ -125,7 +105,6 @@ def test_revisions_pushed_on_overwrite_and_isolated_per_doc(db):
     assert rev2["content"] == "body 2"
     assert db.get_document_revision(PID, "doc-a", 99) is None
 
-    # Doc B revisions must not bleed into Doc A
     db.save_document(PID, "doc-b", "Doc B", "x")
     db.save_document(PID, "doc-b", "Doc B v2", "y")
     assert len(db.list_document_revisions(PID, "doc-b")) == 1
@@ -134,7 +113,6 @@ def test_revisions_pushed_on_overwrite_and_isolated_per_doc(db):
 
 def test_delete_document_clears_restore_stamps_and_records_reason(db):
     db.save_document(PID, "doc-a", "Doc A", "body")
-    # Simulate a prior restore
     db._table("documents").update_item(
         Key={"project_id": PID, "doc_id": "doc-a"},
         UpdateExpression="SET restored_at = :r, restored_by = :rb, restore_reason = :rr",
@@ -164,10 +142,9 @@ def test_delete_document_missing_returns_false(db):
 
 def test_sweep_trashed_documents_respects_cutoff_and_cascades_revisions(db):
     db.save_document(PID, "doc-a", "Doc A", "body 1")
-    db.save_document(PID, "doc-a", "Doc A v2", "body 2")  # produces 1 revision
+    db.save_document(PID, "doc-a", "Doc A v2", "body 2")
     db.delete_document(PID, "doc-a")
 
-    # Backdate deleted_at past the 30d cutoff
     old = (datetime.datetime.now() - datetime.timedelta(days=40)).isoformat()
     db._table("documents").update_item(
         Key={"project_id": PID, "doc_id": "doc-a"},
@@ -175,11 +152,9 @@ def test_sweep_trashed_documents_respects_cutoff_and_cascades_revisions(db):
         ExpressionAttributeValues={":d": old},
     )
 
-    # dry_run identifies but does not delete
     assert db.sweep_trashed_documents(PID, days=30, dry_run=True) == ["doc-a"]
     assert db.get_document(PID, "doc-a") is not None
 
-    # Real sweep: doc removed and revisions cascaded
     assert db.sweep_trashed_documents(PID, days=30, dry_run=False) == ["doc-a"]
     assert db.get_document(PID, "doc-a") is None
     assert db.list_document_revisions(PID, "doc-a") == []
@@ -188,7 +163,6 @@ def test_sweep_trashed_documents_respects_cutoff_and_cascades_revisions(db):
 def test_sweep_skips_recent_deletions(db):
     db.save_document(PID, "doc-a", "Doc A", "body")
     db.delete_document(PID, "doc-a")
-    # deleted_at is "now", well inside the 30d window
     assert db.sweep_trashed_documents(PID, days=30, dry_run=True) == []
 
 

@@ -1,14 +1,3 @@
-"""Windows/pipx profession-critical sub-verb backfill (ms-133 e-4643).
-
-The bash dispatcher exposed `phase add/rename/move/remove`, `acquisition
-start/done`, and `opportunity describe` but the Python dispatcher (what
-Windows/pipx users run) did not register them as argparse subparser choices, so
-those users hit `argparse invalid choice`. These pin that the Python side now
-(a) PARSES each sub-verb and (b) ROUTES it to the same commands.py engine
-subcmd + BEACON_* env the bash `cmd_*` function used — behavioral parity, not
-just "the parser stopped erroring".
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -26,10 +15,6 @@ dispatch = importlib.import_module("beacon_cli.dispatch")
 
 @pytest.fixture
 def route(monkeypatch):
-    """Parse an argv, run its handler, capture the (subcmd, env) it routes to.
-
-    _run_commands_py and _ensure_project are stubbed so no project/cloud is
-    touched — we assert only the routing contract."""
     calls: list[tuple[str, dict]] = []
 
     def fake_run(root, subcmd, env, **kw):
@@ -110,8 +95,6 @@ def test_opportunity_describe_routes_to_engine(route, alias):
 
 
 def test_opportunity_describe_allows_empty_text_to_clear(route):
-    """Empty description clears the field (bash parity) — must not error out on
-    a missing positional the way a required field would."""
     rc, calls = route(["opportunity", "describe", "opp-3"])
     assert rc == 0
     subcmd, env = calls[-1]
@@ -120,8 +103,6 @@ def test_opportunity_describe_allows_empty_text_to_clear(route):
 
 
 def test_missing_required_positional_is_usage_error_not_crash(route):
-    """`phase add` with no funnel/name prints usage and returns 1 (doesn't route
-    a half-formed call to the engine)."""
     rc, calls = route(["phase", "add"])
     assert rc == 1
     assert calls == []

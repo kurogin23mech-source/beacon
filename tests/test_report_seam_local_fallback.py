@@ -1,21 +1,3 @@
-"""Output-contract + local-mode fallback regression for the report→server-author
-seam (ms-114 e-3744, AC6).
-
-e-3742 / e-3743 re-homed ``log_commit`` and ``issue_import`` behind the report
-primitive. AC6 requires that this migration did NOT make those verbs depend on a
-server: "local mode の verb が server 必須化せず従来通り動く (local fallback 保持)".
-SPEC 方針7 names "local mode 喪失" one of only three true breaking zones — this
-module locks the invariant so a future change that makes ``apply_report`` require
-a network/server would fail here rather than in production.
-
-Two layers of guard:
-  1. Local-mode round-trip through the CLI layer (``load_project`` → core seam →
-     ``save_project``) with NO cloud config — proves the migrated verbs still work
-     purely locally, and that the persisted result + stdout contract are stable.
-  2. A structural guard that the seam module (``report_primitive``) imports only
-     the standard library — so authoring a report can never reach for a server.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -29,15 +11,13 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_issue  # noqa: E402  (ms-127 e-4320: issue family moved here)
-import core  # noqa: E402
+import commands
+import cmd_issue
+import core
 
 
 @pytest.fixture
 def local_project(monkeypatch):
-    """A local-mode project (BEACON_PROJECT_FILE, no cloud, local backend) — the
-    same fixture shape as tests/test_log_commit_source.py."""
     with tempfile.TemporaryDirectory() as tmp:
         beacon_dir = Path(tmp) / ".beacon"
         beacon_dir.mkdir()
@@ -65,35 +45,25 @@ def local_project(monkeypatch):
         yield project_file
 
 
-# --- 1. local-mode round-trip: commit verb ---------------------------------
-
 def test_log_commit_local_mode_roundtrip(local_project):
-    """The commit verb authors + persists a commit in local mode (no cloud) and
-    the result contract is stable — the seam did not add a server dependency."""
     data = commands.load_project()
     result = core.log_commit(
         data, ms_id="ms-1", commit_hash="abc1234",
         message="local mode commit", date="2026-07-28", progress="30")
     commands.save_project(data)
 
-    # result contract stable
     assert result["status"] == "logged"
     assert result["hash"] == "abc1234"
     assert result["milestone"] == "ms-1"
     assert result["progress"] == 30
 
-    # persisted to the local file (reload proves save round-tripped)
     reloaded = commands.load_project()
     ms = reloaded["milestones"][0]
     assert ms["progress"] == 30
     assert any(e.get("meta", {}).get("hash") == "abc1234" for e in ms["entries"])
 
 
-# --- 2. local-mode round-trip: issue_import verb ---------------------------
-
 def test_issue_import_local_mode_roundtrip(local_project):
-    """The issue-import verb authors + persists a task in local mode and returns
-    the entry id (str) — local fallback preserved for the intake verb too."""
     data = commands.load_project()
     eid = core.issue_import(
         data, ms_id="ms-1", number=7,
@@ -110,11 +80,7 @@ def test_issue_import_local_mode_roundtrip(local_project):
     assert task["meta"]["priority"] == core.UNTRIAGED_PRIORITY
 
 
-# --- 3. stdout contract: cmd_log -------------------------------------------
-
 def test_cmd_log_stdout_contract(local_project, monkeypatch, capsys):
-    """``beacon log`` stdout is byte-stable after the seam migration:
-    ``Logged <hash> to <loc>`` + ``  Progress: N%``."""
     monkeypatch.setenv("BEACON_HASH", "abc1234")
     monkeypatch.setenv("BEACON_MESSAGE", "seam stdout check")
     monkeypatch.setenv("BEACON_MS_ID", "ms-1")
@@ -125,13 +91,7 @@ def test_cmd_log_stdout_contract(local_project, monkeypatch, capsys):
     assert "Progress: 40%" in out
 
 
-# --- 4. stdout contract: cmd_issue_import ----------------------------------
-
 def test_cmd_issue_import_stdout_contract(local_project, monkeypatch, capsys):
-    """``beacon issue import`` stdout is stable: ``Imported Issue #N → [eid]: title``.
-    The GitHub fetch is stubbed so the test stays local + offline."""
-    # The gh fetch now lives behind gh_port (ms-142 e-5527, spine §5); stub the
-    # port so the test stays local + offline.
     import gh_port
     monkeypatch.setattr(gh_port, "issue_view", lambda number: {
         "url": "https://github.com/o/r/issues/9", "title": "Stubbed issue",
@@ -144,13 +104,7 @@ def test_cmd_issue_import_stdout_contract(local_project, monkeypatch, capsys):
     assert "Stubbed issue" in out
 
 
-# --- 5. structural guard: the seam has no server dependency -----------------
-
 def test_report_primitive_imports_only_stdlib():
-    """AC6 invariant lock: ``report_primitive`` (where every report is authored)
-    must import only the standard library. If a future change pulls in a network
-    / cloud client (requests / urllib / firestore / boto / a server module), the
-    seam would require a server and local mode would break — this test fails first."""
     seam_path = Path(__file__).resolve().parents[1] / "lib" / "report_primitive.py"
     tree = ast.parse(seam_path.read_text(encoding="utf-8"))
     imported_roots = set()

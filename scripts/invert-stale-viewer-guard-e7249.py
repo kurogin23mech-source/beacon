@@ -1,43 +1,4 @@
 #!/usr/bin/env python3
-"""反転ハーネス: 建て直し忘れの検出 (e-7249) を壊したら赤くなるかを測る。
-
-**なぜ要るのか**: 2026-10-30 に運用室から端末へ飛ぶ不具合を直して取り込んだのに、
-11-01 に同じ症状が観測された。原因はコードではなく、動いていた実行ファイルが 10/28 の
-古いもので修正が入っていなかったこと。版はどちらも 0.65.0 だったので版握手 (e-6482) は
-通った。つまり **緑のガードが在るのに守られていなかった**。だからこのガードに対しては、
-「置いた」ではなく「壊したら赤くなる」まで測る。
-
-**この形を選んだ理由** (`scripts/invert_harness.py` の穴 1〜4 と、PR #818 の独立
-レビューの指摘):
-
-* **作業コピーで変異させる**。リポジトリのファイルを in-place で書き換えないので、
-  バイトコードキャッシュが変異版を持ち越す穴 (``-B`` では閉じない) と、隣で走る
-  pytest が変異中のファイルを読む穴が構造的に消える。
-* **入口は共有部品 1 箇所に寄せる** (`ih.guarded_main` = 穴 4)。``--help`` や
-  打ち間違えたフラグを黙って捨てて本物の変異を走らせない。引数の裁きと排他ロックを
-  自分で書かないので、裁き方が姉妹ハーネスと食い違わない
-  (`tests/test_invert_harness_entrypoint_guards.py` が AST で強制している)。
-* **赤の理由を構造で見る** (`ih.classify_pytest_result` = 穴 3)。終了コードが非 0
-  でも、収集に失敗しただけ (rc 2〜5) や要約行が error を数えている場合は「捕まえた」
-  に数えない。変異が構文を壊しただけのケースが「守られている」に化けるのを防ぐ。
-* **反転ごとに「赤くなるべきテスト」を名指しする**。
-* **目印が見つからなければ失敗扱い**。コードが動いたときに反転を黙って消すと、
-  ハーネスが緑のまま中身が空になる (SKIP は緑と同じ害)。
-
-**pytest から呼ぶのはこのハーネスだけ** (= 姉妹の既定と違う点、理由を書き残す):
-姉妹は ``lib/`` を in-place で変異させるので pytest に配線できない (CI は ``-n 4``
-並列で、隣の worker が変異中のファイルを読む)。だから「手で直列に走らせる」が既定で、
-`tests/test_invert_harness_entrypoint_guards.py` もそう明記している。このハーネスは
-作業コピーしか変異させないので、その危険が構造的に無く、配線してよい。配線する利点は
-**人が思い出さなくても走る**こと —— 手で走らせる約束は、忘れたときに何も言わない。
-
-排他ロックは `guarded_main` が取る。いま pytest から走る locked なハーネスは
-これだけなので競合しない。将来もう 1 本を pytest に配線するなら、そこで初めて
-``REFUSED: another invert harness is running`` が出るので、黙って壊れることはない。
-
-使い方:
-    python3 scripts/invert-stale-viewer-guard-e7249.py
-"""
 from __future__ import annotations
 
 import os
@@ -48,7 +9,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import invert_harness as ih  # noqa: E402
+import invert_harness as ih
+
+USAGE = """反転ハーネス: 建て直し忘れの検出 を壊したら赤くなるかを測る。
+
+python3 scripts/invert-stale-viewer-guard-e7249.py"""
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -58,7 +23,6 @@ TEST_FILES = (
     "tests/test_cmd_view_ms170.py",
 )
 
-# (名前, 対象ファイル, 置換前, 置換後, 赤くなるべきテスト)
 INVERSIONS = [
     (
         "判定が常に『比べられない』を返す (= 検査の無効化)",
@@ -125,7 +89,6 @@ INVERSIONS = [
         '    if verdict in ("stale", "unknown"):\n',
         ["test_unknown_freshness_delegates"],
     ),
-    # --- ここから下は独立レビュー (PR#828) 由来の反転 ---
     (
         "診断を stdout に出す (= 委譲先の出力に混ざり、読む側が誤認する)",
         "lib/cmd_view.py",
@@ -169,7 +132,6 @@ INVERSIONS = [
 
 
 def _scratch_tree() -> str:
-    """変異を当てる作業コピーを作る (リポジトリ本体には触らない)。"""
     tmp = tempfile.mkdtemp(prefix="invert-e7249-")
     for sub in ("lib", "scripts", "tests", "bin", "beacon_cli",
                 "shared", "skills", "plugins"):
@@ -182,11 +144,6 @@ def _scratch_tree() -> str:
 
 
 def _run(tree: str, tests):
-    """作業コピーで pytest を走らせ ``(捕まえたか, 表示用の末尾, 終了コード)``。
-
-    「捕まえたか」の判定は `ih.classify_pytest_result` に委ねる (穴 3)。手元に
-    写すと、1 本だけ直って姉妹に旧判定が残る形になる。
-    """
     expr = " or ".join(tests)
     r = subprocess.run(
         [sys.executable, "-B", "-m", "pytest", *TEST_FILES, "-q",
@@ -230,9 +187,6 @@ def main() -> int:
                 if caught:
                     print(f"  赤くなった {name}")
                 else:
-                    # 「赤くならなかった」と「赤の理由が違った (収集失敗等)」を
-                    # 区別して報告する。後者を『守られている』に数えないのが
-                    # ih.classify_pytest_result の役目 (穴 3)。
                     failures.append(
                         f"{name}: {rel} の機構を外しても "
                         f"{', '.join(tests)} が守りませんでした — {shown}")
@@ -254,6 +208,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # 入口は共有部品 1 箇所に寄せる (引数の裁き + 排他ロック)。
-    # `tests/test_invert_harness_entrypoint_guards.py` がこれを AST で強制する。
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, pathlib.Path(REPO)))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, pathlib.Path(REPO)))

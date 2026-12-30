@@ -1,14 +1,3 @@
-"""Destructive ops require an audit entry; audit-reason flag is unified (e-3906).
-
-AX 原則 6 + audit-trail integrity: destructive / irreversible operations were
-inconsistent — milestone/entry purge and member remove required a reason, but
-account delete / opportunity delete / meeting cancel / communication cancel made
-it optional or absent. They now all require a non-empty --reason OR an explicit
---acknowledge (option B, same gate shape as the state verbs). The three audit
-names (--reason / --rationale / --resolution) also accept --reason as the single
-canonical spelling.
-"""
-
 from __future__ import annotations
 
 import json
@@ -75,19 +64,12 @@ def test_meeting_cancel_records_the_reason(proj):
     data = json.loads((proj / ".beacon" / "project.json").read_text("utf-8"))
     mtg = data["opportunities"][0]["meetings"][0]
     assert mtg["status"] != "scheduled"
-    # ms-166 e-6893/e-6894: 理由は共有の押印層が書く meta.cancel_reason に入る。
-    # 以前は top-level m["cancel_reason"] に書いていたが、その鍵を読む consumer は
-    # 1 つも無く (取消の echo / work-item 一覧 / Web 画面はすべて meta.cancel_reason
-    # を読む)、理由は記録されても誰にも見えていなかった。
     assert (mtg.get("meta") or {}).get("cancel_reason") == "client rescheduled"
 
 
 def test_reason_is_a_universal_alias_in_source():
-    """--reason must be accepted everywhere --rationale / --resolution are, so an
-    AI never has to remember three names for the same audit field (原則 1)."""
     src = BIN.read_text(encoding="utf-8")
     import re
-    # every `--rationale)` / `--resolution)` case label must include `--reason`
     offenders = []
     for m in re.finditer(r'^\s*(--(?:rationale|resolution)[^)]*)\)', src, re.M):
         label = m.group(1)

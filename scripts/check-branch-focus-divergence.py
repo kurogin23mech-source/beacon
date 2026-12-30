@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""Branch / workspace divergence warning (ms-65 e-1481).
-
-Warns when the current session is in the **main project root**, sitting on
-a **non-default branch**, while **other live bridges share the cwd** — the
-unsafe combination that caused the 2026-06-10 incident (= one session's
-`git checkout ms-64-...` silently moved another session's HEAD to a
-mismatched branch).
-
-The structural fix in e-1477 (cwd-aware ``beacon milestone start``) makes
-the dangerous setup hard to enter accidentally, but cannot prevent users
-who run plain `git checkout` outside of a worktree. This script is the
-detection-side forcing function: surface the warning at session-start
-and pre-commit so the user can react before silent breakage happens.
-
-Always exits 0 — warn-only, never blocks the calling flow.
-
-Call sites:
-  * scripts/hooks/pre-commit (Check 8)
-  * /beacon-session-start Skill (Step 1k)
-  * Anyone running it manually from a cwd they're unsure about
-"""
 from __future__ import annotations
 
 import json
@@ -29,7 +8,6 @@ import sys
 
 
 def _run(args: list[str], timeout: int = 5) -> str:
-    """Run a process, return stripped stdout on success, "" on any failure."""
     try:
         result = subprocess.run(
             args, capture_output=True, text=True, timeout=timeout,
@@ -40,19 +18,16 @@ def _run(args: list[str], timeout: int = 5) -> str:
 
 
 def is_in_main_project_root() -> bool:
-    """True if cwd is the main project root (= git-dir == git-common-dir)."""
     gd = _run(["git", "rev-parse", "--git-dir"])
     cd = _run(["git", "rev-parse", "--git-common-dir"])
     if not gd or not cd:
-        return False  # No git repo → no warning makes sense
+        return False
     return os.path.abspath(gd) == os.path.abspath(cd)
 
 
 def detect_default_branch() -> str:
-    """Try to detect the repo's default branch; fall back to "main"."""
     out = _run(["git", "symbolic-ref", "refs/remotes/origin/HEAD"])
     if out:
-        # Format: refs/remotes/origin/<branch>
         parts = out.rsplit("/", 1)
         if len(parts) == 2 and parts[1]:
             return parts[1]
@@ -60,7 +35,6 @@ def detect_default_branch() -> str:
 
 
 def count_live_bridges_same_cwd(cwd: str) -> int:
-    """Count live bridges whose ``cwd`` field equals ``cwd`` (incl. self)."""
     raw = _run(["beacon", "bus", "directory", "--live", "--json"])
     if not raw:
         return 0
@@ -74,7 +48,6 @@ def count_live_bridges_same_cwd(cwd: str) -> int:
 
 
 def emit_warning(cwd: str, branch: str, default: str, bridge_count: int) -> None:
-    """Print the warning to stderr (so pre-commit / Skill output stays clean on stdout)."""
     others = bridge_count - 1
     lines = [
         "⚠ branch / workspace 乖離の警告 (ms-65 e-1481):",
@@ -96,7 +69,6 @@ def emit_warning(cwd: str, branch: str, default: str, bridge_count: int) -> None
 
 
 def check_divergence() -> bool:
-    """Return True if the unsafe combination is detected (warning was emitted)."""
     if not is_in_main_project_root():
         return False
     branch = _run(["git", "branch", "--show-current"])
@@ -115,7 +87,7 @@ def check_divergence() -> bool:
 
 def main() -> int:
     check_divergence()
-    return 0  # Always 0: warn-only, never block
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,35 +1,3 @@
-"""ms-180 — findings from the independent 思想 (philosophy) review of PR #802.
-
-The philosophy judge asked a question the other two reviewers do not: does the
-implementation keep the promises the SPEC made? It found five, and the first is
-the most serious defect in the whole milestone:
-
-  P1 (high)   The PostToolUse save hook has TWO entry points — the bash leg and
-              the ``beacon-hook-save`` console script that
-              ``commands._resolve_hook_command`` prefers FIRST. ms-180 rewrote
-              only the bash leg to consult the ledger and left the Python one
-              carrying its own hand-written Google-Drive table. On the install
-              path users actually get, a declared record sink produced NO record
-              and no debt either (the PreToolUse gate sees ``action == record``
-              and stays quiet). That is the "wiring exists but nothing runs"
-              failure ms-180 was written to remove, reproduced inside its own fix.
-  P2 (medium) ``HOOK_MANIFEST`` never registered ``UserPromptSubmit``, so the
-              turn epoch never advanced and 受入条件4's per-tool grain never held
-              in a shipped install — while ``tool_turn``'s docstring claimed the
-              registration existed.
-  P3 (medium) The matcher was ``mcp__`` only, so a Skill / built-in / CLI verb
-              registered WITH a record sink silently recorded nothing.
-  P4 (medium) The hook discarded the writer's output and exit code, so "decided
-              not to write" and "could not write" were the same silence.
-  P6 (low)    Both interrupts wrote the debt file for the same call, so the count
-              was double the real number of uses.
-
-The through-line: the INSTALL is part of "the interrupt". A feature that needs a
-new event, a wider matcher, or a second entry point is not wired until the
-manifest and both legs say so — however confidently the comment beside the code
-says otherwise. These tests pin that structurally, because a comment asserting a
-property is what was there before and it was false.
-"""
 from __future__ import annotations
 
 import ast
@@ -45,10 +13,10 @@ LIB = REPO / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
-import commands            # noqa: E402
-import tool_ledger as tl   # noqa: E402
-import tool_turn as tt     # noqa: E402
-import tool_usage_debt as tdebt  # noqa: E402
+import commands
+import tool_ledger as tl
+import tool_turn as tt
+import tool_usage_debt as tdebt
 
 BASH_LEG = REPO / "bin" / "beacon-save-hook.sh"
 BASH_HOOK = REPO / "bin" / "beacon-tool-record-hook.py"
@@ -58,11 +26,6 @@ BEACON = REPO / "bin" / "beacon"
 
 
 def _executable_code(path: Path) -> str:
-    """The file's code with comments AND docstrings removed.
-
-    Both legs legitimately DESCRIBE the Google-Drive table they replaced, so a
-    raw grep would fail on the documentation while saying nothing about the logic.
-    """
     source = path.read_text(encoding="utf-8")
     if path.suffix != ".py":
         return "\n".join(l for l in source.splitlines()
@@ -110,7 +73,6 @@ def _fire_bash(root: Path, body: str) -> int:
 
 
 def _fire_python(root: Path, body: str, cwd: Path = None) -> int:
-    """Drive the console-script leg exactly as the installer would."""
     import os
     env = dict(os.environ, PYTHONPATH=str(REPO))
     return subprocess.run([sys.executable, "-m", "beacon_cli.hooks.save_hook"],
@@ -122,10 +84,6 @@ def _entries(root: Path) -> list:
     return json.loads((root / ".beacon" / "project.json").read_text(
         encoding="utf-8"))["milestones"][0]["entries"]
 
-
-# ---------------------------------------------------------------------------
-# P1 — BOTH legs consult the ledger. The Python one is the preferred install.
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("leg", ["bash", "python"])
 def test_both_hook_legs_record_through_the_ledger(project, leg):
@@ -152,8 +110,6 @@ def test_both_legs_respect_a_declined_sink(project, leg):
 
 @pytest.mark.parametrize("leg", [PY_LEG, BASH_HOOK, BASH_LEG])
 def test_no_leg_names_a_tool_or_a_server_in_its_code(leg):
-    """The policy must live in the ledger, not in either leg. P1 was exactly a
-    leg that still carried its own table."""
     code = _executable_code(leg)
     assert "mcp__" not in code, f"{leg.name} names an MCP tool"
     assert "google" not in code.lower(), f"{leg.name} names a server"
@@ -161,7 +117,6 @@ def test_no_leg_names_a_tool_or_a_server_in_its_code(leg):
 
 
 def test_both_legs_delegate_to_one_shared_decision():
-    """One definition, two wrappers — not two implementations kept in step."""
     for leg in (PY_LEG, BASH_HOOK):
         code = _executable_code(leg)
         assert "tool_record_hook" in code, (
@@ -169,8 +124,6 @@ def test_both_legs_delegate_to_one_shared_decision():
 
 
 def test_the_python_leg_walks_up_to_find_the_project(project):
-    """The old version checked only ``./.beacon/project.json``, so it silently
-    did nothing whenever the harness cwd was a subdirectory."""
     deep = project / "a" / "b" / "c"
     deep.mkdir(parents=True)
     _declare(project, tl.build_record(
@@ -183,9 +136,6 @@ def test_the_python_leg_walks_up_to_find_the_project(project):
 
 
 def test_the_python_leg_resolves_lib_from_the_wheel_layout_first():
-    """``lib/`` is remapped to ``beacon_cli/_bundled_lib`` in the wheel. Resolving
-    only the source layout is how this leg ended up effectively unreachable on
-    the install path the resolver prefers."""
     code = _executable_code(PY_LEG)
     assert "_bundled_lib" in code
     first = code.index("_bundled_lib")
@@ -194,60 +144,34 @@ def test_the_python_leg_resolves_lib_from_the_wheel_layout_first():
     assert first < src_layout, "_bundled_lib must be tried before the source layout"
 
 
-# ---------------------------------------------------------------------------
-# P2 / P3 — the INSTALL is part of the interrupt.
-# ---------------------------------------------------------------------------
-
 def _save_entries():
     return [h for h in commands.HOOK_MANIFEST
             if "beacon-save-hook.sh" == h.get("resolver")]
 
 
 def test_the_record_hook_is_installed_for_the_turn_boundary():
-    """受入条件4 needs ``UserPromptSubmit``; without it the epoch never advances
-    and the per-tool grain never holds in a shipped install."""
     events = {e for h in _save_entries() for e in h["events"]}
     assert "UserPromptSubmit" in events
     assert "PostToolUse" in events
 
 
 def test_the_turn_boundary_entry_takes_no_matcher():
-    """``UserPromptSubmit`` carries no tool, so a tool matcher there would never
-    fire."""
     for h in _save_entries():
         if h["events"] == ["UserPromptSubmit"]:
             assert h.get("matcher") is None
 
 
 def test_the_record_hook_matcher_is_not_restricted_to_mcp():
-    """The ledger accepts any 道具 and ``tool add`` does not restrict the name's
-    shape, so an ``mcp__``-only matcher meant a registered Skill recorded nothing
-    AND raised no debt — "listed but silently not recorded", worse than
-    unregistered. Which calls matter is the ledger's decision (方針3)."""
     for h in _save_entries():
         if "PostToolUse" in h["events"]:
             assert h.get("matcher") == "*", h
 
 
-def test_tool_turns_docstring_no_longer_claims_an_unwired_registration():
-    """The docstring asserted the registration existed while the manifest carried
-    PostToolUse only. A comment claiming a property is not evidence of it."""
-    doc = (LIB / "tool_turn.py").read_text(encoding="utf-8")
-    assert "HOOK_MANIFEST" in doc, (
-        "the docstring should point at the manifest entry that makes its claim true")
-
-
-# ---------------------------------------------------------------------------
-# P4 — "could not write" is its own visible outcome.
-# ---------------------------------------------------------------------------
-
 def test_a_failed_write_is_recorded_as_its_own_debt_reason(tmp_path):
-    """The ledger said record and nothing was written. Collapsing that into
-    silence hides the one case where the ledger's own promise broke."""
     (tmp_path / ".beacon").mkdir(parents=True)
     (tmp_path / ".beacon" / "project.json").write_text(json.dumps({
         "name": "t", "profession": "dev", "summary": "",
-        "milestones": [], "documents": []}), encoding="utf-8")  # no worked target
+        "milestones": [], "documents": []}), encoding="utf-8")
     _declare(tmp_path, tl.build_record(
         "mcp__x__send_thing", purpose="送る", effect=tl.EFFECT_OUTWARD,
         recorder=tl.RECORDER_EVIDENCE))
@@ -288,8 +212,6 @@ def test_the_json_body_and_exit_code_agree_on_a_failed_write(tmp_path):
 
 
 def test_the_three_debt_reasons_stay_separate(tmp_path):
-    """Each needs a different action: register it / close the question / find out
-    what broke. One "no record" list would hide which."""
     path = tdebt.debt_path(str(tmp_path))
     for name, reason in (("a", tdebt.REASON_UNREGISTERED),
                          ("b", tdebt.REASON_UNDECIDED),
@@ -299,10 +221,6 @@ def test_the_three_debt_reasons_stay_separate(tmp_path):
     for reason in tdebt.REASONS:
         assert len(tdebt.debt_by_reason(rows, reason)) == 1, reason
 
-
-# ---------------------------------------------------------------------------
-# P6 — the debt file has exactly ONE writer.
-# ---------------------------------------------------------------------------
 
 def test_one_use_counts_once_even_though_both_interrupts_see_it(project):
     _declare(project)
@@ -317,38 +235,15 @@ def test_one_use_counts_once_even_though_both_interrupts_see_it(project):
 
 
 def test_the_gate_does_not_write_the_debt_file():
-    """Structural: the recording interrupt owns the record-shaped fact."""
     code = _executable_code(GATE)
     assert "record_no_record_use" not in code
     assert "record_unregistered" not in code
 
 
 def test_the_gate_still_consults_the_ledger_for_the_effect_question():
-    """Over-reach check: removing the debt write must not remove the gate's own
-    reason to read the ledger."""
     code = _executable_code(GATE)
     assert "gate_classification" in code
 
-
-# ---------------------------------------------------------------------------
-# Findings from the independent MAINTAINABILITY review of PR #805.
-#
-#   M1 (high)   beacon_cli/hooks/save_hook.py hand-rolled its OWN walk-up
-#               root-finder — a fourth copy of a rule bin/hook_bootstrap was
-#               created to de-duplicate (its docstring records the drift that
-#               prompted it). Editing the marker rule in one place and missing
-#               the other reproduces, one layer down, the very "one leg updated,
-#               the other stale" defect this module was written to fix.
-#   M2 (high)   The debt display hand-named three reasons instead of iterating
-#               the vocabulary, so a 4th reason produced a row in NO bucket —
-#               text or JSON — while the header still counted it.
-#   M4 (medium) handle()'s fail-safe plus each leg's fail-safe swallowed a real
-#               bug twice: renaming one function gave 33 bare "assert 0 == 1"
-#               failures with no traceback anywhere.
-#
-# M3 (the census guard that could not fail for lib/cmd_tool.py) is pinned in
-# tests/test_tool_recorder_dispatch_ms180.py next to the guard itself.
-# ---------------------------------------------------------------------------
 
 def test_the_shared_module_owns_root_finding():
     import tool_record_hook
@@ -367,9 +262,6 @@ def test_neither_leg_hand_rolls_its_own_root_finder(leg):
 
 
 def test_both_root_finders_agree(tmp_path):
-    """Two copies of the rule remain by construction — hook_bootstrap cannot
-    depend on lib/ (it is the thing that FINDS lib). So they are pinned against
-    each other instead, which is what the previous fourth copy lacked."""
     import importlib.util
     import tool_record_hook
     spec = importlib.util.spec_from_file_location(
@@ -394,22 +286,13 @@ def test_both_root_finders_agree(tmp_path):
 
 
 def test_the_debt_display_is_exhaustive_over_the_vocabulary():
-    """M2: every reason must have a label/action, so adding one to REASONS
-    without wiring its presentation fails at the definition site rather than
-    producing a silently empty bucket."""
     assert set(tdebt.REASON_DISPLAY) == set(tdebt.REASONS)
     for meta in tdebt.REASON_DISPLAY.values():
-        # No `key` any more: that separate machine spelling was itself a thing
-        # that could drift, and it did (see
-        # tests/test_review_findings_pr805_round2.py). Machine output is keyed
-        # by the REASON constants, so only the display text lives here.
         assert meta["label"] and meta["action"]
 
 
 def test_a_fourth_debt_reason_is_displayed_rather_than_vanishing(project,
                                                                   monkeypatch):
-    """The judge's reproduction: a hypothetical 4th reason was accepted by the
-    writer, counted in the header, and shown in no bucket at all."""
     monkeypatch.setattr(tdebt, "REASONS",
                         tuple(tdebt.REASONS) + ("quota-exceeded",))
     monkeypatch.setitem(tdebt.REASON_DISPLAY, "quota-exceeded",
@@ -427,8 +310,6 @@ def test_a_fourth_debt_reason_is_displayed_rather_than_vanishing(project,
 
 
 def test_the_hook_debug_hatch_records_a_swallowed_bug(project, monkeypatch):
-    """M4: the production path stays fail-safe, but a bug inside it must be
-    findable instead of indistinguishable from a correct no-op."""
     import tool_record_hook
     monkeypatch.setenv("BEACON_HOOK_DEBUG", "1")
     monkeypatch.setattr(tool_record_hook._tl, "load_ledger",
@@ -444,7 +325,6 @@ def test_the_hook_debug_hatch_records_a_swallowed_bug(project, monkeypatch):
 
 
 def test_the_debug_hatch_is_silent_when_not_enabled(project, monkeypatch):
-    """Off by default: the log must not appear in normal operation."""
     import tool_record_hook
     monkeypatch.delenv("BEACON_HOOK_DEBUG", raising=False)
     monkeypatch.setattr(tool_record_hook._tl, "load_ledger",
@@ -454,10 +334,3 @@ def test_the_debug_hatch_is_silent_when_not_enabled(project, monkeypatch):
         {"hook_event_name": "PostToolUse", "session_id": "s",
          "tool_name": "mcp__x__y", "tool_input": {}}, project) == 0
     assert not (project / ".beacon" / "hook-debug.log").exists()
-
-
-def test_the_known_old_shape_hook_is_named():
-    """M5: two idioms now coexist for two-leg hooks. The old one is named so the
-    next person choosing between them knows the intended direction."""
-    doc = (LIB / "tool_record_hook.py").read_text(encoding="utf-8")
-    assert "post_commit" in doc

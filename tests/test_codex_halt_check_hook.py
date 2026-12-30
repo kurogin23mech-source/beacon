@@ -1,16 +1,3 @@
-"""Codex PostToolUse halt-check hook (= ms-160 e-5856).
-
-The Codex parity of ``beacon_cli/hooks/halt_check.py``. It must, mid autonomous
-loop (= no UserPromptSubmit between tool calls):
-
-  * resolve the Codex sid from ``receive-loop.session.json`` (NOT
-    ``.beacon/session.json``, which is Claude's marker),
-  * turn a pending ``stop-signal`` inbox event into a ``halt-request.json``,
-  * render that halt once as PostToolUse additionalContext and acknowledge it
-    so a later fire does not re-surface the same halt,
-  * never touch a plain DM (that belongs to the inbox hook).
-"""
-
 from __future__ import annotations
 
 import json
@@ -22,7 +9,7 @@ REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "scripts" / "codex-halt-check-hook.py"
 LIB = REPO / "lib"
 sys.path.insert(0, str(LIB))
-import stop_signal as ss  # noqa: E402
+import stop_signal as ss
 
 CODEX_SID = "codex-1787000000000-abcdef01"
 
@@ -79,16 +66,13 @@ def test_midloop_stop_writes_halt_and_renders(tmp_path):
     _seed(cwd, _stop_event())
     out = _run(cwd)
 
-    # halt-request now on disk for THIS codex session.
     halt = ss.read_halt_request(CODEX_SID, beacon_dir=str(cwd / ".beacon"))
     assert halt is not None, "stop-signal did not produce a halt-request"
 
-    # The AI is told to halt (parity render), not shown the stop as a DM.
     ctx = out.get("hookSpecificOutput", {}).get("additionalContext", "")
     assert "STOP SIGNAL" in ctx, ctx
-    assert "1787000001000-STOPev" not in ctx  # raw stop event id not surfaced
+    assert "1787000001000-STOPev" not in ctx
 
-    # The stop event was archived so a later fire cannot re-process it.
     inbox = cwd / ".beacon" / "codex" / "inbox"
     assert not (inbox / "1787000001000-STOPev.json").is_file()
     assert (inbox / ".read" / "1787000001000-STOPev.json").is_file()
@@ -100,7 +84,6 @@ def test_second_fire_is_silent_after_acknowledge(tmp_path):
     first = _run(cwd)
     assert "STOP SIGNAL" in first.get("hookSpecificOutput", {}).get(
         "additionalContext", "")
-    # A subsequent PostToolUse fire must not spam the same halt.
     second = _run(cwd)
     assert second == {}
 
@@ -112,7 +95,6 @@ def test_plain_dm_does_not_halt_or_archive(tmp_path):
     assert out == {}
     halt = ss.read_halt_request(CODEX_SID, beacon_dir=str(cwd / ".beacon"))
     assert halt is None, "a plain DM must not create a halt-request"
-    # The DM is left for the inbox hook — the halt hook does not touch it.
     inbox = cwd / ".beacon" / "codex" / "inbox"
     assert (inbox / "1787000002000-DMevnt.json").is_file()
 
@@ -123,5 +105,4 @@ def test_no_session_pointer_is_silent(tmp_path):
     _seed(cwd, _stop_event())
     out = _run(cwd)
     assert out == {}
-    # No sid resolved → no halt-request written anywhere.
     assert not (cwd / ".beacon" / "sessions").exists()

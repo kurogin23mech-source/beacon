@@ -1,12 +1,3 @@
-"""CLI tests for the attack-list verbs (ms-132 e-4501).
-
-`beacon acquisition attack-list` creates an attack-list (table-doc) linked to a
-施策, and `beacon acquisition attack-lists` surfaces the施策's attack-lists with
-per-phase counts. Exercises AC1 (紐づけ), AC2 (canonical row schema) and AC3 (show
-under the施策), plus the guardrails (missing施策 rejected, non-attack-list
-table-docs ignored).
-"""
-
 from __future__ import annotations
 
 import json
@@ -51,10 +42,8 @@ def test_attach_list_creates_linked_table(proj):
     out = json.loads(r.stdout)
     doc_id = out["doc_id"]
     assert out["format"] == "table"
-    # Linked to the施策 (surfaces via the generic target filter).
     linked = json.loads(_run(["doc", "list", "--target", "acq-1", "--json"]).stdout)
     assert doc_id in [d["doc_id"] for d in linked]
-    # Canonical row schema (AC2).
     keys = {c["key"] for c in out["columns"]}
     assert keys == {"account", "phase", "last_contact", "memo"}
 
@@ -94,13 +83,11 @@ def test_lists_empty_when_no_attack_list(proj):
 
 
 def test_lists_ignores_non_attack_list_table_docs(proj):
-    # A plain (non-attack-list) table-doc linked to the same施策 is not surfaced.
     cols = json.dumps([{"key": "note", "type": "text"}])
     _run(["doc", "table", "create", "別表", "--columns", cols,
           "--scope", "memo", "--target", "acq-1"])
     attack_doc_id = json.loads(_attach("acq-1", "攻略リスト").stdout)["doc_id"]
     out = json.loads(_run(["acquisition", "attack-lists", "acq-1", "--json"]).stdout)
-    # Only the attack-list surfaces — assert on the real doc_id, not the title.
     assert [l["doc_id"] for l in out["lists"]] == [attack_doc_id]
 
 

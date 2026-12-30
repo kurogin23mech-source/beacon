@@ -1,16 +1,3 @@
-"""Tests for session_id metadata on commit / PR entries (ms-57 / e-1062).
-
-Locks in the contract that powers session-log aggregation (e-1038, e-1039):
-
-* ``core.log_commit`` writes ``meta.session_id`` when given a non-empty value.
-* ``core.pr_add`` writes ``meta.session_id`` when given a non-empty value.
-* Empty / omitted session_id leaves the field absent — forward-only,
-  no "" sentinels in stored data so aggregation queries can use
-  ``WHERE meta.session_id == X`` cleanly.
-* ``commands._resolve_session_id`` swallows all errors and returns "" so
-  a misbehaving session module can never break commit / PR recording.
-"""
-
 from __future__ import annotations
 
 import json
@@ -23,14 +10,13 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import core  # noqa: E402
-import session  # noqa: E402
+import commands
+import core
+import session
 
 
 @pytest.fixture
 def project_dir(monkeypatch):
-    """CWD = tmp project with .beacon/ + a single MS to receive entries."""
     with tempfile.TemporaryDirectory() as tmp:
         beacon_dir = Path(tmp) / ".beacon"
         beacon_dir.mkdir()
@@ -44,9 +30,6 @@ def project_dir(monkeypatch):
         try:
             yield Path(tmp)
         finally:
-            # Windows can't remove a directory that is the process CWD, so the
-            # TemporaryDirectory cleanup would raise WinError 32. Step out of the
-            # temp project before cleanup (no-op on POSIX). ms-57.
             os.chdir(tempfile.gettempdir())
 
 
@@ -66,10 +49,6 @@ def project_data():
     }
 
 
-# ---------------------------------------------------------------------------
-# core.log_commit
-# ---------------------------------------------------------------------------
-
 def test_log_commit_writes_session_id_when_given(project_data):
     core.log_commit(
         project_data,
@@ -85,9 +64,6 @@ def test_log_commit_writes_session_id_when_given(project_data):
 
 
 def test_log_commit_omits_session_id_when_empty(project_data):
-    """Empty string is the documented 'no session' sentinel and must NOT
-    show up in stored meta — aggregation queries assume the field is
-    either present and meaningful, or absent."""
     core.log_commit(
         project_data,
         ms_id="ms-57",
@@ -102,8 +78,6 @@ def test_log_commit_omits_session_id_when_empty(project_data):
 
 
 def test_log_commit_session_id_default_is_omitted(project_data):
-    """Backwards-compat: existing callers that don't pass session_id at all
-    must produce entries with no session_id field (forward-only design)."""
     core.log_commit(
         project_data,
         ms_id="ms-57",
@@ -117,7 +91,6 @@ def test_log_commit_session_id_default_is_omitted(project_data):
 
 
 def test_log_commit_session_id_coexists_with_actor(project_data):
-    """Both actor and session_id must be persisted independently."""
     core.log_commit(
         project_data,
         ms_id="ms-57",
@@ -131,10 +104,6 @@ def test_log_commit_session_id_coexists_with_actor(project_data):
     assert commit["meta"]["actor"] == {"machine": "mac1", "agent": "claude-mac"}
     assert commit["meta"]["session_id"] == "sess-1"
 
-
-# ---------------------------------------------------------------------------
-# core.pr_add
-# ---------------------------------------------------------------------------
 
 def test_pr_add_writes_session_id_when_given(project_data):
     eid = core.pr_add(
@@ -178,7 +147,6 @@ def test_pr_add_session_id_default_is_omitted(project_data):
 
 
 def test_pr_add_preserves_existing_meta_fields(project_data):
-    """session_id must not displace url / author / pr_status / etc."""
     eid = core.pr_add(
         project_data,
         ms_id="ms-57",
@@ -199,14 +167,9 @@ def test_pr_add_preserves_existing_meta_fields(project_data):
     assert meta["review_status"] == "pending"
 
 
-# ---------------------------------------------------------------------------
-# commands._resolve_session_id
-# ---------------------------------------------------------------------------
-
 def test_resolve_session_id_returns_minted_id(project_dir):
     sid = commands._resolve_session_id()
     assert sid
-    # Should match the one session.py would mint.
     assert sid == session.get_session_id()
 
 
@@ -217,8 +180,6 @@ def test_resolve_session_id_is_stable_within_window(project_dir):
 
 
 def test_resolve_session_id_swallows_errors(project_dir, monkeypatch):
-    """A broken session module must NOT crash commit / PR recording —
-    the contract is "best-effort tagging, never block the write"."""
     def _boom():
         raise RuntimeError("simulated session breakage")
     monkeypatch.setattr(session, "get_session_id", _boom)

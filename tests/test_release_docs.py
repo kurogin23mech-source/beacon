@@ -1,10 +1,3 @@
-"""Unit tests for release.py README / CHANGELOG auto-update (e-582).
-
-These tests cover only the *file-mutating* helper functions, which are pure
-enough to test on a tmp directory. The full release pipeline is integration-
-level and out of scope for unit testing (it touches network and brew).
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -18,8 +11,6 @@ _RELEASE_PY = os.path.normpath(os.path.join(_HERE, "..", "scripts", "release.py"
 
 
 def _load_release_module():
-    """release.py imports lib/version_rules.py at function-call time, not
-    module import — so we can load it directly without side effects."""
     spec = importlib.util.spec_from_file_location("release_mod", _RELEASE_PY)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -30,10 +21,6 @@ def _load_release_module():
 def release_mod():
     return _load_release_module()
 
-
-# ---------------------------------------------------------------------------
-# _update_readme_version
-# ---------------------------------------------------------------------------
 
 def test_readme_update_replaces_marker_block(tmp_path, release_mod):
     readme = tmp_path / "README.md"
@@ -53,8 +40,6 @@ def test_readme_update_replaces_shields_io_badge(tmp_path, release_mod):
 
 
 def test_readme_update_returns_false_when_no_marker(tmp_path, release_mod):
-    """README that doesn't opt in to the badge convention must not be
-    modified — that would silently rewrite the maintainer's prose."""
     readme = tmp_path / "README.md"
     readme.write_text("# Beacon\n\nNo version markup here.\n")
     changed = release_mod._update_readme_version(str(tmp_path), "0.4.0")
@@ -63,7 +48,6 @@ def test_readme_update_returns_false_when_no_marker(tmp_path, release_mod):
 
 
 def test_readme_update_returns_false_when_missing(tmp_path, release_mod):
-    """No README.md at all → silent no-op, never crash."""
     changed = release_mod._update_readme_version(str(tmp_path), "0.4.0")
     assert changed is False
 
@@ -73,13 +57,9 @@ def test_readme_update_dry_run_does_not_write(tmp_path, release_mod):
     original = "Current: <!-- BEACON_VERSION -->v0.3.0<!-- /BEACON_VERSION -->\n"
     readme.write_text(original)
     changed = release_mod._update_readme_version(str(tmp_path), "0.4.0", dry_run=True)
-    assert changed is True  # signals "would have changed"
-    assert readme.read_text() == original  # but file is untouched
+    assert changed is True
+    assert readme.read_text() == original
 
-
-# ---------------------------------------------------------------------------
-# _update_changelog
-# ---------------------------------------------------------------------------
 
 def _info_with_commits(commits):
     return {"commits": [{"hash": h[:7], "message": m} for h, m in commits]}
@@ -110,7 +90,6 @@ def test_changelog_prepends_to_existing(tmp_path, release_mod):
     changed = release_mod._update_changelog(str(tmp_path), "v0.4.0", info)
     assert changed is True
     content = (tmp_path / "CHANGELOG.md").read_text()
-    # New entry must come before the old one
     new_pos = content.index("[v0.4.0]")
     old_pos = content.index("[v0.3.0]")
     assert new_pos < old_pos
@@ -118,7 +97,6 @@ def test_changelog_prepends_to_existing(tmp_path, release_mod):
 
 
 def test_changelog_idempotent_when_version_already_present(tmp_path, release_mod):
-    """Re-running release.py for the same version must not double-insert."""
     existing = (
         "# Changelog\n\n"
         "## [v0.4.0] - 2026-05-28\n"
@@ -132,8 +110,6 @@ def test_changelog_idempotent_when_version_already_present(tmp_path, release_mod
 
 
 def test_changelog_handles_no_info(tmp_path, release_mod):
-    """An explicit --version release has info=None; entry should still be
-    created with just the version header (no commit bullet list)."""
     changed = release_mod._update_changelog(str(tmp_path), "v0.4.0", None)
     assert changed is True
     content = (tmp_path / "CHANGELOG.md").read_text()

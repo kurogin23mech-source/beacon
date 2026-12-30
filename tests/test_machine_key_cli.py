@@ -1,15 +1,3 @@
-"""CLI dispatcher tests for `beacon machine-key issue|list|revoke` (ms-151 / e-5474).
-
-Stubs api_client + _get_api_client so cmd_machine_key_* is exercised end-to-end at
-the dispatcher level: env-var → arg validation → api_client call → human/JSON output.
-Mirrors tests/test_dm_respond_cli.py's _StubApiClient / stub_commands pattern.
-
-Asserts:
-- issue passes the label through and prints the raw token exactly once (発行時のみ).
-- list renders redacted rows (active / revoked markers), and JSON mode dumps rows.
-- revoke passes the key_id through; missing key_id → exit 2; 404 → single error line;
-  403 (non-owner) → owner-only error line.
-"""
 from __future__ import annotations
 
 import os
@@ -24,8 +12,6 @@ PID = "beacon-b95643"
 
 
 class _StubApiClient:
-    """Records calls; returns a canned response or raises the given message."""
-
     def __init__(self):
         self.calls: list[tuple] = []
         self.issue_response = {
@@ -75,7 +61,6 @@ def stub_commands(monkeypatch):
         return state["client"], {"project_id": PID}
 
     monkeypatch.setattr(cm, "_get_api_client", fake_get_api_client)
-    # clear env the commands read
     for var in ("BEACON_MACHINE_KEY_LABEL", "BEACON_MACHINE_KEY_ID", "BEACON_JSON"):
         monkeypatch.delenv(var, raising=False)
     yield cm, state
@@ -110,7 +95,6 @@ def test_list_renders_active_and_revoked(monkeypatch, stub_commands, capsys):
     out = capsys.readouterr().out
     assert "k2" in out and "active" in out
     assert "k1" in out and "revoked" in out
-    # newest first: k2 line appears before k1.
     assert out.index("k2") < out.index("k1")
 
 

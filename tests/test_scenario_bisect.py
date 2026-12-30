@@ -1,12 +1,3 @@
-"""ms-136 e-4700 — dataflow-layer bisect tests.
-
-Pins SPEC 方針8 達成基準: a deliberately-broken scenario is localized to the
-right layer in one shot (not 6段の手探り). Also pins the leader 裁定 refinements:
-differential is localization-only (never overrides SPEC authority), the
-inbound/ingest failure is attributed correctly (who_has_the_ball-class), and the
-bisect is non-invasive (imports no code-under-test).
-"""
-
 from __future__ import annotations
 
 import ast
@@ -17,16 +8,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
-import scenario_runner as sr  # noqa: E402
-import scenario_bisect as sb  # noqa: E402
+import scenario_runner as sr
+import scenario_bisect as sb
 
-
-# --- 方針8 達成基準: deliberate bug → one-shot layer localization -------------
 
 def test_deliberate_cli_gap_localizes_to_L_cli(tmp_path):
-    # A real use-case gap: the persona does an operation the CLI now requires
-    # more for (milestone add without the mandatory --priority) — exactly the
-    # 顧客獲得タブ / milestone-priority class. Must localize to L_cli in one shot.
     scenario = {
         "seed": {"profession": "dev", "name": "D", "objective": "o"},
         "steps": [
@@ -54,11 +40,7 @@ def test_passed_scenario_is_not_diagnosable(tmp_path):
     assert diag["diagnosable"] is False
 
 
-# --- who_has_the_ball-class: injected but observed wrong → L_engine (read/derive)
-
 def _populate_workdir_with_injection(tmp_path):
-    """Run a real journey through an inbound_stimulus so tmp_path's project.json
-    genuinely contains a擬似着信 (source.injected=True)."""
     scenario = {
         "seed": {"profession": "sales", "name": "S", "objective": "o"},
         "steps": [
@@ -71,17 +53,12 @@ def _populate_workdir_with_injection(tmp_path):
     }
     report = sr.run_scenario(scenario, workdir=str(tmp_path))
     assert report["passed"] is True
-    # confirm the injected comm really is in the raw store
     store = json.loads((tmp_path / ".beacon" / "project.json").read_text())
     assert sb._has_injected_communication(store)
     return report
 
 
 def test_ingest_failure_attributed_to_engine_read_derive(tmp_path):
-    # The store genuinely holds the擬似着信; we synthesize a FAILED ball assert
-    # (as a buggy derive would produce) downstream of the inbound_stimulus. The
-    # bisect must say: data is present → the read/derive (engine) is at fault,
-    # not the data/store. This is the who_has_the_ball-class one-shot.
     _populate_workdir_with_injection(tmp_path)
     synthetic_report = {
         "passed": False,
@@ -102,13 +79,10 @@ def test_ingest_failure_attributed_to_engine_read_derive(tmp_path):
     diag = sb.diagnose_failure({}, synthetic_report)
     assert diag["responsible_layer"] == sb.LAYER_ENGINE
     assert "read/derive" in diag["boundary"]
-    # final-boundary authority stays SPEC, never handed to differential
     assert diag["expected_provenance"] == "spec"
 
 
 def test_inbound_persistence_failure_attributed_to_store(tmp_path):
-    # inbound_stimulus step itself failed and the store has NO injected comm →
-    # injection/persistence failed (store), not ingest processing.
     (tmp_path / ".beacon").mkdir(parents=True)
     (tmp_path / ".beacon" / "project.json").write_text(
         json.dumps({"profession": "sales", "opportunities": [
@@ -124,8 +98,6 @@ def test_inbound_persistence_failure_attributed_to_store(tmp_path):
     diag = sb.diagnose_failure({}, report)
     assert diag["responsible_layer"] == sb.LAYER_STORE
 
-
-# --- differential is localization-only, never correctness authority ----------
 
 def test_differential_is_hint_not_authority(tmp_path):
     _populate_workdir_with_injection(tmp_path)
@@ -147,14 +119,10 @@ def test_differential_is_hint_not_authority(tmp_path):
          "spec_source": "SPEC §6: 最新 inbound → ボールは自分"},
     ]}
     diag = sb.diagnose_failure({}, report, baseline_report=baseline)
-    # the FINAL expected stays SPEC-sourced ...
     assert diag["expected_provenance"] == "spec"
-    # ... and the differential rides alongside, explicitly labelled as a hint.
     assert diag["differential"]["expected_provenance"] == "differential"
     assert "baseline behaved thus" in diag["differential"]["note"]
 
-
-# --- non-invasive: no code-under-test imports (方針1 黒箱忠実度) --------------
 
 def test_bisect_does_not_import_code_under_test():
     src = (REPO / "lib" / "scenario_bisect.py").read_text(encoding="utf-8")
@@ -165,7 +133,6 @@ def test_bisect_does_not_import_code_under_test():
             imported.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-    # must not reach into the engine / store internals it is diagnosing
     forbidden = {"sales_entities", "commands", "inward_inject", "store_local",
                  "store", "api_client"}
     assert not (imported & forbidden), f"invasive import: {imported & forbidden}"

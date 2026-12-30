@@ -1,15 +1,3 @@
-"""Web UI table-doc rendering tests (ms-131 e-4498).
-
-The Documents tab renders a table-doc (format:table) as a read-only HTML table
-instead of markdown. The render helpers live in the SHARED region of
-server/static/index.html (so desktop/dist inherits them via desktop/build.py).
-This test extracts those pure functions and exercises them under node with
-browser globals stubbed, so a regression in the table rendering fails CI.
-
-Skipped when node is not installed (the functions are still covered by the
-Python model/CLI tests; this only guards the browser-side render).
-"""
-
 import os
 import shutil
 import subprocess

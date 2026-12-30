@@ -1,13 +1,3 @@
-"""Org membership endpoint tests (ms-118 / e-4232).
-
-Pins the contract of:
-  * POST   /api/orgs/{org_id}/members          — invite (所属のみ、participation-only)
-  * DELETE /api/orgs/{org_id}/members/{target}  — remove (owner/admin only)
-
-The headline regression is **participation-not-granted**: inviting a member
-must touch ONLY the org doc and never grant project access (= never write any
-project). We assert that by spying on db.save_project.
-"""
 from __future__ import annotations
 
 import copy
@@ -21,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # noqa: E402,F401
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+import firestore_client
+from fastapi.testclient import TestClient
+import app as app_module
 
 
 _orgs: dict[str, dict] = {}
@@ -46,7 +36,6 @@ def _mock_find_user_by_email(email):
 
 
 def _mock_save_project(project_id, data):
-    # participation-only regression の番人: invite/remove がここを呼んだら失格。
     _project_saves.append(project_id)
 
 
@@ -88,9 +77,7 @@ def _impersonate(uid, email=""):
 
 
 def _seed_org(owner="u1"):
-    """Create an org owned by `owner` and return its id."""
     _impersonate(owner)
-    # reuse the create endpoint so the owner membership shape is authentic
     r = client.post("/api/orgs", json={"name": "Acme"})
     assert r.status_code == 200, r.text
     return r.json()["org_id"]
@@ -104,7 +91,6 @@ def test_invite_grants_membership_only_not_project_access():
     assert r.status_code == 200, r.text
     members = {m["user_id"]: m["role"] for m in r.json()["members"]}
     assert members == {"u1": "owner", "uid-bob": "member"}
-    # ★ participation-only: no project was written by the invite.
     assert _project_saves == []
 
 
@@ -113,7 +99,7 @@ def test_invite_by_non_member_is_404():
     oid = _seed_org("u1")
     _impersonate("stranger")
     r = client.post(f"/api/orgs/{oid}/members", json={"email": "bob@x"})
-    assert r.status_code == 404  # org は非 member に存在を漏らさない
+    assert r.status_code == 404
 
 
 def test_invite_unknown_email_is_404():
@@ -136,7 +122,7 @@ def test_invite_userid_instead_of_email_is_400():
     oid = _seed_org("u1")
     _impersonate("u1")
     r = client.post(f"/api/orgs/{oid}/members", json={"email": "uid-bob"})
-    assert r.status_code == 400  # add-member は email を受ける (user-id 不可)
+    assert r.status_code == 400
 
 
 def test_invite_existing_member_is_409_no_silent_demote():
@@ -144,12 +130,11 @@ def test_invite_existing_member_is_409_no_silent_demote():
     oid = _seed_org("u1")
     _impersonate("u1")
     client.post(f"/api/orgs/{oid}/members", json={"email": "bob@x", "role": "admin"})
-    # 再追加 (role 未指定=member) は 409 で弾き、admin を silent 降格しない。
     r = client.post(f"/api/orgs/{oid}/members", json={"email": "bob@x"})
     assert r.status_code == 409
     show = client.get(f"/api/orgs/{oid}").json()
     bob = [m for m in show["members"] if m["user_id"] == "uid-bob"][0]
-    assert bob["role"] == "admin"  # 元の role が保たれる
+    assert bob["role"] == "admin"
 
 
 def test_remove_member_by_owner_ok():
@@ -167,7 +152,6 @@ def test_remove_member_by_plain_member_is_403():
     oid = _seed_org("u1")
     _impersonate("u1")
     client.post(f"/api/orgs/{oid}/members", json={"email": "bob@x"})
-    # bob (plain member) tries to remove the owner
     _impersonate("uid-bob")
     r = client.delete(f"/api/orgs/{oid}/members/u1")
     assert r.status_code == 403
@@ -177,4 +161,4 @@ def test_remove_last_owner_is_400():
     oid = _seed_org("u1")
     _impersonate("u1")
     r = client.delete(f"/api/orgs/{oid}/members/u1")
-    assert r.status_code == 400  # org を owner 不在にしない
+    assert r.status_code == 400

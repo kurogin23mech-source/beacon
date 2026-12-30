@@ -1,17 +1,3 @@
-"""The "no test writes to the checkout" guard must be able to go red (ms-180).
-
-`scripts/check-tests-dont-mutate-repo.py` enforces the rule that cost three CI
-rounds to localise: an inversion test edited `bin/beacon` in place, and the
-other xdist workers executed the half-written file, failing a different
-unrelated test each run.
-
-A guard whose green is read as safety has to be shown going red on the very
-defect it exists to find — otherwise a loose match (a renamed constant, a
-spelling it does not know, a write form it does not model) leaves a guard that
-can only ever pass. So each shape the guard claims to model is planted here and
-required to be reported, and the real suite is required to be clean.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -56,7 +42,6 @@ PLANTED = [
 @pytest.mark.parametrize("label, statement", PLANTED,
                          ids=[p[0] for p in PLANTED])
 def test_guard_catches_each_modelled_write_shape(tmp_path, label, statement):
-    """Every write form the guard's docstring claims to model must be caught."""
     planted = tmp_path / "test_planted.py"
     planted.write_text(f"{HEADER}\n\ndef test_x():\n    {statement}\n",
                        encoding="utf-8")
@@ -73,11 +58,6 @@ def test_guard_catches_each_modelled_write_shape(tmp_path, label, statement):
 
 
 def test_guard_does_not_flag_scratch_paths(tmp_path):
-    """Writing under `tmp_path` is how tests are supposed to work.
-
-    If the guard flagged those too, the only way to get it green would be to
-    switch it off — and a guard that is switched off protects nothing.
-    """
     planted = tmp_path / "test_scratch.py"
     planted.write_text(
         "from pathlib import Path\n"
@@ -89,7 +69,6 @@ def test_guard_does_not_flag_scratch_paths(tmp_path):
 
 
 def test_the_real_suite_does_not_write_to_the_checkout():
-    """The rule, applied to this repo."""
     proc = subprocess.run([sys.executable, str(SCRIPT)],
                           capture_output=True, text=True, timeout=300)
     assert proc.returncode == 0, (
@@ -97,22 +76,10 @@ def test_the_real_suite_does_not_write_to_the_checkout():
 
 
 def test_the_guard_is_wired_into_the_strict_ci_gate():
-    """A guard nobody runs is documentation.
-
-    This checks only ONE end of "wired in" — that the gate script calls the
-    guard. It passed for weeks while the guard never actually ran, because the
-    workflow calling the script filtered pull requests by path and the guard's
-    trees were not in the list. The other end — that the gate fires for the
-    trees the guard walks — is
-    `tests/test_drift_guards_actually_run_ms180.py::test_the_pr_gate_fires_for_every_pull_request`.
-    Do not read this test alone as "the guard runs" (ms-180 follow-up).
-    """
     gate = (REPO / "scripts" / "ci-strict-drift-guards.sh").read_text(
         encoding="utf-8")
     assert "check-tests-dont-mutate-repo.py" in gate
 
 
 def test_the_guard_needs_no_pytest_to_run():
-    """`ci-strict-drift-guards.sh` is also called from the lint-docs job, which
-    has no pytest installed."""
     assert "import pytest" not in SCRIPT.read_text(encoding="utf-8")

@@ -1,12 +1,3 @@
-"""Tests for Store.get_milestone (ms-84 Phase 1).
-
-Both LocalStore and StoreApi must return a milestone dict shaped like the
-cloud API ``GET /milestones/{ms_id}`` response (= base milestone fields
-plus ``total_tasks`` / ``done_tasks`` / JSON-serialised ``entries``). The
-two backends share an error contract: ``ValueError`` when the milestone
-is unknown, so CLI sites don't have to branch on backend type.
-"""
-
 from __future__ import annotations
 
 import json
@@ -63,11 +54,6 @@ PROJECT_FIXTURE = {
 }
 
 
-# ---------------------------------------------------------------------------
-# LocalStore
-# ---------------------------------------------------------------------------
-
-
 def _make_local_store(data: dict) -> LocalStore:
     tmpdir = tempfile.mkdtemp(prefix="beacon-store-test-")
     beacon_dir = os.path.join(tmpdir, ".beacon")
@@ -85,7 +71,6 @@ def test_local_get_milestone_returns_task_counts():
     assert ms["title"] == "first"
     assert ms["total_tasks"] == 2
     assert ms["done_tasks"] == 1
-    # entries_to_json keeps order + structure
     assert [e["id"] for e in ms["entries"]] == ["e-100", "e-101"]
 
 
@@ -103,14 +88,7 @@ def test_local_get_milestone_unknown_raises_value_error():
         store.get_milestone("ms-404")
 
 
-# ---------------------------------------------------------------------------
-# StoreApi
-# ---------------------------------------------------------------------------
-
-
 class FakeClient:
-    """Just enough of ApiClient for get_milestone wiring tests."""
-
     def __init__(self, milestones: dict, raise_404_for: set[str] | None = None):
         self._ms = milestones
         self._404 = raise_404_for or set()

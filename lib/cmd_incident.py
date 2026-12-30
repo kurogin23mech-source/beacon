@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_incident.py — the `beacon incident *` command family (ms-127 e-4320).
-
-Extracted verbatim from commands.py (god-module split). Depends only on
-commands_shared (upward) + leaf domain modules, never on commands.py — acyclic
-(SPEC 方針4). commands.py re-imports these names for dispatch + `commands.X`.
-
-C10 thin-action audit (ms-142 e-5527, spine §5): this family is the *pure
-record* case — every verb is ``core.incident_*`` (record L2) + local
-validation/filter/output (business L3), with **adapter = ∅** (no subprocess,
-no outward effect). Already in the target shape, so no port extraction is
-needed; recorded here as audited-and-conformant, not skipped.
-"""
-
 import json
 import os
 import sys
@@ -61,11 +48,6 @@ def cmd_incident_escalate():
         print("Error: incident id and -m <target-id> required")
         sys.exit(1)
     data = load_project()
-    # ms-164 e-5947: resolve the escalation target GENERICALLY (any target class,
-    # not just a milestone) here in the CLI layer — occupation.resolve_target is the
-    # profession-agnostic resolver, and core (which does the append) cannot import
-    # occupation. ``-m`` still names the target but now accepts any target id
-    # (ms-… / opp-… / a descriptor class). A bad / unknown id raises a clear error.
     import occupation
     try:
         target = occupation.resolve_target(data, target_id)
@@ -74,7 +56,6 @@ def cmd_incident_escalate():
         sys.exit(1)
     tid = target.get("id", target_id)
     op, incident, task = core.incident_escalate(data, incident_id, target)
-    # Keep ``ms_id`` in the audit op for back-compat; add generic ``target_id``.
     save_project(data, op={"type": "incident_escalate", "entry_id": incident_id,
                            "target_id": tid, "ms_id": tid, "task_id": task["id"]})
     print(f"Incident escalated: {incident_id} → {tid} as task {task['id']}")
@@ -82,19 +63,6 @@ def cmd_incident_escalate():
 
 
 def cmd_incident_list():
-    """List incidents.
-
-    Filters:
-      -o <op-id>          only this Operation
-      --status <status>   open / closed (default: all)
-      --include-closed    shorthand for --status closed but additive
-      --json              machine-readable output
-
-    Used by:
-      - /beacon-operation-review Step 6.5 (open Incident close 誘導)
-      - /beacon-retrospect (past Incident history retrospection, UC10-O6 / e-619)
-      - Direct CLI inspection
-    """
     op_filter = os.environ.get("BEACON_OPERATION_ID", "")
     status_filter = os.environ.get("BEACON_INCIDENT_STATUS", "")
     include_closed = os.environ.get("BEACON_INCLUDE_CLOSED", "") == "1"
@@ -109,10 +77,6 @@ def cmd_incident_list():
             if entry.get("type") != "incident":
                 continue
             entry_status = entry.get("status", "open")
-            # status_filter wins; if not specified, default is to show open only
-            # unless --include-closed is set. Treat "closed" / "resolved" /
-            # "cancelled" all as "not open" for the include_closed shorthand
-            # since Beacon's incident states are not fully standardized yet.
             if status_filter:
                 if status_filter != entry_status:
                     continue
@@ -132,7 +96,6 @@ def cmd_incident_list():
                 "resolution": entry.get("resolution", ""),
             })
 
-    # Most recent first
     results.sort(key=lambda r: r.get("created_at", ""), reverse=True)
 
     if json_mode:

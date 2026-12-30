@@ -1,20 +1,3 @@
-"""Tests for the cloud changelog persistence + GET endpoint (ms-14 e-825).
-
-Covers:
-
-- ``firestore_client.append_changelog`` writes a document with a
-  millisecond-prefixed ID and the entry fields.
-- ``firestore_client.list_changelog`` reads back newest-first, honours
-  ``since`` filtering, and caps ``limit``.
-- ``operations._append_changelog`` writes BOTH the local jsonl AND the
-  Firestore changelog when running in cloud mode (or close enough — the
-  test substitutes a fake firestore_client).
-- ``GET /api/projects/{id}/changelog`` returns ``{entries, next_since,
-  limit}`` and forwards the access-control check from ``_load``.
-- The ContextVars set by ``set_audit_context`` end up on the persisted
-  entry (ip / user_agent / email).
-"""
-
 from __future__ import annotations
 
 import copy
@@ -29,10 +12,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # noqa: E402
+import firestore_client
 
 
-# In-memory subcollection store, indexed by (project_id, doc_id).
 _store: dict[str, dict] = {}
 _changelog: dict[str, dict[str, dict]] = {}
 
@@ -50,7 +32,6 @@ def mock_list_projects(*args, **kwargs):
 
 
 def mock_append_changelog(project_id: str, entry: dict) -> str:
-    """In-memory replacement that assigns a ts-prefixed id, like Firestore."""
     now = datetime.datetime.now(datetime.timezone.utc)
     doc_id = now.strftime("%Y%m%dT%H%M%S.%f") + "-mock"
     payload = dict(entry)
@@ -75,9 +56,6 @@ def mock_list_changelog(project_id: str, *, since: str | None = None,
 
 
 def _rebind_firestore_mocks():
-    """Re-attach mocks via app.db so cross-file collection order doesn't
-    strand us with a different module object (other test files
-    `sys.modules.pop("firestore_client", None)`)."""
     import app as _app
     db_module = _app.db
     db_module.get_project = mock_get_project
@@ -89,9 +67,9 @@ def _rebind_firestore_mocks():
     sys.modules["firestore_client"] = db_module
 
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
-import operations as operations_module  # noqa: E402
+from fastapi.testclient import TestClient
+import app as app_module
+import operations as operations_module
 
 app_module._auth_enabled = False
 client = TestClient(app_module.app)
@@ -116,11 +94,6 @@ def reset_store():
     yield
     _store.clear()
     _changelog.clear()
-
-
-# ---------------------------------------------------------------------------
-# firestore_client direct helpers (purely the mock, not Firestore)
-# ---------------------------------------------------------------------------
 
 
 def test_append_changelog_returns_id_and_persists():
@@ -162,14 +135,7 @@ def test_list_changelog_limit_capped():
     assert len(out) == 500, "limit must be clamped to 500"
 
 
-# ---------------------------------------------------------------------------
-# operations._append_changelog cloud-mode persistence
-# ---------------------------------------------------------------------------
-
-
 def test_append_changelog_cloud_sink_writes_to_firestore(monkeypatch):
-    """_append_changelog should land an entry on the firestore mock when
-    we're effectively in 'cloud mode' (firestore_client is on sys.modules)."""
     monkeypatch.setenv("BEACON_PROJECT_FILE", "")
     operations_module._append_changelog(
         PROJECT_ID,
@@ -187,11 +153,7 @@ def test_append_changelog_cloud_sink_writes_to_firestore(monkeypatch):
 
 
 def test_append_changelog_picks_up_audit_contextvars(monkeypatch):
-    """ContextVars set by AuditLogMiddleware (or set_audit_context directly)
-    must appear on the persisted entry — that's the whole reason they exist.
-    """
     monkeypatch.setenv("BEACON_PROJECT_FILE", "")
-    # Run inside a fresh context so we don't pollute other tests.
     import contextvars
     ctx = contextvars.copy_context()
 
@@ -218,7 +180,6 @@ def test_append_changelog_picks_up_audit_contextvars(monkeypatch):
 
 
 def test_append_changelog_never_raises_on_sink_failure(monkeypatch):
-    """A broken Firestore must not break the actual write path."""
     monkeypatch.setenv("BEACON_PROJECT_FILE", "")
 
     def _boom(*args, **kwargs):
@@ -226,15 +187,9 @@ def test_append_changelog_never_raises_on_sink_failure(monkeypatch):
 
     monkeypatch.setattr(app_module.db, "append_changelog", _boom)
 
-    # Must not raise.
     operations_module._append_changelog(
         PROJECT_ID, op_name="test.op", actor="alice",
     )
-
-
-# ---------------------------------------------------------------------------
-# GET /api/projects/{id}/changelog
-# ---------------------------------------------------------------------------
 
 
 def test_get_changelog_returns_envelope_with_pagination_cursor():
@@ -245,8 +200,6 @@ def test_get_changelog_returns_envelope_with_pagination_cursor():
     body = r.json()
     assert body["limit"] == 10
     assert [e["op"] for e in body["entries"]] == ["b", "a"]
-    # ``next_since`` is the oldest ts in this page so the UI can scroll
-    # further into the past with ``?since=...`` set to it.
     assert body["next_since"] == "2026-06-01T00:00:00Z"
 
 

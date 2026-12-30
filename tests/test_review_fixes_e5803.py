@@ -1,12 +1,3 @@
-"""Coverage for the e-5803 independent-review fixes (PR #696).
-
-Pins the fixes accepted from the full-PR AX + maintainability review:
-  * AX-8: the allowlist-miss sentinel is private (not an importable foot-gun).
-  * AX-3: render_halt_inject emits a runnable, scope-aware `beacon resume` command.
-  * Maint-F4: the Claude hook's `bus_delivery is None` fallback fails CLOSED
-    (every auto-execute downgraded), previously untested.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -15,8 +6,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
-import bus_delivery as bd  # noqa: E402
-import stop_signal as ss  # noqa: E402
+import bus_delivery as bd
+import stop_signal as ss
 
 HOOK_PATH = REPO / "bin" / "beacon-bus-inbox-hook.py"
 
@@ -33,8 +24,6 @@ def _load_claude_hook():
 
 class TestAllowlistMissSentinelPrivate:
     def test_public_constant_is_gone(self):
-        # AX-8: an importable empty-string sentinel is a foot-gun
-        # (reason == bd.DOWNGRADE_ALLOWLIST_MISS aliases "unset").
         assert not hasattr(bd, "DOWNGRADE_ALLOWLIST_MISS")
         assert hasattr(bd, "_DOWNGRADE_ALLOWLIST_MISS")
 
@@ -60,7 +49,6 @@ class TestRenderHaltInjectResumeCommand:
 
 class TestClaudeHookFallbackFailsClosed:
     def test_auto_execute_downgraded_when_module_missing(self, monkeypatch):
-        # Maint-F4: no shared module → fail CLOSED, never a forced Skill invoke.
         m = _load_claude_hook()
         monkeypatch.setattr(m, "_import_bus_delivery", lambda: None)
         delivery, dgf, _reason = m._classify_delivery(

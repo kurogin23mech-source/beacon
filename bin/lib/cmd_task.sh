@@ -1,18 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — task family (cmd_task_*)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly (`bash bin/lib/cmd_task.sh` does
-# nothing useful; it only defines functions). bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-#
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag _guard_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_task_add() {
     ensure_project
@@ -164,20 +152,9 @@ cmd_task_done() {
     local reason=""
     local reason_set=0
     local acknowledge=0
-    # ms-154 e-5650: capture WHO decided (decided_by) and the real grounds
-    # (evidence links) so the done judgment lands on the decision arm with
-    # audit value, not a route-assumed default. --evidence is repeatable.
     local decided_by=""
     local evidence=""
-    # ms-166 e-6600: 何が得られたか (= 計画の文面は done 時点で古くなる)。
     local outcome=""
-    # ms-166 e-6898: 受入条件の節ごとの判定。--ac-verdict は繰り返し可 (--evidence と
-    # 同規約の改行区切りで渡す)。--ac-waive は判定を出さずに通す理由 (= 債務として残る)。
-    #
-    # 旗名が --ac でないのは、--ac が既に --acceptance-criteria の別名として
-    # task add / task update / milestone add / milestone update で「受入条件の
-    # 全文を書く」意味に使われているため (独立レビュー 2 体が指摘)。同じ短い旗が
-    # 同じ task ファミリー内で「書く」と「判定する」の逆方向を指す状態を作らない。
     local ac_verdicts=""
     local ac_waive=""
 
@@ -200,9 +177,6 @@ cmd_task_done() {
         echo "Usage: beacon task done <entry-id> --reason <text> (--ac-verdict \"<n>:<met|partial|not-met>[:<根拠>]\" ... | --ac-waive <text>) [--outcome <text>] [-p <progress>] [--decided-by <who>] [--evidence <link>]"
         exit 1
     fi
-    # e-976: forward BEACON_REASON only when --reason was passed so the python
-    # gate can distinguish "operator omitted the flag" (refuse) from
-    # "operator passed --reason ''" (explicit waiver, accepted but discouraged).
     if [ "$reason_set" = "1" ]; then
         BEACON_ENTRY_ID="$entry_id" BEACON_PROGRESS="$progress" BEACON_REASON="$reason" \
             BEACON_OUTCOME="$outcome" \
@@ -227,8 +201,6 @@ cmd_task_cancel() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -r|--reason) reason="${2:-}"; shift 2 ;;
-            # ms-166 e-6893: cancel も終端遷移なので監査エントリが要る。理由を
-            # 意図して省く明示経路 (task done / milestone done と同じ 2 択)。
             --acknowledge) acknowledge="1"; shift ;;
             -?*)           _guard_flag "$1" ;;
             *)           entry_id="$1";  shift   ;;
@@ -279,8 +251,6 @@ cmd_task_list() {
         BEACON_TYPE_FILTER="$type_filter" python3 "$COMMANDS_PY" task_list
 }
 
-# ms-166 e-6911 — "which task should I do next", ordered by priority.
-# The ordering itself lives in lib/next_action.py; this only carries the flags.
 cmd_task_next() {
     ensure_project
     local ms_id=""
@@ -298,8 +268,6 @@ cmd_task_next() {
                 ;;
             -?*)           _guard_flag "$1" ;;
             *)
-                # e-6918 の型 (余分な位置引数を黙って捨てる) を新しい動詞で作らない。
-                # 旗でないゴミは _guard_positional (兄弟 task add と同形) に委ねる。
                 _guard_positional "$1" "Usage: beacon task next [-m <ms-id>] [--json]"
                 ;;
         esac

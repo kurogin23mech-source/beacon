@@ -1,19 +1,3 @@
-"""Bulk outreach with the human 1-confirm gate — ms-132 e-4504 (SPEC 方針4).
-
-The point of this feature is the *approval boundary*: no non-human path can cause
-an external send's recorded effect, and nothing is sent/recorded before the human
-confirm. These tests lock the structural invariants:
-
-- plan (dry-run) writes only a pending batch — no 証跡, no phase change;
-- authorize (--confirm) is refused from a bus-origin context (`BEACON_BUS_ORIGIN`);
-- a send-record is refused unless an *authorized* batch contains that recipient,
-  and refused on a double-send;
-- the happy path plan → confirm → record writes the outbound Communication and
-  drives the row 未接触 → 連絡済.
-
-Plus the sales_entities batch-model unit invariants.
-"""
-
 from __future__ import annotations
 
 import json
@@ -25,20 +9,11 @@ import pytest
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import commands  # noqa: E402
-import cmd_acquisition  # noqa: E402  (ms-127 e-4839: acquisition handlers live here)
-import sales_entities as se  # noqa: E402
-
-# e-4320 rule: cmd_acquisition_* handlers resolve helpers (get_store /
-# load_project / _read_bus_budget / _refuse_if_bus_origin …) from
-# cmd_acquisition's own namespace (each `from commands_shared import X` binds an
-# independent copy). To stub any of them, patch `cmd_acquisition.X`, NOT
-# `commands.X` — the latter is a silent no-op on this call path.
-
+import commands
+import cmd_acquisition
+import sales_entities as se
 
 def _write(cwd: Path, data: dict) -> None:
-    # ms-148 e-5414: SQLite is the source of truth; a direct project.json write
-    # only touches the read-only mirror. Seed through the store.
     from store import get_store
     store = get_store(project_file=str(cwd / ".beacon" / "project.json"))
     if hasattr(store, "apply"):
@@ -50,8 +25,6 @@ def _write(cwd: Path, data: dict) -> None:
 def _read(cwd: Path) -> dict:
     return json.loads((cwd / ".beacon" / "project.json").read_text(encoding="utf-8"))
 
-
-# --- batch-model unit invariants -------------------------------------------
 
 def test_batch_lifecycle_pending_authorize():
     data = {}
@@ -77,7 +50,6 @@ def test_record_requires_authorized_batch():
     data = {}
     se.create_send_batch(data, doc_id="d", recipients=[{"acc_id": "acc-1"}],
                          message_digest="x", message_preview="p", created_at="T0")
-    # pending, not authorized → record refuses
     with pytest.raises(ValueError):
         se.record_batch_send(data, "d", "acc-1", at="T1")
 
@@ -88,21 +60,19 @@ def test_record_rejects_non_recipient_and_double_send():
                              message_digest="x", message_preview="p", created_at="T0")
     se.authorize_send_batch(data, b["id"], at="T1")
     with pytest.raises(ValueError):
-        se.record_batch_send(data, "d", "acc-9", at="T2")  # not a recipient
+        se.record_batch_send(data, "d", "acc-9", at="T2")
     se.record_batch_send(data, "d", "acc-1", at="T2")
     with pytest.raises(ValueError):
-        se.record_batch_send(data, "d", "acc-1", at="T3")  # double send
-    assert se.find_send_batch(data, b["id"])["status"] == "sent"  # all recipients done
+        se.record_batch_send(data, "d", "acc-1", at="T3")
+    assert se.find_send_batch(data, b["id"])["status"] == "sent"
 
-
-# --- CLI structural-gate tests ---------------------------------------------
 
 @pytest.fixture
 def outreach_cwd(tmp_path, monkeypatch):
     cwd = tmp_path / "proj"
     (cwd / ".beacon").mkdir(parents=True)
     data = se.build_sales_project("Smoke", "close")
-    se.acquisition_add(data, "獲得A")  # acq-1
+    se.acquisition_add(data, "獲得A")
     for name in ("未A", "未B"):
         aid = se.account_add(data, name, phase="未接触")
         se.find_account(data, aid)["contacts"] = [
@@ -110,7 +80,6 @@ def outreach_cwd(tmp_path, monkeypatch):
     _write(cwd, data)
     monkeypatch.chdir(cwd)
     monkeypatch.setenv("BEACON_PROJECT_FILE", str(cwd / ".beacon" / "project.json"))
-    # build an attack-list and fill it with the two 未接触 accounts
     _clear(monkeypatch)
     monkeypatch.setenv("BEACON_ACQ_ID", "acq-1")
     monkeypatch.setenv("BEACON_ACQ_LIST_TITLE", "攻略")
@@ -168,30 +137,27 @@ def test_plan_writes_pending_batch_only(outreach_cwd, monkeypatch, capsys):
     assert out["recipient_count"] == 2
     assert {r["acc_id"] for r in out["recipients"]} == {"acc-1", "acc-2"}
     data = _read(cwd)
-    # nothing sent/recorded: no communications, batch pending
     for a in data["accounts"]:
         assert not a.get("communications")
     assert se.pending_send_batch_for_doc(data, doc_id) is not None
 
 
 def test_confirm_is_refused_from_bus_origin(outreach_cwd, monkeypatch, capsys):
-    # THE structural invariant: an autonomous/bus context can never authorize.
     cwd, doc_id = outreach_cwd
     _plan(monkeypatch, capsys, doc_id)
     _clear(monkeypatch)
     monkeypatch.setenv("BEACON_DOC_ID", doc_id)
     monkeypatch.setenv("BEACON_CONFIRM", "1")
-    monkeypatch.setenv("BEACON_BUS_ORIGIN", "1")  # simulate DM/auto-execute origin
+    monkeypatch.setenv("BEACON_BUS_ORIGIN", "1")
     with pytest.raises(SystemExit) as ei:
         commands.cmd_acquisition_attack_list_send()
     assert ei.value.code == 1
-    # batch must remain pending (not authorized)
     assert se.pending_send_batch_for_doc(_read(cwd), doc_id) is not None
 
 
 def test_record_refused_before_confirm(outreach_cwd, monkeypatch, capsys):
     cwd, doc_id = outreach_cwd
-    _plan(monkeypatch, capsys, doc_id)  # pending, not authorized
+    _plan(monkeypatch, capsys, doc_id)
     _clear(monkeypatch)
     monkeypatch.setenv("BEACON_DOC_ID", doc_id)
     monkeypatch.setenv("BEACON_SEND_ACC_ID", "acc-1")
@@ -223,13 +189,8 @@ def _record(monkeypatch, capsys, doc_id, acc_id, mid="m1",
 
 
 def test_confirm_is_refused_when_armed(outreach_cwd, monkeypatch, capsys):
-    # An armed (autonomous DM-reply) session must not authorize a bulk send:
-    # arming grants auto-reply budget, not blanket send authorization.
     cwd, doc_id = outreach_cwd
     _plan(monkeypatch, capsys, doc_id)
-    # ms-127 e-4839: cmd_acquisition_attack_list_send resolves _read_bus_budget
-    # from cmd_acquisition's namespace (imported from commands_shared), so patch
-    # there — patching commands.* would be a silent no-op (the e-4320 rule).
     monkeypatch.setattr(cmd_acquisition, "_read_bus_budget",
                         lambda: {"total": 5, "used": 0})
     _clear(monkeypatch)
@@ -238,7 +199,7 @@ def test_confirm_is_refused_when_armed(outreach_cwd, monkeypatch, capsys):
     with pytest.raises(SystemExit) as ei:
         commands.cmd_acquisition_attack_list_send()
     assert ei.value.code == 1
-    assert se.pending_send_batch_for_doc(_read(cwd), doc_id) is not None  # still pending
+    assert se.pending_send_batch_for_doc(_read(cwd), doc_id) is not None
 
 
 def test_happy_path_confirm_then_record_drives_phase_and_records_証跡(
@@ -264,12 +225,11 @@ def test_record_requires_message_id(outreach_cwd, monkeypatch, capsys):
     _confirm(monkeypatch, doc_id)
     capsys.readouterr()
     with pytest.raises(SystemExit) as ei:
-        _record(monkeypatch, capsys, doc_id, "acc-1", mid="")  # missing message-id
+        _record(monkeypatch, capsys, doc_id, "acc-1", mid="")
     assert ei.value.code == 1
 
 
 def test_record_refuses_content_mismatch(outreach_cwd, monkeypatch, capsys):
-    # The recorded send's 文面 must match the confirmed one (digest bind).
     cwd, doc_id = outreach_cwd
     _plan(monkeypatch, capsys, doc_id)
     _confirm(monkeypatch, doc_id)
@@ -287,7 +247,7 @@ def test_record_double_send_refused_via_cli(outreach_cwd, monkeypatch, capsys):
     capsys.readouterr()
     _record(monkeypatch, capsys, doc_id, "acc-1")
     with pytest.raises(SystemExit) as ei:
-        _record(monkeypatch, capsys, doc_id, "acc-1")  # already sent
+        _record(monkeypatch, capsys, doc_id, "acc-1")
     assert ei.value.code == 1
 
 
@@ -301,30 +261,26 @@ def _row_cells(doc_id, acc_id):
 
 
 def test_send_record_stamps_last_contact(outreach_cwd, monkeypatch, capsys):
-    # e-4623: the 最終接触日 (last_contact) column was schema-defined but no contact
-    # flow wrote it. send-record must fill it (= 送信日) on the SAME write as the
-    # phase drive — phase and date commit together (no partial write).
     cwd, doc_id = outreach_cwd
     _plan(monkeypatch, capsys, doc_id)
     _confirm(monkeypatch, doc_id)
     capsys.readouterr()
-    assert not _row_cells(doc_id, "acc-1").get("last_contact")  # empty before
+    assert not _row_cells(doc_id, "acc-1").get("last_contact")
     _record(monkeypatch, capsys, doc_id, "acc-1", mid="msg-1")
     cells = _row_cells(doc_id, "acc-1")
-    assert cells["last_contact"] == commands._now_iso()[:10]     # stamped = today
-    assert cells["phase"] == "連絡済"                            # committed together
+    assert cells["last_contact"] == commands._now_iso()[:10]
+    assert cells["phase"] == "連絡済"
 
 
 def test_plan_excludes_rows_without_email(outreach_cwd, monkeypatch, capsys):
     cwd, doc_id = outreach_cwd
-    # add a 3rd account with NO contact email, and put it on the list
     data = _read(cwd)
-    se.account_add(data, "未C", phase="未接触")  # acc-3, no contacts
+    se.account_add(data, "未C", phase="未接触")
     _write(cwd, data)
     _clear(monkeypatch)
     monkeypatch.setenv("BEACON_DOC_ID", doc_id)
     monkeypatch.setenv("BEACON_JSON", "1")
-    commands.cmd_acquisition_attack_list_fill()  # adds acc-3 as a row
+    commands.cmd_acquisition_attack_list_fill()
     capsys.readouterr()
     out = _plan(monkeypatch, capsys, doc_id)
     assert "acc-3" in out["skipped_no_email"]

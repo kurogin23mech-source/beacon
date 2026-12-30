@@ -1,5 +1,3 @@
-"""Canonical Beacon Skill reader, renderer, and content-addressed installer."""
-
 from __future__ import annotations
 
 import hashlib
@@ -361,7 +359,6 @@ def prune_skill(
     dry_run: bool = False,
     force: bool = False,
 ) -> list[dict]:
-    """Remove explicitly named, managed install snapshots."""
     if not targets or any(target not in TARGETS for target in targets):
         raise SkillConversionError("target must be claude, codex, or both")
     home = Path(home)

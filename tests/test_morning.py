@@ -1,5 +1,3 @@
-"""Tests for the morning briefing aggregator (ms-55 e-1650)."""
-
 from __future__ import annotations
 
 import os
@@ -10,9 +8,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import morning  # noqa: E402
-import stop_signal  # noqa: E402
-import claims  # noqa: E402
+import morning
+import stop_signal
+import claims
 
 
 NOW = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
@@ -21,10 +19,6 @@ NOW = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
 def _iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
-# ---------------------------------------------------------------------------
-# Event factories
-# ---------------------------------------------------------------------------
 
 def _stop_event(*, ts, scope="global", target_kind="", target_id="",
                 reason_kind="manual", reason=""):
@@ -61,14 +55,9 @@ def _release_event(*, ts, outcome="completed", reason=""):
     }
 
 
-# ---------------------------------------------------------------------------
-# build_briefing
-# ---------------------------------------------------------------------------
-
 def test_empty_input_returns_empty_briefing():
     b = morning.build_briefing([])
     assert b.entries == []
-    # All bucket counts present and 0.
     for bucket in morning.BUCKETS:
         assert b.counts[bucket] == 0
 
@@ -88,7 +77,6 @@ def test_stop_signal_buckets_as_halted():
 
 
 def test_stuck_signal_buckets_as_needs_attention():
-    """STUCK = stop signal with reason_kind=stuck → 介入要望, not 停止."""
     events = [_stop_event(
         ts=_iso(NOW - timedelta(minutes=45)),
         scope="scoped", target_kind="session", target_id="sv-stuck",
@@ -151,11 +139,11 @@ def test_window_filters_out_old():
     since = NOW - timedelta(hours=1)
     events = [
         _release_event(
-            ts=_iso(NOW - timedelta(hours=5)),  # too old
+            ts=_iso(NOW - timedelta(hours=5)),
             outcome="completed",
         ),
         _release_event(
-            ts=_iso(NOW - timedelta(minutes=10)),  # in window
+            ts=_iso(NOW - timedelta(minutes=10)),
             outcome="completed",
         ),
     ]
@@ -167,11 +155,11 @@ def test_window_filters_out_future():
     until = NOW
     events = [
         _release_event(
-            ts=_iso(NOW + timedelta(hours=1)),  # future, excluded
+            ts=_iso(NOW + timedelta(hours=1)),
             outcome="completed",
         ),
         _release_event(
-            ts=_iso(NOW - timedelta(minutes=10)),  # in window
+            ts=_iso(NOW - timedelta(minutes=10)),
             outcome="completed",
         ),
     ]
@@ -180,8 +168,6 @@ def test_window_filters_out_future():
 
 
 def test_ignored_channel_skipped():
-    """Events on unrelated channels (= dm, ops, etc.) must not show
-    up in the briefing."""
     events = [{
         "event_id": "e1",
         "channel": "dm",
@@ -216,8 +202,6 @@ def test_extra_entries_outside_window_skipped():
 
 
 def test_extra_entries_invalid_bucket_skipped():
-    """Defensive: a synthetic entry with a bogus bucket must not pollute
-    the digest."""
     extra = [morning.BriefingEntry(
         bucket="nonsense",
         title="bad",
@@ -248,8 +232,6 @@ def test_entries_sorted_by_at():
 
 
 def test_resume_event_not_surfaced():
-    """A resume event on stop-signal channel must not show up in the
-    briefing — it's housekeeping, not a morning event."""
     resume_payload = stop_signal.build_resume_payload(
         scope="global",
         issued_by_session_id="sv-A",
@@ -271,13 +253,8 @@ def test_garbage_event_safe():
         {},
         {"channel": "stop-signal", "payload": {}, "created_at": _iso(NOW)},
     ]
-    # Should not crash; should not produce entries.
-    assert morning.build_briefing(events).entries == []  # type: ignore[arg-type]
+    assert morning.build_briefing(events).entries == []
 
-
-# ---------------------------------------------------------------------------
-# render_briefing
-# ---------------------------------------------------------------------------
 
 def test_render_empty_briefing_shows_all_buckets():
     b = morning.build_briefing([])
@@ -315,6 +292,5 @@ def test_render_summary_counts():
     b = morning.build_briefing(events)
     rendered = morning.render_briefing(b)
     assert "summary:" in rendered
-    # 1 completed, 1 halted, 0 skipped, 0 needs_attention
     assert "✓ 1" in rendered
     assert "⚠ 1" in rendered

@@ -1,5 +1,3 @@
-"""Unit tests for core.py - pure business logic, no I/O."""
-
 import sys
 import os
 import pytest
@@ -8,12 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 import core
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 def make_project(**kwargs):
-    """Create a minimal valid project dict."""
     base = {"name": "test", "milestones": []}
     base.update(kwargs)
     return base
@@ -34,10 +27,6 @@ def make_entry(eid="e-1", etype="task", desc="task1", status="todo"):
         "created_at": "2026-05-11", "done_at": None, "meta": {},
     }
 
-
-# ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
 
 class TestValidation:
     def test_valid_project(self):
@@ -72,10 +61,6 @@ class TestValidation:
         with pytest.raises(ValueError, match="does not match"):
             core.validate_project(data)
 
-
-# ---------------------------------------------------------------------------
-# Lookups
-# ---------------------------------------------------------------------------
 
 class TestLookups:
     def test_find_target_by_id(self):
@@ -138,10 +123,6 @@ class TestLookups:
         assert core.find_entry(data, "e-99") is None
 
 
-# ---------------------------------------------------------------------------
-# Milestone operations
-# ---------------------------------------------------------------------------
-
 class TestMilestones:
     def test_add(self):
         data = make_project()
@@ -164,18 +145,16 @@ class TestMilestones:
         assert "description" not in data["milestones"][0]
 
     def test_add_builds_generic_skeleton_via_base(self):
-        # ms-109 e-3698: milestone_add builds its dict through
-        # work_model.new_target — base skeleton keys present with defaults.
         data = make_project()
         core.milestone_add(data, "New MS", allow_untriaged=True)
         ms = data["milestones"][0]
-        assert ms["label"] == "New MS"        # canonical
-        assert ms["title"] == "New MS"        # legacy dual-write
+        assert ms["label"] == "New MS"
+        assert ms["title"] == "New MS"
         assert ms["status"] == "todo"
-        assert "assignee" not in ms           # ms-81 no-pollution rule preserved
-        assert ms["created_by"]               # base default (work_base actor)
-        assert ms["created_at"]               # base default (work_base now)
-        assert ms["commits"] == [] and "target_date" in ms  # dev extras ride along
+        assert "assignee" not in ms
+        assert ms["created_by"]
+        assert ms["created_at"]
+        assert ms["commits"] == [] and "target_date" in ms
 
     def test_add_with_assignee_flows_through_base(self):
         data = make_project()
@@ -220,10 +199,6 @@ class TestMilestones:
         assert ms["status"] == "cancelled"
 
 
-# ---------------------------------------------------------------------------
-# Task / Entry operations
-# ---------------------------------------------------------------------------
-
 class TestTasks:
     def test_add(self):
         ms = make_ms(ms_id="ms-1", status="in_progress")
@@ -254,14 +229,12 @@ class TestTasks:
             core.task_done(data, "e-99")
 
     def test_done_stamps_done_by_via_base(self):
-        # ms-109 e-3696: the generic done-stamp (status/done_at/meta.done_by/
-        # done_reason) now routes through work_model.mark_done.
         entry = make_entry("e-1", status="todo")
         data = make_project(milestones=[make_ms(entries=[entry])])
         _, e = core.task_done(data, "e-1", date="2026-05-11", reason="fixed it")
         assert e["status"] == "done"
         assert e["done_at"] == "2026-05-11"
-        assert e["meta"]["done_by"]  # stamped via the base
+        assert e["meta"]["done_by"]
         assert e["meta"]["done_reason"] == "fixed it"
 
     def test_done_preserves_date_fallback_and_human_author(self):
@@ -270,8 +243,7 @@ class TestTasks:
         author = {"user_id": "u1", "email": "a@b.co", "display_name": "A"}
         _, e = core.task_done(data, "e-1", date="2026-05-11", author=author,
                               reason="実装完了")
-        # dev-specific bits still layered on top of the base stamp
-        assert e["date"] == "2026-05-11"  # date mirror when absent
+        assert e["date"] == "2026-05-11"
         assert e["meta"]["done_by_user"]["user_id"] == "u1"
 
     def test_update(self):
@@ -284,14 +256,6 @@ class TestTasks:
         assert updated["status"] == "in_progress"
 
     def test_update_refuses_a_terminal_status(self):
-        """ms-166 e-6893: 属性 patch からは終端状態を書けない。
-
-        この経路は ``entry["status"] = status`` を直書きしており、``mark_done`` を
-        丸ごと迂回していた。つまり ``beacon task update --status done`` と本番 API の
-        ``PATCH`` は、理由も ``done_by`` も完遂印も無しに task を閉じられた。
-        ``occupation.set_entry_state`` が ``cancelled`` に対して既に敷いていた分離
-        (「cancel は専用の監査経路を持つ」) を、両方の終端状態と両フロントに広げる。
-        """
         for terminal in ("done", "cancelled"):
             entry = make_entry("e-1")
             data = make_project(milestones=[make_ms(entries=[entry])])
@@ -307,7 +271,6 @@ class TestTasks:
             core.task_update(data, "e-1", status="bogus")
 
     def test_update_motivation_ac_behavior_priority(self):
-        # ms-43 e-553: task update must update the MS-32 fields
         entry = make_entry("e-1")
         ms = make_ms(entries=[entry])
         data = make_project(milestones=[ms])
@@ -330,7 +293,6 @@ class TestTasks:
             core.task_update(data, "e-1", priority="bogus")
 
     def test_update_motivation_empty_no_change(self):
-        # Empty string is treated as "no change" (preserves existing value)
         entry = make_entry("e-1")
         entry["motivation"] = "original"
         data = make_project(milestones=[make_ms(entries=[entry])])
@@ -349,8 +311,8 @@ class TestTasks:
         ms = make_ms(entries=[parent, child])
         data = make_project(milestones=[ms])
         core.entry_move(data, "e-2", task_id="e-1")
-        assert len(ms["entries"]) == 1  # child removed from top
-        assert len(ms["entries"][0]["entries"]) == 1  # child under parent
+        assert len(ms["entries"]) == 1
+        assert len(ms["entries"][0]["entries"]) == 1
 
     def test_entry_move_to_milestone(self):
         entry = make_entry("e-1")
@@ -367,10 +329,6 @@ class TestTasks:
         with pytest.raises(ValueError, match="itself"):
             core.entry_move(data, "e-1", task_id="e-1")
 
-
-# ---------------------------------------------------------------------------
-# Progress & Summary
-# ---------------------------------------------------------------------------
 
 class TestProgress:
     def test_update_progress(self):
@@ -408,10 +366,6 @@ class TestSummary:
         assert "summary" not in data or data.get("summary", "") == ""
 
 
-# ---------------------------------------------------------------------------
-# Commit logging
-# ---------------------------------------------------------------------------
-
 class TestLogCommit:
     def test_log_new_commit(self):
         ms = make_ms(ms_id="ms-1", status="in_progress")
@@ -435,7 +389,7 @@ class TestLogCommit:
             message="Fix bug", date="2026-05-11",
         )
         assert result["status"] == "duplicate"
-        assert len(ms["entries"]) == 1  # no new entry
+        assert len(ms["entries"]) == 1
 
     def test_log_with_progress(self):
         ms = make_ms(ms_id="ms-1", status="in_progress", progress=10)
@@ -456,32 +410,24 @@ class TestLogCommit:
         )
         assert "matched_task" in result
         assert result["matched_task"] == "e-1"
-        # Commit should be nested under the task
-        assert len(ms["entries"]) == 1  # task still at top
-        assert len(task.get("entries", [])) == 1  # commit nested
+        assert len(ms["entries"]) == 1
+        assert len(task.get("entries", [])) == 1
 
     def test_resolves_id_is_authoritative_over_fuzzy_match(self):
-        """--resolves e-2 must win even when the message fuzzy-matches e-1.
-
-        Regression for the auto-bind footgun: previously `resolves` was only
-        stored in meta and never consulted, so the commit nested under
-        whichever task shared the most message tokens."""
         t1 = make_entry("e-1", desc="Fix authentication login flow")
         t2 = make_entry("e-2", desc="Refactor database layer")
         ms = make_ms(ms_id="ms-1", status="in_progress", entries=[t1, t2])
         data = make_project(milestones=[ms])
         result = core.log_commit(
             data, ms_id="ms-1", commit_hash="abc1234",
-            message="Fix authentication",  # tokens overlap e-1, not e-2
+            message="Fix authentication",
             date="2026-05-11", resolves="e-2", resolves_explicit=True,
         )
-        assert result["matched_task"] == "e-2"          # authoritative
-        assert len(t2.get("entries", [])) == 1          # nested under e-2
-        assert len(t1.get("entries", [])) == 0          # NOT the fuzzy pick
+        assert result["matched_task"] == "e-2"
+        assert len(t2.get("entries", [])) == 1
+        assert len(t1.get("entries", [])) == 0
 
     def test_explicit_empty_resolves_opts_out_of_binding(self):
-        """--resolves "" must land the commit at milestone top level, never a
-        coincidental fuzzy match (the exact e-3062→e-2556 mis-bind case)."""
         task = make_entry("e-1", desc="Fix authentication bug")
         ms = make_ms(ms_id="ms-1", status="in_progress", entries=[task])
         data = make_project(milestones=[ms])
@@ -490,27 +436,23 @@ class TestLogCommit:
             message="Fix authentication", date="2026-05-11",
             resolves="", resolves_explicit=True,
         )
-        assert "matched_task" not in result             # no binding
-        assert len(task.get("entries", [])) == 0        # task untouched
-        assert len(ms["entries"]) == 2                  # task + top-level commit
+        assert "matched_task" not in result
+        assert len(task.get("entries", [])) == 0
+        assert len(ms["entries"]) == 2
 
     def test_unset_resolves_still_fuzzy_matches(self):
-        """The post-commit hook / auto-fire path passes no --resolves; legacy
-        fuzzy nesting must still work so hook-driven logs self-organize."""
         task = make_entry("e-1", desc="Fix authentication bug")
         ms = make_ms(ms_id="ms-1", status="in_progress", entries=[task])
         data = make_project(milestones=[ms])
         result = core.log_commit(
             data, ms_id="ms-1", commit_hash="abc1234",
             message="Fix authentication", date="2026-05-11",
-            resolves="", resolves_explicit=False,  # unset sentinel
+            resolves="", resolves_explicit=False,
         )
         assert result["matched_task"] == "e-1"
         assert len(task.get("entries", [])) == 1
 
     def test_resolves_id_absent_falls_to_top_level_not_fuzzy(self):
-        """--resolves names a task that doesn't exist → top level, never a
-        fuzzy consolation pick."""
         task = make_entry("e-1", desc="Fix authentication bug")
         ms = make_ms(ms_id="ms-1", status="in_progress", entries=[task])
         data = make_project(milestones=[ms])
@@ -521,14 +463,9 @@ class TestLogCommit:
         )
         assert "matched_task" not in result
         assert len(task.get("entries", [])) == 0
-        # resolves value is still recorded in the commit's meta.
         commit = ms["entries"][-1]
         assert commit["meta"].get("resolves") == "e-999"
 
-
-# ---------------------------------------------------------------------------
-# Serialization helpers
-# ---------------------------------------------------------------------------
 
 class TestSerialization:
     def test_entries_to_json(self):
@@ -555,10 +492,6 @@ class TestSerialization:
         assert len(filtered) == 2
 
 
-# ---------------------------------------------------------------------------
-# backfill_target_labels — dev half of the migrate step (ms-109 e-3625)
-# ---------------------------------------------------------------------------
-
 class TestBackfillTargetLabels:
     def test_backfills_milestones_and_operations(self):
         data = {
@@ -566,7 +499,7 @@ class TestBackfillTargetLabels:
             "operations": [{"id": "op-1", "title": "Watch"}],
         }
         n = core.backfill_target_labels(data)
-        assert n == 2  # ms-1 + op-1; ms-2 already canonical
+        assert n == 2
         assert data["milestones"][0]["label"] == "A"
         assert data["milestones"][1]["label"] == "B"
         assert data["operations"][0]["label"] == "Watch"

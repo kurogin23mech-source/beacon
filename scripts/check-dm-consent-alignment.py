@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""宛先確認の規則 ↔ 手順書 の整合ガード (ms-160 e-6349).
-
-依存は標準ライブラリだけ。`scripts/ci-strict-drift-guards.sh` は pytest の入って
-いない軽量ジョブ (lint-docs) からも呼ばれるので、ここに pytest を持ち込まない
-(最初の版はそれで CI を落とした)。挙動レベルの契約は
-`tests/test_bus_consent_check_contract_e6349.py` が担い、このスクリプト自身の
-正しさは `tests/test_dm_consent_skill_alignment_e6349.py` が検証する。
-
-守る不変条件:
-
-1. 判定理由の定数すべてに 1 行説明が在る (逆向き = 定数の無い説明も掃除させる)。
-   説明は draft に出る唯一の「なぜ」なので、足し忘れると読み手が識別子だけを見る。
-2. 手順書が規則を散文で再実装せず、`beacon bus consent-check` に問い合わせている。
-3. 手順書に project 軸の判定文言が戻っていない。
-   **これが事故の本体**: 「same-project なら宛先確認は不要」と書かれていたが、規則は
-   project を見ず「宛先が別の人間か」で判定する。同一プロジェクトの協働者宛に手順
-   どおり送ると 403 で拒否された (2026-09-09)。手順書に従うほど失敗する型だった。
-4. 手順書が説明している JSON field が、実際に verb の出力に組み立てられている。
-5. 3 コピー (skills / shared / plugins) の Step 3.1 が一致している。
-"""
-
 from __future__ import annotations
 
 import re
@@ -36,7 +15,6 @@ SKILL_COPIES = (
 )
 VERB_SOURCE = ROOT / "lib" / "cmd_bus.py"
 
-# 手順書が読者に説明している JSON field。ここを変えるなら手順書も変える。
 PROMISED_FIELDS = (
     "recipient_confirmation_required",
     "reason",
@@ -47,9 +25,6 @@ PROMISED_FIELDS = (
     "caveats",
 )
 
-# 「同一プロジェクトなら不要」という **判定としての断定**。project という語自体は
-# 別の文脈 (cross-project の宛先確認、--project フラグ) で正しく使われるので、
-# 語の存在ではなく断定の形を突く。
 FORBIDDEN_PROJECT_AXIS = (
     "same-project (同一プロジェクト) | 付けない",
     "| same-project | 付けない",
@@ -65,7 +40,6 @@ AXIS_STATEMENTS = (
 
 
 def _skill_section(text: str) -> str:
-    """Step 3.1 の本文。見出しが動いたら全文にフォールバックする。"""
     try:
         return text[text.index("### Step 3.1:"):text.index("### Step 3.2:")]
     except ValueError:

@@ -1,25 +1,3 @@
-"""Logic tests for server/dynamodb_client.py Phase 3 + Phase 4 (e-1544).
-
-Phase 3 covers the 9 bus-related functions:
-- append_bus_event / list_bus_events (chronological + channel filter)
-- get_bus_cursor / advance_bus_cursor (forward-only)
-- check_and_record_bus_nonce (atomic single-use)
-- set_bus_event_receipt (first-write-wins per stage)
-- find_bus_event
-- append_bus_audit / list_bus_audit
-
-Phase 4 covers the 14 identity / session / envelope functions:
-- upsert_session / stamp_session_actor_email / list_sessions
-- get_or_mint_machine / get_or_mint_session_by_tuple / list_user_machines
-- upsert_session_log / list_session_logs / get_session_log
-- get_active_operation_envelope / issue_operation_envelope /
-  revoke_operation_envelope / list_operation_envelopes / get_operation_envelope
-
-moto's mock_aws drives real boto3 code paths against an in-memory DynamoDB
-so schema (PK / SK / conditional writes / nested map updates) is exercised
-end-to-end.
-"""
-
 from __future__ import annotations
 
 import os
@@ -30,7 +8,6 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 
-# All Phase 3 + 4 tables required by the implementation.
 _PHASE_3_4_TABLES = [
     ("beacon-dev-bus_events", "project_id", "event_id"),
     ("beacon-dev-bus_cursors", "project_id", "cursor_id"),
@@ -85,10 +62,6 @@ PID = "proj-x"
 UID = "user-a"
 
 
-# ---------------------------------------------------------------------------
-# Phase 3: bus_events / cursors / nonces / audit
-# ---------------------------------------------------------------------------
-
 def test_append_and_list_bus_events_chronological(db):
     eid_1 = db.append_bus_event(PID, {"created_at": "2026-06-13T10:00:00Z",
                                        "channel": "dm", "payload": {"x": 1}})
@@ -134,30 +107,25 @@ def test_bus_cursor_forward_only(db):
     r1 = db.advance_bus_cursor(PID, "session-a", "2026-06-13T10:00:00Z")
     assert r1["last_seen_at"] == "2026-06-13T10:00:00Z"
 
-    # Rewind attempt: older or equal value is rejected
     r2 = db.advance_bus_cursor(PID, "session-a", "2026-06-13T09:00:00Z")
     assert r2["last_seen_at"] == "2026-06-13T10:00:00Z"
 
     r3 = db.advance_bus_cursor(PID, "session-a", "2026-06-13T10:00:00Z")
     assert r3["last_seen_at"] == "2026-06-13T10:00:00Z"
 
-    # Forward advance succeeds
     r4 = db.advance_bus_cursor(PID, "session-a", "2026-06-13T11:00:00Z")
     assert r4["last_seen_at"] == "2026-06-13T11:00:00Z"
 
     cur = db.get_bus_cursor(PID, "session-a")
     assert cur["last_seen_at"] == "2026-06-13T11:00:00Z"
 
-    # Different recipient gets independent cursor
     assert db.get_bus_cursor(PID, "session-b") == {}
 
 
 def test_check_and_record_bus_nonce_single_use(db):
     expires = "2026-06-14T00:00:00Z"
     assert db.check_and_record_bus_nonce(PID, "nonce-1", expires) is True
-    # Second consumption of the same nonce is rejected
     assert db.check_and_record_bus_nonce(PID, "nonce-1", expires) is False
-    # Different nonce still accepted
     assert db.check_and_record_bus_nonce(PID, "nonce-2", expires) is True
 
 
@@ -169,17 +137,14 @@ def test_set_bus_event_receipt_first_write_wins(db):
     assert r1["already_set"] is False
     assert r1["by"] == "session-recv-1"
 
-    # Second ack of same stage returns existing
     r2 = db.set_bus_event_receipt(PID, eid, "delivered", "session-recv-2")
     assert r2["already_set"] is True
     assert r2["by"] == "session-recv-1"
     assert r2["timestamp"] == r1["timestamp"]
 
-    # Different stage still works independently
     r3 = db.set_bus_event_receipt(PID, eid, "opened", "session-recv-1")
     assert r3["already_set"] is False
 
-    # Missing event
     assert db.set_bus_event_receipt(PID, "no-such", "delivered", "x") is None
 
 
@@ -213,13 +178,8 @@ def test_append_and_list_bus_audit_with_since(db):
     assert len(limited) == 2
 
 
-# ---------------------------------------------------------------------------
-# Phase 4: sessions
-# ---------------------------------------------------------------------------
-
 def test_upsert_session_merge_semantics(db):
     db.upsert_session(PID, "sv-1", {"machine_id": "mc-aaa", "agent": "claude"})
-    # Heartbeat-only update must not wipe the prior fields
     db.upsert_session(PID, "sv-1", {"last_active": "2026-06-13T10:00:00Z"})
 
     sessions = db.list_sessions(PID)
@@ -252,18 +212,12 @@ def test_stamp_session_actor_email_preserves_siblings(db):
 
 
 def test_stamp_session_actor_email_when_actor_missing(db):
-    # No prior upsert_session — DynamoDB update on missing key would normally
-    # fail; the fallback path creates actor map fresh.
     db.upsert_session(PID, "sv-1", {"other_field": "x"})
     db.stamp_session_actor_email(PID, "sv-1", "bob@example.com")
 
     s = db.list_sessions(PID)[0]
     assert s["actor"]["email"] == "bob@example.com"
 
-
-# ---------------------------------------------------------------------------
-# Phase 4: machines + session minting
-# ---------------------------------------------------------------------------
 
 def test_get_or_mint_machine_idempotent_per_fingerprint(db):
     mid_1, minted_1 = db.get_or_mint_machine(UID, "fp-host-1", hostname="mac")
@@ -274,7 +228,6 @@ def test_get_or_mint_machine_idempotent_per_fingerprint(db):
     assert minted_2 is False
     assert mid_2 == mid_1
 
-    # Different fingerprint -> different machine
     mid_other, minted_other = db.get_or_mint_machine(UID, "fp-host-2")
     assert minted_other is True
     assert mid_other != mid_1
@@ -298,24 +251,18 @@ def test_get_or_mint_session_by_tuple_lookup_hit_and_miss(db):
     sid = result_1["session_id"]
     assert sid.startswith("sv-")
 
-    # Same tuple — lookup hit
     result_2 = db.get_or_mint_session_by_tuple(
         PID, "mc-abcd1234", 12345, user_id=UID, cwd="/other/dir"
     )
     assert result_2["minted"] is False
     assert result_2["session_id"] == sid
 
-    # Different parent_pid — new mint
     result_3 = db.get_or_mint_session_by_tuple(
         PID, "mc-abcd1234", 67890, user_id=UID, cwd="/yet/other"
     )
     assert result_3["minted"] is True
     assert result_3["session_id"] != sid
 
-
-# ---------------------------------------------------------------------------
-# Phase 4: session_logs
-# ---------------------------------------------------------------------------
 
 def test_session_log_upsert_and_list(db):
     db.upsert_session_log(PID, "sv-1", {"summary": "session 1",
@@ -340,7 +287,6 @@ def test_session_log_upsert_merges_partial_fields(db):
     db.upsert_session_log(PID, "sv-1", {"summary": "v1",
                                          "note_ids": ["n1", "n2"],
                                          "last_aggregated_at": "2026-06-13T09:00:00Z"})
-    # Rescue path that only updates summary should not wipe note_ids
     db.upsert_session_log(PID, "sv-1", {"summary": "v2 (rescued)",
                                          "recovered": True})
 
@@ -349,10 +295,6 @@ def test_session_log_upsert_merges_partial_fields(db):
     assert log["recovered"] is True
     assert log["note_ids"] == ["n1", "n2"]
 
-
-# ---------------------------------------------------------------------------
-# Phase 4: operation envelopes
-# ---------------------------------------------------------------------------
 
 def _make_envelope(nonce: str, **extra) -> dict:
     return {"nonce": nonce, "issuer": "user", **extra}
@@ -369,7 +311,6 @@ def test_issue_and_get_active_operation_envelope(db):
     active = db.get_active_operation_envelope(PID, "op-1")
     assert active and active["envelope_id"] == "nonce-1"
 
-    # No active for unknown op
     assert db.get_active_operation_envelope(PID, "op-other") is None
 
 
@@ -402,7 +343,7 @@ def test_revoke_operation_envelope_idempotent(db):
 
     r2 = db.revoke_operation_envelope(PID, "nonce-1", "bob", "later")
     assert r2["status"] == "revoked"
-    assert r2["revoke_reason"] == "test"  # unchanged
+    assert r2["revoke_reason"] == "test"
 
     assert db.revoke_operation_envelope(PID, "no-such-nonce", "x", "x") is None
 
@@ -412,7 +353,6 @@ def test_list_operation_envelopes_filters_and_order(db):
         PID, "op-1", "spec-a", "rev-1",
         _make_envelope("nonce-1"), [], created_by="alice"
     )
-    # Issue a second for op-1; the first will be auto-revoked
     db.issue_operation_envelope(
         PID, "op-1", "spec-a", "rev-2",
         _make_envelope("nonce-2"), [], created_by="alice"
@@ -436,10 +376,6 @@ def test_list_operation_envelopes_filters_and_order(db):
     assert len(op1_active) == 1
     assert op1_active[0]["envelope_id"] == "nonce-2"
 
-
-# ---------------------------------------------------------------------------
-# Smoke: full skeleton replacement (no NotImplementedError on any Phase 3/4 fn)
-# ---------------------------------------------------------------------------
 
 def test_no_remaining_skeleton_in_phase_3_4(db):
     import inspect

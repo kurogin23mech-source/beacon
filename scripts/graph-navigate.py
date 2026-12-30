@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""graph-navigate.py — 変更前に「その継ぎ目の部分グラフ」を引く入口 (ms-156 e-5541)
-
-SPEC 方針5 の change-start: コードを丸ごと読まず、変更する継ぎ目 (cluster) だけの
-部分グラフ (所属 module ＋ 契約 ＋ guard test ＋ 隣接) を引いて navigate する。
-移行の fork が変更前にこれを叩く (受入条件6、最初の顧客 = ms-150 移行)。
-
-真値 = 生きた Beacon の code-graph table-doc 2枚 (既定)、または ``--nodes/--edges``
-で渡すローカルファイル。
-
-使い方:
-  python3 scripts/graph-navigate.py --seam exec-auth          # 継ぎ目の部分グラフ
-  python3 scripts/graph-navigate.py --module lib/auth.py      # module 起点の近傍
-  python3 scripts/graph-navigate.py --list-seams              # 継ぎ目一覧
-  python3 scripts/graph-navigate.py --seam exec-auth --json   # 機械可読
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,11 +10,11 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 
-import code_graph  # noqa: E402
-import code_graph_query as query  # noqa: E402
-import code_graph_store  # noqa: E402
-import code_graph_zoom as zoom  # noqa: E402
-import table_doc  # noqa: E402
+import code_graph
+import code_graph_query as query
+import code_graph_store
+import code_graph_zoom as zoom
+import table_doc
 
 
 def _beacon_doc_show(doc_id: str) -> str:
@@ -42,8 +26,6 @@ def _beacon_doc_show(doc_id: str) -> str:
 
 
 def _load_graph(args) -> "code_graph.CodeGraph":
-    # PR #675 AX-2: --nodes-file / --edges-file は必ずペア (片方だけで live doc への
-    # silent フォールバックを防ぐ)。
     if bool(args.nodes_file) != bool(args.edges_file):
         raise SystemExit("--nodes-file と --edges-file はペアで指定してください (片方だけは不可)")
     if args.nodes_file and args.edges_file:
@@ -121,8 +103,6 @@ def _render_module(view: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Navigate the code-understanding graph.")
-    # PR #675 親レビュー #1: 引く対象は排他 (--seam --module 併記で片方が silent 無視される
-    # 穴を argparse で構造的に塞ぐ。consumer が AI なので silent no-op は致命的)。
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--seam", help="継ぎ目 (cluster) を指定してその部分グラフを引く")
     mode.add_argument("--module", help="module を起点に近傍を引く")
@@ -136,7 +116,6 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    # zoom はソース直読み (格納グラフ不要・cloud 不要) なので先に処理する。
     if args.zoom:
         z = zoom.zoom_module(REPO, args.zoom)
         print(json.dumps(z, ensure_ascii=False, indent=2) if args.json
@@ -156,8 +135,6 @@ def main() -> int:
         if args.json:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif result["member_count"] == 0:
-            # PR #675 AX-3: member ゼロを無出力 exit 1 で返さず、登録済み継ぎ目を示して
-            # 回復経路を出す (誤った継ぎ目名を叩いたときに --list-seams へ誘導)。
             print(f"継ぎ目 '{result['seam']}' に所属 module がありません。"
                   f"登録済み継ぎ目: {', '.join(graph.seams()) or '(なし)'}")
         else:

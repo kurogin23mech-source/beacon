@@ -1,12 +1,3 @@
-"""クラウドの Claude Code から、PR を作って取り込むまでを終えられること (ms-67 e-7606)。
-
-クラウドの中継は GitHub の GraphQL と commit status への書き込みを断る。固定する契約:
-1. ``gh pr create`` が GraphQL で断られたら REST で作る。REST でできない旗は、落とさずに断る
-2. PR の題名とコミットが取れなかったら、そう言う
-3. 印を直に付けられなければ Actions に頼む。受け手は、いまの PR の先頭にだけ印を付ける
-4. 関門を通った PR だけ、取り込む前に印を付ける
-5. レビューの免除は、人間の合図が無ければ何も書かずに止まる
-"""
 import importlib.util
 import io
 import json
@@ -33,7 +24,6 @@ _spec.loader.exec_module(gate)
 
 @pytest.fixture
 def gh(monkeypatch):
-    """subprocess.run を差し替える。答えは (rc, stdout, stderr) を順に。頼みは (argv, input) で残す。"""
     asked = []
 
     def answers(*todo):
@@ -47,8 +37,6 @@ def gh(monkeypatch):
         return asked
     return answers
 
-
-# --- 1. 作成 ---------------------------------------------------------------
 
 CREATE = ["gh", "pr", "create"]
 
@@ -83,7 +71,6 @@ def test_create_shows_why_github_refused(gh):
 
 @pytest.mark.parametrize("flags", [["--body-file", "-"], ["-F", "-"], ["--body-file=-"]])
 def test_a_piped_body_reaches_both_gh_and_rest(gh, monkeypatch, flags):
-    """標準入力は 1 回しか読めない。gh に読ませた後で読み直すと、本文が空の PR ができる。"""
     monkeypatch.setattr(gh_port.sys, "stdin", io.StringIO("本文"))
     asked = gh((1, "", REFUSED), (0, json.dumps({"html_url": URL}), ""))
     got = gh_port.SubprocessGhAdapter().run(CREATE + ["-t", "t", "-B", "main", "-H", "feat"] + flags)
@@ -107,7 +94,6 @@ def test_other_commands_and_other_failures_are_left_alone(gh):
 
 
 def test_the_separator_is_not_passed_to_gh(monkeypatch):
-    """案内している ``beacon pr create … -- --title t`` の区切りは、gh に渡さない。"""
     sent = []
     monkeypatch.setattr(cmd_pr.gh_port, "run", lambda argv: sent.append(argv) or types.SimpleNamespace(
         returncode=1, stdout="", stderr=""))
@@ -117,8 +103,6 @@ def test_the_separator_is_not_passed_to_gh(monkeypatch):
         cmd_pr.cmd_pr_create()
     assert sent == [CREATE + ["--title", "t"]]
 
-
-# --- 2. 記録 ---------------------------------------------------------------
 
 def test_view_falls_back_to_rest(gh):
     asked = gh((1, "", REFUSED), (0, json.dumps({"title": "題名", "body": None, "html_url": URL}), ""),
@@ -142,8 +126,6 @@ def test_a_missing_title_is_said(monkeypatch, capsys):
     assert cmd_pr._fetch_gh_pr_info(URL) == {}
     assert "題名とコミット" in capsys.readouterr().err
 
-
-# --- 3. 印 -----------------------------------------------------------------
 
 PAYLOAD = gate.status_payload("success", pr="7", description="独立レビュー 実施: ax")
 
@@ -193,7 +175,6 @@ def test_actions_is_not_asked_otherwise(gh, no_wait, monkeypatch, state, error, 
 
 
 def test_actions_is_not_asked_for_an_unreviewed_version(gh, no_wait, monkeypatch):
-    """手で ``set --state success`` を打っても、レビューしていない PR を緑にできない。"""
     monkeypatch.setattr(gate, "_not_reviewed", lambda pr, sha: "ax が済んでいません")
     asked = gh((1, "", PROXY_403))
     assert gate.set_mark("success", SHA, PAYLOAD) == (False, "actions", "ax が済んでいません")
@@ -201,7 +182,6 @@ def test_actions_is_not_asked_for_an_unreviewed_version(gh, no_wait, monkeypatch
 
 
 def test_the_limits_nest():
-    """内側の待ちが先に切れないと、理由を言う前に外側に殺される。"""
     longest_gh_call = 30
     assert gate._MARK_WAIT_SECONDS + longest_gh_call < cs.REVIEW_GATE_MARK_TIMEOUT
     for command in ("review_done", "review_skip", "pr_merge"):
@@ -244,7 +224,6 @@ def test_malformed_request_is_refused(gh, no_wait, request_):
 def test_workflow_and_script_use_the_same_event_name():
     text = (ROOT / ".github/workflows/review-gate.yml").read_text(encoding="utf-8")
     assert f"types: [{gate.DISPATCH_EVENT}]" in text
-    # 合図の中身は環境変数で渡す。run の行に展開すると、中身がコマンドとして動く
     assert "client_payload" not in text.split("run: python3 scripts/review-gate-ci.py apply-request")[-1]
     assert "GATE_REQUEST: ${{ toJSON(github.event.client_payload) }}" in text
 
@@ -253,14 +232,11 @@ def test_script_and_cli_use_the_same_context():
     assert cmd_pr.REVIEW_GATE_CONTEXT == gate.GATE_CONTEXT
 
 
-# --- 4 と 5. 取り込む前の印と、免除 (記録は本物を通す) -------------------------
-
 NEW = "b" * 40
 
 
 @pytest.fixture
 def pr(monkeypatch, tmp_path):
-    """PR #7 (o/r)。レビューは 1 つもしていない。差し替えるのは GitHub と git だけ。"""
     triggers = tmp_path / "triggers"
     triggers.mkdir()
     state = types.SimpleNamespace(head=SHA, mark="pending", posted=[], pr_state="OPEN")
@@ -275,7 +251,6 @@ def pr(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "")
 
     def review_skip(argv, env=None, **_kw):
-        """別プロセスの代わりに、同じ環境変数で本物の ``beacon review skip`` を呼ぶ。"""
         assert argv[-1] == "review_skip" and Path(argv[-2]).is_file()
         with pytest.MonkeyPatch.context() as m:
             for key, value in env.items():
@@ -301,7 +276,7 @@ def test_a_reviewed_pr_gets_its_mark(pr):
     assert pr.posted == [("7", "o/r", SHA, "独立レビュー 実施: ax, maintainability")]
 
 
-@pytest.mark.parametrize("mark", ["success", ""])            # "" = 関門を GitHub に置いていない
+@pytest.mark.parametrize("mark", ["success", ""])
 def test_no_mark_when_it_is_there_or_unused(pr, mark):
     pr.review("ax"), pr.review("maintainability")
     pr.mark = mark
@@ -317,7 +292,6 @@ def test_no_mark_for_an_unreviewed_pr(pr, capsys):
 
 
 def test_no_mark_for_a_merged_pr(pr):
-    """取り込み済みの PR に印を頼むと、付かない印を 90 秒待つ (PR #863 の取り込みで起きた)。"""
     pr.review("ax"), pr.review("maintainability")
     pr.pr_state = "MERGED"
     pr.ensure_mark()
@@ -325,12 +299,11 @@ def test_no_mark_for_a_merged_pr(pr):
 
 
 def test_one_type_can_be_waived_without_its_nudge(pr, monkeypatch, capsys):
-    """別のコンテナで作った PR には review-due の印が無い。1 種別だけの省略を失敗に見せない。"""
     for name, value in {"BEACON_REVIEW_TYPE": "maintainability", "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
                         "BEACON_REASON": "x", "BEACON_REVIEW_SKIP_USER_OVERRIDE": "1",
                         "BEACON_REVIEW_GATE_CI": ""}.items():
         monkeypatch.setenv(name, value)
-    commands.cmd_review_skip()                               # SystemExit(3) にならない
+    commands.cmd_review_skip()
     assert set(pr.waived()) == {"maintainability"}
 
 
@@ -357,7 +330,6 @@ def test_a_human_waiver_gets_the_mark(pr, monkeypatch):
 
 
 def _waive_alone(monkeypatch):
-    """AI が、だれにも言われずに ``beacon review skip`` を打つ。"""
     for kind in ("ax", "maintainability"):
         cs._fire_review_due_for_pr(kind, kind, "7", "", URL, pr_repo="o/r")
         for name, value in {"BEACON_REVIEW_TYPE": kind, "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
@@ -366,7 +338,7 @@ def _waive_alone(monkeypatch):
         try:
             commands.cmd_review_skip()
         except SystemExit:
-            pass                                             # PR #858 の後は、ここで断られる
+            pass
 
 
 def test_an_ai_waiver_never_turns_github_green(pr, monkeypatch):
@@ -376,23 +348,22 @@ def test_an_ai_waiver_never_turns_github_green(pr, monkeypatch):
 
 
 def test_a_waiver_does_not_cover_a_later_version(pr, monkeypatch, capsys):
-    """「省略して取り込んで」の後に取り込みが失敗し、直して push した版は、だれも見ていない。"""
     monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
     pr.skip()
     pr.head = NEW
     pr.ensure_mark()
     assert pr.posted == []
-    pr.skip()                                                # 人間がもう一度決めれば通る
+    pr.skip()
     assert {r["skipped_at_sha"] for r in pr.waived().values()} == {NEW}
     pr.ensure_mark()
     assert len(pr.posted) == 1
 
 
-@pytest.mark.parametrize("kind", ["", "ai", "human"])        # human の申告だけ (端末でない) も断る
+@pytest.mark.parametrize("kind", ["", "ai", "human"])
 def test_skip_without_a_human_signal_writes_nothing(pr, monkeypatch, kind):
     monkeypatch.setenv("BEACON_SESSION_KIND", kind)
     monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: False)
-    monkeypatch.setenv("BEACON_PR_MERGE_USER_OVERRIDE", "1")  # 取り込みの許可は、免除の許可ではない
+    monkeypatch.setenv("BEACON_PR_MERGE_USER_OVERRIDE", "1")
     with pytest.raises(SystemExit) as e:
         pr.skip()
     assert e.value.code == 2 and pr.waived() == {}
@@ -412,7 +383,6 @@ def test_a_failed_waiver_stops_the_merge(pr, monkeypatch, capsys):
 @pytest.mark.parametrize("words,given,reason", [([], "", ""), (["--skip-reviews", "小さな修正"], "1", "小さな修正"),
                                                 (["--skip-reviews", ""], "1", "")])
 def test_both_entrypoints_pass_the_same_values(monkeypatch, tmp_path, words, given, reason):
-    """bash と Python の入口が、同じ値を渡す。"""
     import dispatch_probe_e7612 as probe
     want = {"BEACON_ENTRY_ID": "e-1", "BEACON_SKIP_REVIEWS": given, "BEACON_SKIP_REVIEWS_REASON": reason}
     assert probe.by_python(monkeypatch, ["pr", "merge", "e-1", *words], want) == want

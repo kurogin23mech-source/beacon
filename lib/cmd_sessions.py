@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_sessions.py — the `beacon sessions *` command family (ms-127 e-4321).
-
-Extracted verbatim from commands.py (god-module split). Depends only on
-commands_shared (upward) + leaf domain modules, never on commands.py — acyclic
-(SPEC 方針4). commands.py re-imports the PUBLIC handlers for dispatch + `commands.X`;
-family-private helpers are NOT re-exported (patch them at cmd_sessions.<name>).
-"""
-
 import json
 import os
 import sys
@@ -15,20 +7,6 @@ from commands_shared import _extract_token, _resolve_active_api_url
 
 
 def cmd_sessions_list():
-    """Cross-project session directory (ms-54 / e-1587).
-
-    Unlike ``bus directory`` which is cwd-scoped to the current project, this
-    command lists the calling user's live sessions across *all* their projects.
-    Use it when the picker needs to see DM recipients in projects you are not
-    currently cd'd into, or to diagnose heartbeat-stop incidents
-    (e.g. e-1579-style auth-fail-cascade) without cd-ing through each candidate.
-
-    Bootstraps the API client cwd-independently via the profile resolver
-    (ms-64 / e-1458). Auth credentials come from the active profile too
-    (e-1457). The resolver already honors the env > cwd cloud.json >
-    profile.json > default precedence chain, so no extra cloud.json read
-    is needed.
-    """
     from auth import load_credentials
     creds = load_credentials()
     if creds is None:
