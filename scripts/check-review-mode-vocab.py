@@ -80,7 +80,7 @@ def main() -> int:
           f"すべて kernel の語彙 ({', '.join(sorted(kernel))}) の中です。")
     print("  **この緑は instrument の説明が正しいことを主張しません** — 語彙の"
           "集合が kernel の部分集合であることだけを見ています (網羅も中身も"
-          "見ていない。詳細と限界は docstring)。")
+          "見ていない)。")
     return 0
 
 

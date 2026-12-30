@@ -144,7 +144,7 @@ def main() -> int:
         print(
             "[check-worktree-probe-census] OK: git に worktree の素性を尋ねるのは "
             f"台帳どおり {len(CENSUS)} 箇所 (本番コードを構文木で検査、tests/ は対象外)。"
-            " 旗を実行時に組み立てる形は見ていない (docstring の『残る限界』参照)。"
+            " 旗を実行時に組み立てる形は見ていない。"
         )
         return 0
 

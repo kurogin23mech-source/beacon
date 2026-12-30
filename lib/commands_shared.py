@@ -1671,8 +1671,8 @@ _REVIEW_DUE_OWNER_SEP = "~"
 
 LEGACY_REVIEW_DUE_TOLERANCE = (
     "リポジトリを名前に持たない旧式のトリガー / マーカーも受ける "
-    "(既存のトリガーを孤児にしないため)。廃止条件は "
-    "commands_shared.LEGACY_REVIEW_DUE_TOLERANCE の注記を参照 (ms-166 e-6971)。")
+    "(既存のトリガーを孤児にしないため)。外してよいのは、.beacon/triggers/ に "
+    "@ を含まない *-review-due-<数字>.json が 1 つも無くなったとき (dec-1fa0f755)。")
 
 
 def review_due_filename(review_type: str, pr_number: str,

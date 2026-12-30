@@ -15,8 +15,8 @@ def disclose(payload: dict, *, no_op: bool, legacy: str = "") -> dict:
     if legacy and legacy not in LEGACY_FLAGS:
         raise ValueError(
             f"未登録の冪等 no-op フラグ名: {legacy!r}。"
-            f"同じ意味の名前を増やす前に、LEGACY_FLAGS の表と "
-            f"このモジュールの docstring を読んでください "
+            f"同じ意味の名前を増やす前に、LEGACY_FLAGS の表を "
+            f"読んでください "
             f"(3 つに割れた原因は鍵の違いを名前に織り込んだことでした)")
     payload[CANONICAL] = bool(no_op)
     if legacy:

@@ -87,8 +87,8 @@ def main() -> int:
           f"{len(SHARED_SECTIONS)} 件が、述べた instrument "
           f"({total} 箇所) すべてで一致しています。")
     print("  **この緑は節の中身が正しいことを主張しません** — 台帳に挙げた節が "
-          "byte-identical かだけを見ています (挙げていない節は見ていない。"
-          "詳細と限界は docstring)。")
+          "byte-identical かだけを見ています (挙げていない節は見ていない"
+          ")。")
     return 0
 
 

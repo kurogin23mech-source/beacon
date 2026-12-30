@@ -15,7 +15,7 @@ CLAIM_SITES = (
     ("beacon help (beacon view の説明)", REPO / "lib" / "commands.py",
      re.compile(r'"command":\s*"beacon view".*?"description":\s*"([^"]*)"', re.S)),
     ("viewer/README.md", REPO / "viewer" / "README.md", None),
-    ("lib/cmd_view.py (beacon view の docstring)", REPO / "lib" / "cmd_view.py", None),
+    ("lib/cmd_view.py", REPO / "lib" / "cmd_view.py", None),
 )
 
 CLOSE_VERBS = (
@@ -151,7 +151,7 @@ def main() -> int:
     print(f"  見た範囲: {scanned}")
     print("  **この緑は repo 全体の無矛盾を主張しません** — 上の場所の、"
           "畳む動作の語と既定/時間の語が同じ文に在る形だけを見ています "
-          "(詳細と限界は docstring の「検査しないこと」)。")
+          "。")
     return 0
 
 
