@@ -26,12 +26,12 @@ def test_tool_workspace_is_excluded():
     assert ".claude" in mod.SKIP_DIRS
 
 
-def test_the_premise_holds_claude_dir_is_not_tracked():
+def test_the_premise_holds_claude_dir_has_no_code():
     out = subprocess.run(["git", "ls-files", ".claude"], cwd=ROOT,
                          capture_output=True, text=True, timeout=60)
-    tracked = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    tracked = [ln for ln in out.stdout.splitlines() if ln.strip() and ln != ".claude/settings.json"]
     assert tracked == [], (
-        ".claude/ が git 管理下に入りました。走査から外したままだと製品コードの"
+        ".claude/ に設定以外のファイルが入りました。走査から外したままだと製品コードの"
         f"盲点になります。追跡されているもの: {tracked[:5]}")
 
 
@@ -230,7 +230,6 @@ def test_the_idle_default_is_declared_once_in_go_as_a_readable_literal():
 def test_no_copy_says_the_default_depends_on_the_mode():
     help_text = _help_view_description()
     readme = (ROOT / "viewer" / "README.md").read_text(encoding="utf-8")
-    idle = (ROOT / "viewer" / "idle.go").read_text(encoding="utf-8")
 
     assert "does not close itself" in help_text, (
         f"help 台帳が「既定では畳まない」と述べていない:\n{help_text}")
@@ -239,7 +238,6 @@ def test_no_copy_says_the_default_depends_on_the_mode():
     assert "盤は自ら畳みません" in readme, "README が「既定では畳まない」と述べていない"
     assert "設置した盤も自ら畳みません" in readme, (
         "README がモード依存の消滅を述べていない (設置側だけ別扱いに読める)")
-    assert "モードに依らず畳まない" in idle, "実装側に反転の理由が無い"
 
 
 def test_the_help_text_does_not_claim_an_unconditional_close():

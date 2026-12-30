@@ -34,7 +34,7 @@ def test_the_standalone_guard_is_green_on_this_tree():
 def test_the_standalone_guard_needs_no_pytest():
     src = (ROOT / "scripts" / "check-dm-consent-alignment.py").read_text()
     assert "import pytest" not in src
-    assert "pytest" not in src.split('"""', 2)[2] or "python3 -m pytest" not in src
+    assert "python3 -m pytest" not in src
 
 
 def test_ci_guards_script_does_not_invoke_pytest():

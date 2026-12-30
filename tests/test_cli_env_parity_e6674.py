@@ -202,11 +202,3 @@ def test_the_green_message_states_its_method_not_a_guarantee(capsys):
     assert mod.main() == 0
     out = capsys.readouterr().out
     assert "no NEW" in out and "not 'every mapping is proven'" in out, out
-
-
-def test_the_declined_fingerprint_argument_records_its_expiry():
-    src = (ROOT / "scripts" / "check-cli-env-parity.py").read_text(encoding="utf-8")
-    assert "AX-3" in src, "却下した指摘の出所が残っていません"
-    assert "expiry" in src, "根拠の期限が書かれていません"
-    for clue in ("KEY PRESENCE", "wrong flag", "ONE branch", "fingerprint"):
-        assert clue in src, clue

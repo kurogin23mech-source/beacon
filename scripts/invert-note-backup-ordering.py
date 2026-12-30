@@ -78,7 +78,7 @@ def skip_the_cloud_snapshot(src: str) -> str:
 
 
 def swallow_the_list_notes_exception(src: str) -> str:
-    anchor = ('    except Exception as exc:  # network / server error\n'
+    anchor = ('    except Exception as exc:\n'
               '        return [], f"{type(exc).__name__}: {exc}"\n')
     assert anchor in src, "anchor not found (swallow_the_list_notes_exception)"
     return src.replace(

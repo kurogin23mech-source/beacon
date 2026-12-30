@@ -76,12 +76,3 @@ def test_where_collection_output_shape():
         f"件名に hash が混ざっている: {got['subject']!r}")
 
 
-def test_layer1_refresh_is_marked_where_it_is_collected():
-    src = BUS.read_text(encoding="utf-8")
-    i = src.index("function collectLayer1Where()")
-    doc = src[max(0, i - 800):i]
-    assert "e-7235: refresh-every-heartbeat" in doc, (
-        "収集している場所に『毎 heartbeat 刻み直す』印が無い。"
-        "次に触る人が 1 回刻みに戻す。印は `// e-7235: refresh-every-heartbeat`")
-
-

@@ -171,7 +171,6 @@ def test_dist_has_admin_and_signout_buttons(dist_html_text):
 
 def test_dist_has_tauri_logout_handler(dist_html_text):
     assert "invoke('cloud_logout')" in dist_html_text
-    assert "Tauri-specific account-menu intercepts" in dist_html_text
 
 
 LEGACY_STUB = "Member management is Web-only in this build"

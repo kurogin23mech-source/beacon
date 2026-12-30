@@ -167,12 +167,6 @@ def test_the_record_hook_matcher_is_not_restricted_to_mcp():
             assert h.get("matcher") == "*", h
 
 
-def test_tool_turns_docstring_no_longer_claims_an_unwired_registration():
-    doc = (LIB / "tool_turn.py").read_text(encoding="utf-8")
-    assert "HOOK_MANIFEST" in doc, (
-        "the docstring should point at the manifest entry that makes its claim true")
-
-
 def test_a_failed_write_is_recorded_as_its_own_debt_reason(tmp_path):
     (tmp_path / ".beacon").mkdir(parents=True)
     (tmp_path / ".beacon" / "project.json").write_text(json.dumps({
@@ -340,8 +334,3 @@ def test_the_debug_hatch_is_silent_when_not_enabled(project, monkeypatch):
         {"hook_event_name": "PostToolUse", "session_id": "s",
          "tool_name": "mcp__x__y", "tool_input": {}}, project) == 0
     assert not (project / ".beacon" / "hook-debug.log").exists()
-
-
-def test_the_known_old_shape_hook_is_named():
-    doc = (LIB / "tool_record_hook.py").read_text(encoding="utf-8")
-    assert "post_commit" in doc

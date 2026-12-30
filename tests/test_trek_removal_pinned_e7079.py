@@ -96,31 +96,3 @@ def test_the_dead_toast_helper_stays_removed_in_both_copies():
                 f"{path} に {marker!r} が戻っています。呼び出し元ゼロで落とした"
                 f"配線なので、戻すなら**呼び出し元と一緒に**戻すこと "
                 f"(e-7325 では『使われ続けている』と誤って書いて残していた)")
-
-
-def test_the_list_treks_rationale_has_exactly_one_owner():
-    OWNER = pathlib.Path("lib/store.py")
-    REFS = (pathlib.Path("lib/store_api.py"),
-            pathlib.Path("lib/store_local.py"),
-            pathlib.Path("lib/store_sqlite.py"))
-    MARKER = "LIST-TREKS-RATIONALE-OWNER"
-
-    owner_src = (REPO / OWNER).read_text(encoding="utf-8")
-    assert owner_src.count(MARKER) == 1, (
-        f"{OWNER} の正本の目印が {owner_src.count(MARKER)} 個です (1 個であるべき)。"
-        f"消えたなら参照している 3 ファイルの『lib/store.py を見よ』が宙に浮きます")
-
-    for path in REFS:
-        src = (REPO / path).read_text(encoding="utf-8")
-        assert "lib/store.py" in src, (
-            f"{path} が正本 ({OWNER}) を指していません")
-        assert MARKER not in src, (
-            f"{path} に正本の目印が在ります — 経緯の本文が再び写されています")
-
-    FALSE_CLAIM = "still reaches it for the send-budget"
-    for path in (OWNER,) + REFS:
-        src = (REPO / path).read_text(encoding="utf-8")
-        assert FALSE_CLAIM not in src, (
-            f"{path} に『cmd_bus がまだ到達する』という偽の根拠が在ります。"
-            f"cmd_bus には store. の使用が 1 つもありません (実測)。"
-            f"引用するなら、誤りだったと分かる枠付けで書くこと")

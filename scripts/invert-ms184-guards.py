@@ -65,10 +65,10 @@ INVERSIONS = [
     (
         "progress is judged by the Target's own creation date again",
         "lib/progress_window.py",
-        '    # ---- evidence source 1: child records on the Target\'s declared arms --\n',
+        '    for tid, row in per_target.items():\n        for e in row["_entries"]:\n',
         '    for _tid, _row in per_target.items():\n'
         '        _add(_tid, "target-created", _tid, "2026-10-14T00:00:00Z", "created")\n'
-        '    # ---- evidence source 1: child records on the Target\'s declared arms --\n',
+        '    for tid, row in per_target.items():\n        for e in row["_entries"]:\n',
         ["test_derive_returns_the_target_that_moved_not_the_one_created",
          "test_derive_returns_nothing_for_an_unrelated_period"],
     ),
@@ -244,7 +244,7 @@ INVERSIONS = [
     (
         'a deploy is folded onto only the first Target it names',
         'lib/progress_window.py',
-        '                for tid in dict.fromkeys(tids):   # de-dup, keep order\n',
+        '                for tid in dict.fromkeys(tids):\n',
         '                for tid in list(dict.fromkeys(tids))[:1]:\n',
         ['test_shipping_is_attributed_to_every_target_it_names'],
     ),

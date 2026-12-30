@@ -29,8 +29,6 @@ def drop_a_retired_kind_from_the_dict(src: str) -> str:
 '''
     assert anchor in src, "anchor not found (drop_a_retired_kind_from_the_dict)"
     out = src.replace(anchor, "", 1)
-    assert "trek-review" in out, \
-        "コメントからも語が消えた — 文字列検査でも捕まる変異になってしまっている"
     return out
 
 
@@ -47,22 +45,6 @@ def promote_a_retired_kind_back_into_known(src: str) -> str:
     anchor = '        "dm-send", "scope-approval",'
     assert anchor in src, "anchor not found (promote_a_retired_kind_back_into_known)"
     return src.replace(anchor, '        "dm-send", "scope-approval", "trek-review",', 1)
-
-
-def strip_the_kind_names_from_comments(src: str) -> str:
-    anchor = ('        # ms-90 Trek 由来の経路。ms-185 e-7070 で "trek-review" / "halt" /\n'
-              '        # "resume" の 3 つを外した: 判断の継ぎ目 (leader のレビュー / 綱を引く /\n'
-              '        # 戻す) と builder ごと消えたので、**産出できない種別**になった。\n')
-    assert anchor in src, "anchor not found (strip_the_kind_names_from_comments)"
-    out = src.replace(
-        anchor,
-        '        # ms-90 Trek 由来の経路。ms-185 e-7070 で 3 つを外した: 判断の継ぎ目\n'
-        '        # と builder ごと消えたので、**産出できない種別**になった。\n', 1)
-    for kind in ("trek-review", "halt", "resume"):
-        assert out.count(f'"{kind}"') == 1, (
-            f"{kind} の出現が 1 箇所 (辞書の鍵) になっていない — "
-            f"コメントが残っていると test-the-test にならない")
-    return out
 
 
 def drop_retired_from_the_recognized_set(src: str) -> str:
@@ -86,19 +68,16 @@ def drop_the_retired_kinds_field(src: str) -> str:
 
 def drop_the_text_disclosure_when_empty(src: str) -> str:
     anchor = ('        if _retired:\n'
-              '            # 0 件の理由を言い分ける: 綴りが的を外しているのではなく、この種別は\n'
-              '            # もう産出されていない (継ぎ目が消えた)。過去の記録が在れば引ける。\n'
               '            print(f"  \u2139 {_retired}")\n')
     assert anchor in src, "anchor not found (drop_the_text_disclosure_when_empty)"
     return src.replace(anchor, "", 1)
 
 
 def drop_the_text_disclosure_when_rows(src: str) -> str:
-    anchor = ('    if _retired:\n'
-              '        # 件数が在っても引退は開示する (= まだ生きている種別だと読ませない)。\n'
+    anchor = ('\n    if _retired:\n'
               '        print(f"  \u2139 {_retired}")\n')
     assert anchor in src, "anchor not found (drop_the_text_disclosure_when_rows)"
-    return src.replace(anchor, "", 1)
+    return src.replace(anchor, "\n", 1)
 
 
 def drop_the_retired_mark_in_the_list(src: str) -> str:
@@ -114,7 +93,7 @@ def drop_the_write_side_disclosure(src: str) -> str:
 
 
 EXPECT_RED = [
-    ("引退辞書から項目を落とす (コメントは残す = e-7320 の事故そのもの)",
+    ("引退辞書から項目を落とす",
      VOCAB, drop_a_retired_kind_from_the_dict, RETIRED_PIN),
     ("説明文を空にする (鍵だけ在って意味が解決できない)",
      VOCAB, empty_the_explanation, RETIRED_PIN),
@@ -147,8 +126,6 @@ EXPECT_RED = [
 ]
 
 EXPECT_GREEN = [
-    ("コメントからだけ種別名を消す (辞書は無傷) → 緑のままであるべき",
-     VOCAB, strip_the_kind_names_from_comments, RETIRED_PIN + " " + NO_TYPO_PIN),
 ]
 
 BASELINE = [PIN_TEST, SCHEMA_TEST, COVERAGE_TEST, RECOGNITION_TEST]

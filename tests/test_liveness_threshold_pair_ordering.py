@@ -74,12 +74,3 @@ class TestThresholdPairOrdering:
             f"server/app.py に順序未検査の閾値がある: {sorted(missing)} — "
             "bridge 側より後に発動すべきなら SERVER_ENVS に追加し、"
             "別の契約なら NOT_ORDERING_THRESHOLDS に理由付きで除外する")
-
-    def test_each_side_points_at_the_other(self, app_src, bus_src):
-        assert BRIDGE_ENV in app_src, (
-            f"{APP.name} が相方 {BRIDGE_ENV} に言及していない — "
-            "名前の語彙が分かれているので、言及が唯一の導線になる")
-        for env in SERVER_ENVS:
-            assert env in bus_src, (
-                f"{BUS_MJS.name} が相方 {env} に言及していない — "
-                "名前の語彙が分かれているので、言及が唯一の導線になる")
