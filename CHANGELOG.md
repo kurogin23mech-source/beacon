@@ -2,6 +2,77 @@
 
 All notable changes to Beacon are documented here. See [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for format.
 
+## [v0.67.0] - 2026-12-30
+
+- Merge pull request #867 from kurogin23mech-source/ms-188-fork-37aaac
+- fix(ms-188): 理由の記録とコメントの検査が、できていないのに成功と見えるのを直す (PR #867 の独立レビュー)
+- fix(ms-188): 消した docstring やコメントを読むよう案内していた文面を直す (e-7633)
+- test(ms-188): コメントを当て先や目印にしていた試験と反転ハーネスを、コードを見る形に直す (e-7633)
+- feat(ms-188): コメントと docstring が増えたら、書いた時点・コミット・CI で差し戻す (e-7632)
+- refactor(ms-188): コードからコメントと docstring を消す (e-7633)
+- refactor(ms-188): コメントと docstring を消しても動くように、文面を値に移し、コメントだけを見るテストを外す (e-7633)
+- feat(ms-188): コードから分からない理由を、ファイルや短い ID から決定ログでたどれるようにする (e-7631)
+- Merge pull request #866 from kurogin23mech-source/ms-188-fork-37aaac
+- fix(ms-188): review done が、記録済み・指摘なし・指摘不明・壊れた JSON を取り違えて伝えないようにする (PR #866 の 2 回目のレビュー)
+- fix(ms-188): 2 回目以降のレビューに渡す差分が、PR 全体の差分より大きくならないようにする
+- fix(ms-188): 直していない指摘が、次の回のレビューに渡らずに消えるのを防ぐ (PR #866 の独立レビュー)
+- feat(ms-188): 2 回目以降の独立レビューを、前回の指摘と直した箇所だけに絞る (e-7624)
+- Merge pull request #865 from kurogin23mech-source/ms-188-fork-37aaac
+- feat(ms-188): 独立レビューの指摘を、放置すると実害が出るものだけに絞る (e-7619)
+- Merge pull request #864 from kurogin23mech-source/claude/practical-edison-dkalea
+- fix(ms-67): クラウドから PR を出して取り込むときに、本文や省略の理由が黙って失われないようにする (e-7612)
+- Merge pull request #863 from kurogin23mech-source/claude/practical-edison-dkalea
+- test(ms-67): PR の base と head の読み取りを gh_port に移したのに合わせて、テストの差し替え先を直す
+- fix(ms-67): 人の合図が無い省略や、前の版への省略では、GitHub の関門を緑にしない (PR #863 の独立レビュー)
+- feat(ms-67): クラウドの Claude Code から、PR を出して取り込むまでを終えられるようにする (e-7606)
+- Merge pull request #862 from kurogin23mech-source/ms-67-fork-087846
+- fix(ms-67): セッション開始時の確認と、案内する beacon のコマンドが、同じリポジトリを見るようにする (e-7599)
+- fix(ms-67): 照合できていない PR の記録を、整合や「見落としは無い」に含めないようにする (e-7599)
+- fix(ms-67): 独立レビューの指摘を反映し、確かめていない PR を「見落としは無い」と扱わないようにする (e-7599)
+- fix(ms-67): クラウドで作業を始めたときも、PR と Issue の見落としに気づけるようにする (e-7599)
+- Merge pull request #861 from kurogin23mech-source/claude/practical-edison-dkalea
+- test(ms-119): main で失敗し続けている 6 件のテストに、人間が端末から操作した状態を用意する
+- fix(ms-67): 独立レビュー (AX・保守性) の指摘を反映し、クラウドの fork の始め方と片付け方の抜けを塞ぐ
+- fix(ms-67): Linux とクラウドで、Beacon の Skill が見つからない・すぐ終了するのを直す
+- fix(ms-67): beacon auth login が、承認を待っている途中の 60 秒で打ち切られるのを直す
+- feat(ms-67): クラウドの Claude Code でも、別セッションに分けて並列で作業できるようにする
+- Merge pull request #860 from kurogin23mech-source/fix/gate-without-graphql
+- fix: gh pr merge の断りも見分けて REST に替える (PR #860、本物で試して見つけた)
+- fix: 取り込める状態かを聞けなかっただけのときに、試験や承認が足りないと言わない (PR #860 のレビュー 3 周目)
+- fix: REST での取り込みが、必須の試験や承認を飛び越えないようにする (PR #860 のレビュー 2 周目)
+- fix: 取り込みを gh の口の専用の頼みにし、GraphQL 以外の 403 を言い換えない (PR #860 のレビュー)
+- fix: GraphQL を通さない環境でも、レビューの関門が PR の版を確かめて取り込めるようにする
+- Merge pull request #856 from kurogin23mech-source/ms-119-approval-provenance
+- Merge pull request #855 from kurogin23mech-source/ms-119-pr-merge-real
+- Merge pull request #853 from kurogin23mech-source/ms-119-review-skip-ci-gate
+- Merge pull request #851 from kurogin23mech-source/ms-119-intra-range-moves
+- Merge pull request #850 from kurogin23mech-source/ms-119-review-guard-receiver
+- Merge pull request #852 from kurogin23mech-source/ms-119-issued-marks-own-first
+- Merge pull request #849 from kurogin23mech-source/ms-119-fork-d04e46
+- Merge pull request #854 from kurogin23mech-source/ms-119-review-reporting-floor
+- fix(ms-119): 独立レビュー 3 周目 — 見出しと本文の矛盾 / 畳まない理由の未記載 / 増やした欄を守る試験の欠落 (e-7554)
+- fix(ms-119): 独立レビュー 2 周目 — 4 値目の基準が未定義 / 規則を原典と手順書に二重に書いていた (e-7554)
+- fix(ms-119): 人間の申告の材料に AI 実行環境の目印を足し、レビュー採否にも同じ判定を通す (PR #856 独立レビュー)
+- fix(ms-119): 人間の申告だけで通った承認・免除・完了を、人間の判断と同形で記録しない (e-7442)
+- fix(ms-119): pr merge を関門が判定した版に固定し、リポジトリ不明では取り込まず、task done の PR 経路も GitHub で確かめる (PR #855 独立レビュー)
+- fix(ms-119): 独立レビュー 2 体の指摘 — 必須に格上げした保存コマンドが壊れていた / 欄名を 2 箇所に書いていた (e-7554)
+- fix(ms-119): beacon pr merge が GitHub で実際に取り込み、MERGED を確かめてから記録する (e-7463)
+- test(ms-119): 記録のみの気づきが「直す候補」として数えられないことを固定する (e-7554)
+- fix(ms-119): AI の免除と何も免除しない skip では GitHub の必須チェックを緑にしない (PR #853 独立 AX)
+- fix(ms-119): レビューが動作に影響しない指摘で作業を止めるのをやめる — 報告の出口を 2 本に割る (e-7554)
+- fix(ms-119): review skip でも GitHub の必須チェック (beacon-review-gate) を進め、印の説明で免除と実施を分ける (e-7462)
+- fix(ms-119): 作業フォルダごとの印から sha を決める規則を、推し量らない 3 つに絞る (#849 の続き)
+- test(ms-119): 差分収集の点検の os 側・名前の連鎖・実行しない名前の代入を試験で守る (PR #850 独立保守性 2 周目)
+- fix(ms-119): gh が落ちた PR でも注記を組めない理由を出し、取り込みの開示の残りの枝を試験で守る (PR #851 独立保守性 2 周目)
+- fix(ms-119): 差分収集の点検が代入で作った別名も追い、新しい分岐を壊したら赤くなる試験を足す (PR #850 独立レビュー)
+- fix(ms-119): 取り込みは衝突解消の中で実際にファイルが動いたときだけ名指し、範囲の決め方を切り出す (PR #851 独立レビュー)
+- fix(ms-119): 範囲内の移動の注記を、judge に渡す差分と同じ基準 (分岐点) で数える (e-7480 / e-7481 / e-7483)
+- fix(ms-119): 差分収集の点検を呼び出し先の素性で判定し、ヘッダー無しの差分で名前を割り誤らないようにする (e-7519 / e-7520)
+- fix(ms-119): 印の置き場の警告・供給源の表示・ファイル名の形を 1 か所に寄せる (PR #849 独立レビュー 2 体)
+- fix(ms-119): レビュー済みの印を全 worktree 共有の置き場に移し、別の作業フォルダから見えるようにする (e-7527)
+- docs(release): update README/CHANGELOG for v0.66.0
+- chore(release): bump formula to 0.66.0
+
 ## [v0.66.0] - 2026-11-17
 
 - Merge pull request #837 from kurogin23mech-source/ms-119-review-kernel-origin-and-bookkeeping
