@@ -71,7 +71,7 @@ def mutate_drop_tick_health_stamp(src: str) -> str:
 
 
 def mutate_drop_scheduled_fires_from_response(src: str) -> str:
-    anchor = '        # ms-107 e-3434 chunk 3b — scheduled things fired on this tick.\n        "scheduled_fires": scheduled_fires,\n'
+    anchor = '        "scheduled_fires": scheduled_fires,\n'
     assert anchor in src, "anchor not found (mutate_drop_scheduled_fires_from_response)"
     return src.replace(anchor, "", 1)
 
@@ -100,7 +100,7 @@ def mutate_literal_in_last_tick_report(src: str) -> str:
 
 
 def mutate_literal_in_tick_response(src: str) -> str:
-    return _literalize(src, "# ms-185 e-7066 — どの source を回したか",
+    return _literalize(src, '        "scheduled_fires": scheduled_fires,',
                        "mutate_literal_in_tick_response")
 
 

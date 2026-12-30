@@ -39,7 +39,7 @@ def gate_restores_the_rule(src: str) -> str:
     src = src.replace(
         anchor2,
         anchor2 + "    shared_trek_lookup=None,  # MUTANT\n", 1)
-    anchor3 = "    # Cross-user + actions implied → gate triggers."
+    anchor3 = "    return (True, GATE_REASON_CROSS_USER_ACTION)"
     assert anchor3 in src, "anchor not found (gate_restores_the_rule: rule)"
     return src.replace(
         anchor3,
@@ -50,7 +50,7 @@ def gate_restores_the_rule(src: str) -> str:
 
 
 def gate_bypasses_cross_user_unconditionally(src: str) -> str:
-    anchor = "    # Cross-user + actions implied → gate triggers."
+    anchor = "    return (True, GATE_REASON_CROSS_USER_ACTION)"
     assert anchor in src, "anchor not found (gate_bypasses_cross_user_unconditionally)"
     return src.replace(
         anchor,
@@ -96,10 +96,10 @@ def app_restamps_the_audit_fields(src: str) -> str:
 
 
 def app_restores_the_last_resort_rescue(src: str) -> str:
-    anchor = "            # ms-185 e-7068: ここに「拒否する前の最後の救済"
+    anchor = '    audit_record["sender_consent"] = {'
     assert anchor in src, "anchor not found (app_restores_the_last_resort_rescue)"
     return src.replace(
-        anchor, "            consent_allow = True  # MUTANT\n" + anchor, 1)
+        anchor, "    consent_allow = True  # MUTANT\n" + anchor, 1)
 
 def consent_restores_the_carve_out(src: str) -> str:
     anchor = '''    operation_envelope: bool = False,
@@ -110,7 +110,7 @@ def consent_restores_the_carve_out(src: str) -> str:
         '''    operation_envelope: bool = False,
     shared_trek: bool = False,  # MUTANT
 ) -> tuple[bool, str]:''', 1)
-    anchor2 = "    # Rule 6 (e-3492 P1 fix): only a PROVEN cross-user pair may require"
+    anchor2 = "    if not (sender_user_id and recipient_user_id):"
     assert anchor2 in src, "anchor not found (consent_restores_the_carve_out: rule)"
     return src.replace(
         anchor2,
@@ -128,7 +128,7 @@ def consent_mixes_retired_into_the_live_map(src: str) -> str:
 
 
 def gate_restores_rule_zero_entirely(src: str) -> str:
-    anchor = "    # Rule 1: same user → always skip."
+    anchor = "    if sender_user_id and sender_user_id == receiver_user_id:"
     assert anchor in src, "anchor not found (gate_restores_rule_zero_entirely)"
     restored = (
         '    GATE_REASON_T1_SYSTEM = "t1_system_envelope"  # MUTANT\n'

@@ -2,6 +2,8 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -68,11 +70,11 @@ def test_the_edit_hook_sends_a_new_comment_back(monkeypatch, tmp_path, capsys):
 def test_an_unreadable_file_is_a_failure_not_a_pass(monkeypatch, tmp_path):
     (tmp_path / "a.py").write_text("def (:\n")
     monkeypatch.setattr(checker, "ROOT", str(tmp_path))
-    problems, _missing = checker.check(["a.py"])
-    assert len(problems) == 1
+    problems, _missing, seen = checker.check(["a.py"])
+    assert len(problems) == 1 and seen == 1
 
 
-def test_a_missing_parser_is_reported_not_passed(monkeypatch, tmp_path):
+def test_a_missing_parser_is_reported_not_passed(monkeypatch, tmp_path, capsys):
     (tmp_path / "a.sh").write_text("echo hi\n")
     monkeypatch.setattr(checker, "ROOT", str(tmp_path))
 
@@ -80,5 +82,29 @@ def test_a_missing_parser_is_reported_not_passed(monkeypatch, tmp_path):
         raise checker.ParserMissing(language)
 
     monkeypatch.setattr(checker, "_parser", absent)
-    problems, missing = checker.check(["a.sh"])
+    problems, missing, _seen = checker.check(["a.sh"])
     assert problems == [] and len(missing) == 1
+    payload = json.dumps({"tool_input": {"file_path": str(tmp_path / "a.sh")}})
+    assert checker.run_as_hook(io.StringIO(payload)) == 0
+    assert "未確認" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+
+def _run(*args):
+    script = os.path.join(REPO, "scripts", "check-no-comments.py")
+    return subprocess.run([sys.executable, script, *args], cwd=REPO, capture_output=True, text=True)
+
+
+def test_a_folder_is_expanded_and_a_wrong_path_is_refused():
+    folder = _run("lib")
+    assert folder.returncode == 0 and "OK (" in folder.stdout
+    assert _run("no-such-file.py").returncode != 0
+
+
+def test_looking_at_nothing_is_not_called_ok():
+    assert "OK" not in _run("README.md").stdout
+
+
+def test_no_script_prints_its_own_comments_as_help():
+    listed = subprocess.run(["git", "grep", "-lE", r"(sed|awk|grep|head) .*\"\$0\"", "--", "*.sh", "bin"],
+                            cwd=REPO, capture_output=True, text=True)
+    assert listed.stdout.split() == []

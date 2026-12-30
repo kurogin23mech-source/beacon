@@ -41,7 +41,25 @@ BEFORE="${1:-}"
 AFTER="${2:-$ROOT/viewer/dist/beacon-view-darwin-arm64}"
 
 if [ -z "$BEFORE" ]; then
-    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'USAGE'
+盤の修正を、動いている盤そのものに問い合わせて確かめる。
+直す前と後の実行ファイルを別の口で同時に立て、同じ的に同じ要求を投げて比べる。
+
+使い方:
+  scripts/verify-on-running-board.sh <古い実行ファイル> [新しい実行ファイル]
+
+  例 (取り込み前の実行ファイルを控えておいて比べる):
+    git stash && ./viewer/build.sh darwin && cp viewer/dist/beacon-view-darwin-arm64 /tmp/before
+    git stash pop && ./viewer/build.sh darwin
+    scripts/verify-on-running-board.sh /tmp/before
+
+新しい側を省略すると viewer/dist/ の現物を使う。
+
+判定:
+  前で失敗が在り、後で全て成功 → 直ったと言える
+  前後とも全て成功 → この的では差が出ない (再現条件を狭めるか的を増やす)
+  後に失敗が在る → 直っていない
+USAGE
     exit 2
 fi
 for bin in "$BEFORE" "$AFTER"; do

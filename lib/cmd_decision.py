@@ -39,13 +39,22 @@ def _project_root() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(get_project_file())))
 
 
-def _files_from_env() -> list:
+def _files(raw: str, resolve) -> list:
     try:
-        return [_ref.normalize_path(f, _project_root())
-                for f in _split_evidence(os.environ.get("BEACON_DECISION_FILE", ""))]
+        return [resolve(f, _project_root())
+                for f in _split_evidence(raw)]
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+
+
+def _the_one(client, project_id: str, wanted: str) -> dict:
+    rows = (_ref.find(_ref.fetch(client, project_id, kind=_ref.IMPLEMENTATION_REASON), wanted)
+            or _ref.find(_ref.fetch(client, project_id), wanted))
+    if len(rows) != 1:
+        raise ValueError(f"{wanted} に当たる決定が {len(rows)} 件あります。"
+                         + (" ID を長くしてください: " + ", ".join(r["decision_id"] for r in rows) if rows else ""))
+    return rows[0]
 
 
 def cmd_decision_show():
@@ -59,27 +68,25 @@ def cmd_decision_show():
     try:
         client, config = _get_api_client()
         project_id = config["project_id"]
-        rows = (_ref.find(_ref.fetch(client, project_id, kind=_ref.IMPLEMENTATION_REASON), wanted)
-                or _ref.find(_ref.fetch(client, project_id), wanted))
+        row = _the_one(client, project_id, wanted)
+        newer = _ref.replacement_of(_ref.fetch(client, project_id, kind=_ref.IMPLEMENTATION_REASON),
+                                    row["decision_id"])
     except Exception as exc:
         print(f"Error: 決定を読めませんでした: {exc}", file=sys.stderr)
         sys.exit(1)
-    if len(rows) != 1:
-        print(f"Error: {wanted} に当たる決定が {len(rows)} 件あります。"
-              + (" ID を長くしてください: " + ", ".join(r["decision_id"] for r in rows) if rows else ""),
-              file=sys.stderr)
-        sys.exit(1)
     if os.environ.get("BEACON_JSON", "") == "1":
-        print(json.dumps(rows[0], ensure_ascii=False))
+        print(json.dumps({**row, "superseded_by": newer["decision_id"] if newer else None}, ensure_ascii=False))
         return
-    row = rows[0]
+    if newer:
+        print(f"⚠ この理由は {_ref.short_ref(newer['decision_id'])} に置き換えられています。")
     print(_ref.describe(row))
     print(f"    根拠: {', '.join(row.get('evidence') or [])}")
     print(f"    記録: {row.get('created_at', '')} / {row.get('decided_by') or '?'} / {row['decision_id']}")
 
 
 def cmd_decision_record():
-    files = _files_from_env()
+    files = _files(os.environ.get("BEACON_DECISION_FILE", ""), _ref.existing_file)
+    supersedes = os.environ.get("BEACON_DECISION_SUPERSEDES", "").strip()
     kind = (os.environ.get("BEACON_DECISION_KIND", "").strip()
             or (_ref.IMPLEMENTATION_REASON if files else "log-backstop"))
     what = os.environ.get("BEACON_DECISION_WHAT", "").strip()
@@ -110,6 +117,10 @@ def cmd_decision_record():
         print("Error: 実装の理由 (implementation-reason) には、対象のファイル (--file) と "
               "理由 (--rationale) が要ります。", file=sys.stderr)
         sys.exit(1)
+    if (files or supersedes) and kind != _ref.IMPLEMENTATION_REASON:
+        print("Error: --file と --supersedes は、実装の理由 (implementation-reason) にだけ使えます。"
+              f"--kind {kind} を外してください。", file=sys.stderr)
+        sys.exit(1)
     if decided_by not in _DECIDED_BY:
         print(f"Error: --decided-by must be one of {sorted(_DECIDED_BY)}",
               file=sys.stderr)
@@ -120,6 +131,10 @@ def cmd_decision_record():
         sys.exit(1)
 
     if not _is_cloud_mode():
+        if files:
+            print("Error: 決定ログは cloud プロジェクトにしかないので、理由を記録できませんでした。"
+                  "この理由を書いたコメントなどは、まだ消さないでください。", file=sys.stderr)
+            sys.exit(1)
         print("decision stream は cloud プロジェクトのみ (local mode では記録しません)")
         return
 
@@ -150,7 +165,10 @@ def cmd_decision_record():
         if not project_id:
             print("Error: no project_id in cloud.json", file=sys.stderr)
             sys.exit(1)
+        if supersedes:
+            payload["evidence"].append(_ref.SUPERSEDES_TAG + _the_one(client, project_id, supersedes)["decision_id"])
         result = client.record_decision(project_id, payload)
+        _ref.forget_cache(_project_root())
     except SystemExit:
         raise
     except Exception as exc:
@@ -196,7 +214,7 @@ def cmd_decision_record():
         else:
             print(f"Decision recorded [{did}]: {kind} — {what[:60]}")
             if files:
-                _ref.forget_cache(_project_root())
+                print(f"  ファイル: {', '.join(files)}")
                 print(f"  短い ID: {_ref.short_ref(did)}  (テスト名に入れるとき: {_ref.test_name(did)}…)")
         print(f"  帰属: {decided_by} ({_attr_source})")
         if _explain_retired(kind):
@@ -254,10 +272,11 @@ def cmd_decision_list():
     session = os.environ.get("BEACON_DECISION_SESSION", "").strip()
     target = os.environ.get("BEACON_DECISION_TARGET", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
-    files = _files_from_env()
+    files = _files(os.environ.get("BEACON_DECISION_FILE", ""), _ref.normalize_path)
+    wanted = limit
     if files:
         kind = kind or _ref.IMPLEMENTATION_REASON
-        limit = max(limit, 5000)
+        limit = max(limit, _ref.READ_LIMIT)
 
     if not _is_cloud_mode():
         filtered = bool(session or target or files)
@@ -289,7 +308,7 @@ def cmd_decision_list():
 
     rows = result.get("decisions", []) if isinstance(result, dict) else []
     if files:
-        rows = [r for r in rows if any(r in _ref.for_file(rows, f) for f in files)]
+        rows = [r for r in rows if any(r in _ref.for_file(rows, f) for f in files)][-wanted:]
         result = {**result, "decisions": rows, "count": len(rows)}
     _known = _recognized_decision_kinds() if kind else frozenset()
     _in_vocab = (kind in _known) if kind else None

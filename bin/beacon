@@ -1748,6 +1748,7 @@ EOF
                 _dec_json=""
                 _dec_related_target=""
                 _dec_file=""
+                _dec_supersedes=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         --what)         _dec_what="${2:-}"; shift 2 ;;
@@ -1757,6 +1758,7 @@ EOF
                         --evidence)     _dec_evidence="${_dec_evidence:+$_dec_evidence$'\n'}${2:-}"; shift 2 ;;
                         --related-task) _dec_related_task="${2:-}"; shift 2 ;;
                         --related-target) _dec_related_target="${2:-}"; shift 2 ;;
+                        --supersedes)   _dec_supersedes="${2:-}"; shift 2 ;;
                         --file)         _dec_file="${_dec_file:+$_dec_file$'\n'}${2:-}"; shift 2 ;;
                         --json)         _dec_json="1"; shift ;;
                         -?*)            _guard_flag "$1" ;;
@@ -1769,6 +1771,7 @@ EOF
                     BEACON_DECISION_EVIDENCE="$_dec_evidence" \
                     BEACON_DECISION_RELATED_TASK="$_dec_related_task" \
                     BEACON_DECISION_RELATED_TARGET="$_dec_related_target" \
+                    BEACON_DECISION_SUPERSEDES="$_dec_supersedes" \
                     BEACON_DECISION_FILE="$_dec_file" \
                     BEACON_JSON="$_dec_json" \
                     python3 "$COMMANDS_PY" decision_record
@@ -1828,8 +1831,8 @@ EOF
                 ;;
             *)
                 echo "Usage: beacon decision record --what \"<決定>\" --evidence \"<link>\" [--rationale \"<なぜ>\"]"
-                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--file <path>] [--json]"
-                echo "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る)"
+                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--file <path> [--supersedes <dec-xxxxxxxx>]] [--json]"
+                echo "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る。--supersedes は、古くなった理由を置き換える)"
                 echo "                              (--decided-by 省略時はセッション種別から導出: 人間端末なら human-delegated、それ以外は autonomous-AI)"
                 echo "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--file <path>] [--limit N] [--json]  (--session/--target は『このセッション/この作業対象で下した判断』に絞る; ms-164 e-6030)"
                 echo "       beacon decision show <dec-xxxxxxxx> [--json]  (短い ID やテスト名から 1 件引く)"

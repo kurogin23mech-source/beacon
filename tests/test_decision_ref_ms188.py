@@ -74,10 +74,72 @@ def cloud(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "_is_cloud_mode", lambda: True)
         monkeypatch.setattr(module, "_get_api_client", lambda: (client, {"project_id": "p"}))
     for name in ("WHAT", "KIND", "RATIONALE", "EVIDENCE", "FILE", "REF", "RELATED_TASK", "RELATED_TARGET",
-                 "DECIDED_BY", "LIMIT", "SESSION", "TARGET"):
+                 "DECIDED_BY", "LIMIT", "SESSION", "TARGET", "SUPERSEDES"):
         monkeypatch.delenv(f"BEACON_DECISION_{name}", raising=False)
     monkeypatch.delenv("BEACON_JSON", raising=False)
+    monkeypatch.delenv("BEACON_INVOCATION_CWD", raising=False)
+    (tmp_path / "lib").mkdir()
+    for name in ("api.py", "gh_port.py"):
+        (tmp_path / "lib" / name).write_text("")
     return rows
+
+
+def _record(monkeypatch, **env):
+    values = {"WHAT": "2 回呼ぶ", "RATIONALE": "1 回目は空が返る", "FILE": "lib/api.py", **env}
+    for name, value in values.items():
+        monkeypatch.setenv(f"BEACON_DECISION_{name}", value)
+    try:
+        cmd_decision.cmd_decision_record()
+    except SystemExit as exc:
+        return exc.code
+    return 0
+
+
+def test_a_mistyped_file_is_refused_with_the_near_name(cloud, monkeypatch, capsys):
+    assert _record(monkeypatch, FILE="lib/gh_prot.py") == 1
+    assert "gh_port.py" in capsys.readouterr().err and len(cloud) == 2
+
+
+def test_a_relative_path_is_read_from_where_the_command_was_typed(cloud, monkeypatch, tmp_path):
+    monkeypatch.setenv("BEACON_INVOCATION_CWD", str(tmp_path / "lib"))
+    assert _record(monkeypatch, FILE="api.py") == 0
+    assert cloud[-1]["evidence"] == ["file:lib/api.py"]
+
+
+@pytest.mark.parametrize("env", [{"KIND": "log-backstop"}, {"KIND": "log-backstop", "FILE": "", "SUPERSEDES": "dec-1a2b3c4d"}])
+def test_a_file_reason_cannot_hide_under_another_kind(cloud, monkeypatch, env):
+    assert _record(monkeypatch, EVIDENCE="x", **env) == 1 and len(cloud) == 2
+
+
+def test_recording_drops_the_cache_in_json_mode_too(cloud, monkeypatch, tmp_path):
+    cache = tmp_path / ".beacon" / "implementation-reasons.json"
+    cache.write_text("{}")
+    monkeypatch.setenv("BEACON_JSON", "1")
+    assert _record(monkeypatch) == 0 and not cache.exists()
+
+
+def test_a_replaced_reason_is_no_longer_shown_for_the_file(cloud, monkeypatch, capsys):
+    assert _record(monkeypatch, FILE="lib/gh_port.py", SUPERSEDES="dec-1a2b3c4d") == 0
+    assert [d["decision"] for d in decision_ref.for_file(cloud, "lib/gh_port.py")] == ["2 回呼ぶ"]
+    capsys.readouterr()
+    monkeypatch.setenv("BEACON_DECISION_REF", "dec-1a2b3c4d")
+    cmd_decision.cmd_decision_show()
+    assert "dec-99887766 に置き換えられています" in capsys.readouterr().out
+
+
+def test_the_limit_keeps_the_newest_reasons_of_the_file(cloud, monkeypatch, capsys):
+    assert _record(monkeypatch, FILE="lib/gh_port.py") == 0
+    capsys.readouterr()
+    monkeypatch.setenv("BEACON_DECISION_LIMIT", "1")
+    cmd_decision.cmd_decision_list()
+    listed = capsys.readouterr().out
+    assert "2 回呼ぶ" in listed and "REST" not in listed
+
+
+def test_without_the_cloud_a_file_reason_is_a_failure(cloud, monkeypatch, capsys):
+    monkeypatch.setattr(cmd_decision, "_is_cloud_mode", lambda: False)
+    assert _record(monkeypatch) == 1
+    assert "消さないで" in capsys.readouterr().err
 
 
 def test_a_reason_is_recorded_for_the_file_and_found_from_it(cloud, monkeypatch, capsys):
@@ -133,4 +195,6 @@ def test_the_edit_hook_shows_reasons_only_for_files_that_have_them(tmp_path):
 def test_the_edit_hook_never_blocks_an_edit():
     script = os.path.join(REPO, "scripts", "beacon-decision-edit-hook.py")
     done = subprocess.run([sys.executable, script], input="broken", capture_output=True, text=True)
-    assert done.returncode == 0 and done.stdout == "" and done.stderr
+    assert done.returncode == 0
+    said = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "確かめられませんでした" in said and "decision list --file" in said

@@ -948,6 +948,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_decision.add_argument("decision_cmd", nargs="?", default="")
     p_decision.add_argument("ref", nargs="?", default="")
     p_decision.add_argument("--file", action="append", default=[])
+    p_decision.add_argument("--supersedes", default="")
     p_decision.add_argument("--what", default="")
     p_decision.add_argument("--kind", default="")
     p_decision.add_argument("--rationale", "--reason", dest="rationale", default="")
@@ -3358,8 +3359,8 @@ _DECISION_USAGE = (
     "                              [--kind log-backstop] [--decided-by <enum>]\n"
     "                              (--decided-by 省略時はセッション種別から導出:\n"
     "                               人間端末なら human-delegated、それ以外は autonomous-AI)\n"
-    "                              [--related-task e-XXX] [--related-target ms-XX] [--file <path>] [--json]\n"
-    "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る)\n"
+    "                              [--related-task e-XXX] [--related-target ms-XX] [--file <path> [--supersedes <dec-xxxxxxxx>]] [--json]\n"
+    "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る。--supersedes は、古くなった理由を置き換える)\n"
     "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--file <path>] [--limit N] [--json]\n"
     "       beacon decision show <dec-xxxxxxxx> [--json]  (短い ID やテスト名から 1 件引く)\n"
     "  --evidence は複数回指定可。decided_by を立てる一級決定は evidence 必須。\n"
@@ -3489,6 +3490,7 @@ def _handle_decision(root: Path, args: argparse.Namespace) -> int:
             "BEACON_DECISION_EVIDENCE": "\n".join(args.evidence or []),
             "BEACON_DECISION_RELATED_TASK": args.related_task or "",
             "BEACON_DECISION_RELATED_TARGET": args.related_target or "",
+            "BEACON_DECISION_SUPERSEDES": args.supersedes or "",
             "BEACON_DECISION_FILE": "\n".join(args.file or []),
             "BEACON_JSON": "1" if args.json else "",
         }

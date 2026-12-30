@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELP = """コメントと docstring が無いことを確かめる。
 
 理由は決定ログに置く: beacon decision record --file <path> --what "<決定>" --rationale "<なぜ>"
+理由が変わったら --supersedes <dec-xxxxxxxx> を付けて記録し直す。
 制約は型とテストに、コードが見えない相手への文面 (--help、エラー文、MCP の説明) は値として書く。
 YAML などの設定ファイルと Markdown は対象外。"""
 
@@ -21,6 +22,8 @@ ADVICE = ("消してください。コードから分からない理由なら、
           "beacon decision record --file <path> --what \"<決定>\" --rationale \"<なぜ>\"")
 
 SKIPPED = (".trash/", ".archive/", "mockups/", "mocks/", "desktop/dist/")
+
+INSTALL = "python3 -m pip install -r requirements-comment-check.txt"
 
 ALLOWED = {
     "python": re.compile(r"#!|#.*coding[:=]\s*[-\w.]+"),
@@ -81,7 +84,7 @@ def _parser(language: str):
         from tree_sitter import Language, Parser
         return Parser(Language(importlib.import_module(f"tree_sitter_{language}").language()))
     except ImportError as exc:
-        raise ParserMissing(f"{language} の構文解析が要ります: pip install tree-sitter tree-sitter-{language}") from exc
+        raise ParserMissing(f"{language} の構文解析が要ります: {INSTALL}") from exc
 
 
 def _tree_spans(language: str, data: bytes) -> list:
@@ -130,6 +133,24 @@ def _tracked() -> list:
     return listed.stdout.splitlines()
 
 
+def _expand(paths: list) -> list:
+    out = []
+    for path in paths:
+        absolute = os.path.abspath(path)
+        relative = os.path.relpath(absolute, ROOT)
+        if os.path.isdir(absolute):
+            out += [t for t in _tracked() if relative == "." or t.startswith(relative + "/")]
+        elif os.path.isfile(absolute):
+            out.append(relative)
+        else:
+            raise SystemExit(f"[no-comments] ファイルがありません: {path}")
+    return out
+
+
+def _is_target(path: str, data: bytes) -> bool:
+    return bool(language_of(path, data))
+
+
 def _staged_or_file(path: str, staged: bool) -> bytes:
     if staged:
         return subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True, check=True).stdout
@@ -138,11 +159,14 @@ def _staged_or_file(path: str, staged: bool) -> bytes:
 
 
 def check(paths: list, *, staged: bool = False) -> tuple:
-    problems, missing = [], {}
+    problems, missing, seen = [], {}, 0
     for path in paths:
         if path.startswith(SKIPPED + ("..",)) or not (staged or os.path.isfile(os.path.join(ROOT, path))):
             continue
         data = _staged_or_file(path, staged)
+        if not _is_target(path, data):
+            continue
+        seen += 1
         try:
             spans = find(path, data)
         except ParserMissing as exc:
@@ -155,17 +179,21 @@ def check(paths: list, *, staged: bool = False) -> tuple:
             text = " ".join(data[start:end].decode("utf-8", "replace").split())
             line = data.count(10, 0, start) + 1
             problems.append(f"{path}:{line}: {kind}: {text[:80]}")
-    return problems, [f"{count} ファイル: {reason}" for reason, count in missing.items()]
+    return problems, [f"{count} ファイル: {reason}" for reason, count in missing.items()], seen
 
 
 def run_as_hook(stdin) -> int:
     try:
         path = (json.load(stdin).get("tool_input") or {}).get("file_path") or ""
         relative = os.path.relpath(os.path.realpath(path), os.path.realpath(ROOT)) if path else ".."
-        problems, _missing = check([relative])
+        problems, missing, _seen = check([relative])
     except Exception as exc:
         print(f"[no-comments] 確かめられませんでした: {exc}", file=sys.stderr)
         return 0
+    if missing and not problems:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": f"コメントが無いかを確かめられませんでした。未確認 {missing[0]}"}}, ensure_ascii=False))
     if not problems:
         return 0
     print("\n".join(problems[:20]) + f"\n[no-comments] {len(problems)} 件。{ADVICE}", file=sys.stderr)
@@ -185,15 +213,16 @@ def main() -> int:
                                capture_output=True, text=True, check=True).stdout
         paths = [n for n in names.split("\0") if n]
     else:
-        paths = [os.path.relpath(os.path.abspath(p), ROOT) for p in args.paths] or _tracked()
-    problems, missing = check(paths, staged=args.staged)
+        paths = _expand(args.paths) if args.paths else _tracked()
+    problems, missing, seen = check(paths, staged=args.staged)
     if problems:
         print("\n".join(problems))
         print(f"[no-comments] NG: {len(problems)} 件。{ADVICE}", file=sys.stderr)
     for line in missing:
         print(f"[no-comments] 未確認 {line}", file=sys.stderr)
     if not problems and not missing:
-        print("[no-comments] OK")
+        print(f"[no-comments] OK ({seen} ファイルを見ました)" if seen
+              else "[no-comments] 対象のファイルがありません。何も確かめていません。")
     return 1 if problems else 2 if missing else 0
 
 

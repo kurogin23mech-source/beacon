@@ -65,9 +65,9 @@ def write_the_ledger_without_a_sha(src: str) -> str:
 
 
 def stamp_the_local_head_instead_of_the_reviewed_sha(src: str) -> str:
-    anchor = '                            "--sha", reviewed_sha, "--pr", pr_number],'
+    anchor = '    error = post_review_gate_mark(pr_number, pr_repo, reviewed_sha, _desc)'
     assert anchor in src, "anchor not found (stamp_the_local_head_instead_of_the_reviewed_sha)"
-    return src.replace(anchor, '                            "--sha", local_sha, "--pr", pr_number],', 1)
+    return src.replace(anchor, '    error = post_review_gate_mark(pr_number, pr_repo, local_sha, _desc)', 1)
 
 
 def stamp_without_checking_every_required_type(src: str) -> str:
@@ -119,9 +119,9 @@ def suppress_the_nudge_forever_again(src: str) -> str:
 
 def drop_the_sha_from_the_decision_evidence(src: str) -> str:
     anchor = ('                         + ([f"sha:{reviewed_sha}"] '
-              "if reviewed_sha else [])),")
+              "if reviewed_sha else [])\n")
     assert anchor in src, "anchor not found (drop_the_sha_from_the_decision_evidence)"
-    return src.replace(anchor, "                         ),", 1)
+    return src.replace(anchor, "", 1)
 
 
 def let_two_buckets_disclose_the_same_type(src: str) -> str:

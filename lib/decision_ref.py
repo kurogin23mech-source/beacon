@@ -1,3 +1,4 @@
+import difflib
 import json
 import os
 import re
@@ -6,9 +7,10 @@ from typing import Optional
 
 IMPLEMENTATION_REASON = "implementation-reason"
 FILE_TAG = "file:"
+SUPERSEDES_TAG = "supersedes:"
 SHORT_LENGTH = 8
 _MIN_PREFIX = 6
-_READ_LIMIT = 5000
+READ_LIMIT = 5000
 _CACHE_NAME = "implementation-reasons.json"
 _CACHE_SECONDS = 600
 
@@ -35,19 +37,41 @@ def find(rows: list, ref: str) -> list:
 
 
 def normalize_path(path: str, root: str) -> str:
-    absolute = os.path.realpath(path if os.path.isabs(path) else os.path.join(os.getcwd(), path))
+    base = os.environ.get("BEACON_INVOCATION_CWD") or os.getcwd()
+    absolute = os.path.realpath(os.path.join(base, path))
     relative = os.path.relpath(absolute, os.path.realpath(root))
     if relative.startswith(".."):
         raise ValueError(f"プロジェクトの外のファイルです: {path}")
     return relative.replace(os.sep, "/")
 
 
+def existing_file(path: str, root: str) -> str:
+    relative = normalize_path(path, root)
+    if not os.path.isfile(os.path.join(root, relative)):
+        folder = os.path.join(root, os.path.dirname(relative))
+        names = os.listdir(folder) if os.path.isdir(folder) else []
+        near = difflib.get_close_matches(os.path.basename(relative), names, n=3)
+        hint = f" (近い名前: {', '.join(near)})" if near else ""
+        raise ValueError(f"ファイルがありません: {relative}{hint}")
+    return relative
+
+
+def _superseded(rows: list) -> set:
+    return {e[len(SUPERSEDES_TAG):] for r in rows for e in (r.get("evidence") or [])
+            if e.startswith(SUPERSEDES_TAG)}
+
+
 def for_file(rows: list, path: str) -> list:
-    return [r for r in rows if FILE_TAG + path in (r.get("evidence") or [])]
+    old = _superseded(rows)
+    return [r for r in rows if FILE_TAG + path in (r.get("evidence") or []) and r.get("decision_id") not in old]
+
+
+def replacement_of(rows: list, decision_id: str) -> Optional[dict]:
+    return next((r for r in rows if SUPERSEDES_TAG + decision_id in (r.get("evidence") or [])), None)
 
 
 def fetch(client, project_id: str, *, kind: str = "") -> list:
-    result = client.list_decisions(project_id, kind=kind, limit=_READ_LIMIT)
+    result = client.list_decisions(project_id, kind=kind, limit=READ_LIMIT)
     return result.get("decisions") or []
 
 

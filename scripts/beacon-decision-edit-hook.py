@@ -31,10 +31,11 @@ def main() -> int:
         payload = json.load(sys.stdin)
         file_path = (payload.get("tool_input") or {}).get("file_path") or ""
         os.chdir(REPO)
+        os.environ.pop("BEACON_INVOCATION_CWD", None)
         message = message_for(file_path) if file_path else ""
     except Exception as exc:
-        print(f"決定ログの理由を確かめられませんでした: {exc}", file=sys.stderr)
-        return 0
+        message = (f"このファイルの理由を決定ログで確かめられませんでした ({exc})。"
+                   "変える前に `beacon decision list --file <path>` で確かめてください。")
     if message:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "additionalContext": message}}, ensure_ascii=False))
