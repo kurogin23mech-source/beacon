@@ -4,15 +4,11 @@ from typing import Iterable
 
 
 PENDING_OP_HEADER = "Pending Operation 活性化議論:"
-"""Section header the Skill renders above the per-Operation bullets."""
-
 PENDING_OP_DETAIL_HINT = (
     "  ※ 詳細は `beacon operation show <op-id>` で展開できます。"
     "活性化したい場合は `beacon operation set-status <op-id> open`、"
     "準備項目を進める場合は `/beacon-operation-setup` を使ってください。"
 )
-"""Trailing hint line appended unless ``detail_hint=False``."""
-
 VERDICT_ACTIVATE_NOW = "activate-now"
 VERDICT_NEEDS_AI_JUDGEMENT = "needs-ai-judgement"
 VERDICT_PREP_FIRST = "prep-first"

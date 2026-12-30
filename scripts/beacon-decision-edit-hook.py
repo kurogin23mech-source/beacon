@@ -3,6 +3,7 @@ import json
 import os
 import sys
 
+SHOWN_LOST = 5
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 
@@ -19,11 +20,21 @@ def _load_reasons():
 def message_for(file_path: str, load=_load_reasons, root: str = REPO) -> str:
     import decision_ref
     path = decision_ref.normalize_path(file_path, root)
-    rows = decision_ref.for_file(decision_ref.cached_reasons(root, load), path)
-    if not rows:
-        return ""
-    return (f"{path} には、コードから分からない理由が決定ログにあります。変える前に読んでください。\n"
-            + "\n".join(decision_ref.describe(r) for r in rows))
+    reasons = decision_ref.cached_reasons(root, load)
+    parts = []
+    rows = decision_ref.for_file(reasons, path)
+    if rows:
+        parts.append(f"{path} には、コードから分からない理由が決定ログにあります。変える前に読んでください。\n"
+                     + "\n".join(decision_ref.describe(r) for r in rows))
+    lost = decision_ref.lost_files(reasons, root)
+    if lost:
+        shown = "、".join(f"[{decision_ref.short_ref(r['decision_id'])}] {f}" for r, f in lost[:SHOWN_LOST])
+        rest = f" ほか {len(lost) - SHOWN_LOST} 件" if len(lost) > SHOWN_LOST else ""
+        parts.append(f"決定ログの理由のうち、結びつけたファイルが見つからないものがあります: {shown}{rest}。"
+                     "名前を変えたか分けたなら、いまのファイルに付け直してください: "
+                     "beacon decision record --file <いまの path> --supersedes <dec-xxxxxxxx> "
+                     '--what "<決定>" --rationale "<なぜ>"')
+    return "\n\n".join(parts)
 
 
 def main() -> int:

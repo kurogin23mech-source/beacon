@@ -10,7 +10,6 @@ from typing import Optional
 from ._version import __version__
 
 
-# `sys.stdout.reconfigure(encoding=...)` on TextIOWrapper streams, so we
 for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")

@@ -25,13 +25,12 @@ SKIPPED = (".trash/", ".archive/", "mockups/", "mocks/", "desktop/dist/")
 
 INSTALL = "python3 -m pip install -r requirements-comment-check.txt"
 
+SHEBANG = re.compile(r"#!/\S+( \S+)*")
+
 ALLOWED = {
-    "python": re.compile(r"#!|#.*coding[:=]\s*[-\w.]+"),
-    "bash": re.compile(r"#!|#\s*(shellcheck shell=\w+|requires-(fn|var|cmd):)"),
-    "javascript": re.compile(r"#!|//\s*@BUILD:(SHARED|SKIP)-(START|END)\s*$"),
-    "go": re.compile(r"//go:\w+|// \+build "),
-    "rust": re.compile(r"(?!)"),
-    "html": re.compile(r"(?!)"),
+    "bash": re.compile(r"# requires-(fn|var|cmd):( [A-Za-z_]\w*)*"),
+    "javascript": re.compile(r"// @BUILD:(SHARED|SKIP)-(START|END)"),
+    "go": re.compile(r"//go:(embed|build) \S.*"),
 }
 
 EXTENSIONS = {".py": "python", ".sh": "bash", ".js": "javascript", ".mjs": "javascript",
@@ -57,6 +56,18 @@ def _line_starts(data: bytes) -> list:
     return [0] + [i + 1 for i, byte in enumerate(data) if byte == 10]
 
 
+def _is_text(value) -> bool:
+    return isinstance(value, ast.JoinedStr) or (
+        isinstance(value, ast.Constant) and isinstance(value.value, (str, bytes)))
+
+
+def _allowed(language: str, start: int, text: str) -> bool:
+    if start == 0 and SHEBANG.fullmatch(text):
+        return True
+    pattern = ALLOWED.get("javascript" if language == "html" else language)
+    return bool(pattern and pattern.fullmatch(text))
+
+
 def _python_spans(data: bytes) -> list:
     text = data.decode("utf-8")
     lines = text.splitlines(keepends=True)
@@ -68,13 +79,9 @@ def _python_spans(data: bytes) -> list:
     spans = [(at(*t.start), at(*t.end), "コメント")
              for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type == tokenize.COMMENT]
     for node in ast.walk(ast.parse(text)):
-        body = getattr(node, "body", None)
-        if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body
-                and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
-                and isinstance(body[0].value.value, str)):
-            first = body[0]
-            spans.append((starts[first.lineno - 1] + first.col_offset,
-                          starts[first.end_lineno - 1] + first.end_col_offset, "docstring"))
+        if isinstance(node, ast.Expr) and _is_text(node.value):
+            spans.append((starts[node.lineno - 1] + node.col_offset,
+                          starts[node.end_lineno - 1] + node.end_col_offset, "docstring"))
     return sorted(spans)
 
 
@@ -122,9 +129,8 @@ def find(path: str, data: bytes) -> list:
         spans = _html_spans(data)
     else:
         spans = _tree_spans(language, data)
-    allowed = ALLOWED["javascript" if language == "html" else language]
     return [(a, b, kind) for a, b, kind in spans
-            if kind == "docstring" or not allowed.match(data[a:b].decode("utf-8", "replace"))]
+            if kind == "docstring" or not _allowed(language, a, data[a:b].decode("utf-8", "replace").strip())]
 
 
 def _tracked() -> list:

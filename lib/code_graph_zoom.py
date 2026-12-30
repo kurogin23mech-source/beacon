@@ -21,13 +21,6 @@ def _deps_for(node: ast.AST, alias: dict[str, str], self_path: str) -> list[str]
     return sorted(deps)
 
 
-def _doc_first_line(node: ast.AST) -> str:
-    doc = ast.get_docstring(node)
-    if not doc:
-        return ""
-    return doc.strip().splitlines()[0].strip()
-
-
 def zoom_module(repo: str, module_path: str) -> dict:
     abspath = os.path.join(repo, module_path)
     if not module_path.endswith(".py") or not os.path.isfile(abspath):
@@ -51,7 +44,6 @@ def zoom_module(repo: str, module_path: str) -> dict:
             "kind": kind,
             "lineno": getattr(node, "lineno", 0),
             "end_lineno": getattr(node, "end_lineno", 0),
-            "doc": _doc_first_line(node),
             "depends_on": _deps_for(node, alias, module_path),
         })
 

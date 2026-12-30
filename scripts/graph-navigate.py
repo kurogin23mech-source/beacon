@@ -72,8 +72,6 @@ def _render_zoom(z: dict) -> str:
     for s in z["symbols"]:
         head = f"  [{s['kind']}] {s['name']}  (L{s['lineno']}-{s['end_lineno']})"
         lines.append(head)
-        if s["doc"]:
-            lines.append(f"      {s['doc']}")
         if s["depends_on"]:
             lines.append(f"      依存: {', '.join(s['depends_on'][:8])}"
                          + (" …" if len(s["depends_on"]) > 8 else ""))

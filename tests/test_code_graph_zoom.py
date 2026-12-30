@@ -47,7 +47,6 @@ def test_zoom_lists_top_level_symbols_with_spans(fake_repo):
     assert ("Widget.method_a", "method") in names
     alpha = next(s for s in z["symbols"] if s["name"] == "alpha")
     assert alpha["lineno"] > 0 and alpha["end_lineno"] >= alpha["lineno"]
-    assert alpha["doc"] == "Alpha does X."
 
 
 def test_zoom_attributes_dependencies_per_function_both_import_styles(fake_repo):

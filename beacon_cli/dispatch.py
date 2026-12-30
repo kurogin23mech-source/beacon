@@ -38,7 +38,6 @@ def _run_commands_py(
 
     env.setdefault("BEACON_INVOCATION_CWD", str(get_invocation_cwd()))
 
-    # belt-and-suspenders companion to the explicit encoding= audit (#21).
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
 

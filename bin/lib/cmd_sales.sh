@@ -1,4 +1,3 @@
-# shellcheck shell=bash
 # requires-fn: ensure_project _guard_positional _guard_extra_positional
 # requires-var: COMMANDS_PY
 

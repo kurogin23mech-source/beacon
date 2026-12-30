@@ -186,10 +186,26 @@ def _hook():
 
 def test_the_edit_hook_shows_reasons_only_for_files_that_have_them(tmp_path):
     (tmp_path / ".beacon").mkdir()
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "gh_port.py").write_text("")
     hook = _hook()
     shown = hook.message_for(str(tmp_path / "lib/gh_port.py"), lambda: [ROW], str(tmp_path))
     assert "dec-1a2b3c4d" in shown and "GraphQL が断られる" in shown
     assert hook.message_for(str(tmp_path / "lib/other.py"), lambda: [ROW], str(tmp_path)) == ""
+
+
+def test_a_reason_whose_file_is_gone_is_reported_until_it_is_moved(tmp_path):
+    (tmp_path / ".beacon").mkdir()
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "new.py").write_text("")
+    hook = _hook()
+    edited = str(tmp_path / "lib" / "new.py")
+    lost = hook.message_for(edited, lambda: [ROW], str(tmp_path))
+    assert "dec-1a2b3c4d" in lost and "lib/gh_port.py" in lost and "--supersedes" in lost
+    moved = {"decision_id": "dec-ffff0000ffff0000", "decision": "REST を使う",
+             "evidence": ["file:lib/new.py", "supersedes:dec-1a2b3c4d5e6f7081"]}
+    decision_ref.forget_cache(str(tmp_path))
+    assert "見つからない" not in hook.message_for(edited, lambda: [ROW, moved], str(tmp_path))
 
 
 def test_the_edit_hook_never_blocks_an_edit():

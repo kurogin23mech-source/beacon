@@ -1,4 +1,3 @@
-# shellcheck shell=bash
 # requires-fn: ensure_project _guard_flag
 # requires-var: COMMANDS_PY BEACON_INVOCATION_CWD
 
