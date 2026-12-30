@@ -115,4 +115,4 @@ def followup_diff_argv(*, previous_sha: str, head_sha: str, base_sha: str) -> tu
     tree = merged.stdout.split("\n", 1)[0].strip()
     if merged.returncode not in (0, 1) or not tree:
         return None, f"前回の版に取り込み先の変更を重ねられません ({merged.stderr.strip()[:200]})"
-    return ["git", "diff", "-U25", tree, head_sha], ""
+    return ["git", "diff", tree, head_sha], ""

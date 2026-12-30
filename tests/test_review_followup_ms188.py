@@ -51,6 +51,15 @@ def test_only_the_fix_is_in_the_diff(pr_repo):
     assert "fix.txt" in diff and "first.txt" not in diff
 
 
+def test_the_followup_diff_is_no_wider_than_the_pr_diff(pr_repo):
+    lines = [f"line {n}\n" for n in range(200)]
+    pr_repo.reviewed = _commit(pr_repo.path, "long.txt", "".join(lines))
+    lines[100] = "fixed\n"
+    _commit(pr_repo.path, "long.txt", "".join(lines))
+    diff, _ = _diff(pr_repo)
+    assert "+fixed" in diff and "line 90" not in diff
+
+
 def test_changes_merged_from_main_are_left_out(pr_repo):
     _git(pr_repo.path, "switch", "-q", "main")
     _commit(pr_repo.path, "others.txt", "others\n")
