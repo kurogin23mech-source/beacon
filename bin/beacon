@@ -2123,6 +2123,7 @@ EOF
                 _dec_related_task=""
                 _dec_json=""
                 _dec_related_target=""
+                _dec_file=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         --what)         _dec_what="${2:-}"; shift 2 ;;
@@ -2132,6 +2133,7 @@ EOF
                         --evidence)     _dec_evidence="${_dec_evidence:+$_dec_evidence$'\n'}${2:-}"; shift 2 ;;
                         --related-task) _dec_related_task="${2:-}"; shift 2 ;;
                         --related-target) _dec_related_target="${2:-}"; shift 2 ;;
+                        --file)         _dec_file="${_dec_file:+$_dec_file$'\n'}${2:-}"; shift 2 ;;
                         --json)         _dec_json="1"; shift ;;
                         -?*)            _guard_flag "$1" ;;
                         *)              [[ -z "$_dec_what" ]] && _dec_what="$1"; shift ;;
@@ -2143,6 +2145,7 @@ EOF
                     BEACON_DECISION_EVIDENCE="$_dec_evidence" \
                     BEACON_DECISION_RELATED_TASK="$_dec_related_task" \
                     BEACON_DECISION_RELATED_TARGET="$_dec_related_target" \
+                    BEACON_DECISION_FILE="$_dec_file" \
                     BEACON_JSON="$_dec_json" \
                     python3 "$COMMANDS_PY" decision_record
                 ;;
@@ -2152,6 +2155,7 @@ EOF
                 _dec_limit=""
                 _dec_session=""
                 _dec_target=""
+                _dec_file=""
                 _dec_json=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
@@ -2159,6 +2163,7 @@ EOF
                         --limit)   _dec_limit="${2:-}"; shift 2 ;;
                         --session) _dec_session="${2:-}"; shift 2 ;;
                         --target)  _dec_target="${2:-}"; shift 2 ;;
+                        --file)    _dec_file="${_dec_file:+$_dec_file$'\n'}${2:-}"; shift 2 ;;
                         --json)    _dec_json="1"; shift ;;
                         -?*)       _guard_flag "$1" ;;
                         *)         shift ;;
@@ -2166,8 +2171,22 @@ EOF
                 done
                 BEACON_DECISION_KIND="$_dec_kind" BEACON_DECISION_LIMIT="$_dec_limit" \
                     BEACON_DECISION_SESSION="$_dec_session" BEACON_DECISION_TARGET="$_dec_target" \
+                    BEACON_DECISION_FILE="$_dec_file" \
                     BEACON_JSON="$_dec_json" \
                     python3 "$COMMANDS_PY" decision_list
+                ;;
+            show)
+                shift 2
+                _dec_ref="" _dec_json=""
+                while [[ $# -gt 0 ]]; do
+                    case "$1" in
+                        --json) _dec_json="1"; shift ;;
+                        -?*)    _guard_flag "$1" ;;
+                        *)      _dec_ref="$1"; shift ;;
+                    esac
+                done
+                BEACON_DECISION_REF="$_dec_ref" BEACON_JSON="$_dec_json" \
+                    python3 "$COMMANDS_PY" decision_show
                 ;;
             derive)
                 shift 2
@@ -2185,9 +2204,11 @@ EOF
                 ;;
             *)
                 echo "Usage: beacon decision record --what \"<決定>\" --evidence \"<link>\" [--rationale \"<なぜ>\"]"
-                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--json]"
+                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--file <path>] [--json]"
+                echo "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る)"
                 echo "                              (--decided-by 省略時はセッション種別から導出: 人間端末なら human-delegated、それ以外は autonomous-AI)"
-                echo "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--limit N] [--json]  (--session/--target は『このセッション/この作業対象で下した判断』に絞る; ms-164 e-6030)"
+                echo "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--file <path>] [--limit N] [--json]  (--session/--target は『このセッション/この作業対象で下した判断』に絞る; ms-164 e-6030)"
+                echo "       beacon decision show <dec-xxxxxxxx> [--json]  (短い ID やテスト名から 1 件引く)"
                 echo "       beacon decision derive [--apply] [--json]  (既存 PR の intent から decision を導出; 現状 PR intent のみ対応; dry-run 既定、--apply で書込; ms-166 e-5972)"
                 echo ""
                 echo "  --evidence は複数回指定可 (1 link ごと)。decided_by を立てる一級決定は evidence 必須。"

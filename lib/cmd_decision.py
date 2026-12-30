@@ -16,6 +16,7 @@ commands_shared (upward) + leaf modules — acyclic (SPEC 方針4).
 import json
 import os
 import sys
+import decision_ref as _ref
 import idempotency as _idem
 
 from commands_shared import _is_cloud_mode, _get_api_client
@@ -64,8 +65,54 @@ def _parse_limit(raw: str) -> int:
     return value
 
 
+def _project_root() -> str:
+    from commands_shared import get_project_file
+    return os.path.dirname(os.path.dirname(os.path.abspath(get_project_file())))
+
+
+def _files_from_env() -> list:
+    try:
+        return [_ref.normalize_path(f, _project_root())
+                for f in _split_evidence(os.environ.get("BEACON_DECISION_FILE", ""))]
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_decision_show():
+    wanted = os.environ.get("BEACON_DECISION_REF", "").strip()
+    if not wanted:
+        print("Usage: beacon decision show <dec-xxxxxxxx> [--json]", file=sys.stderr)
+        sys.exit(1)
+    if not _is_cloud_mode():
+        print("Error: 決定ログは cloud プロジェクトにしかありません", file=sys.stderr)
+        sys.exit(1)
+    try:
+        client, config = _get_api_client()
+        project_id = config["project_id"]
+        rows = (_ref.find(_ref.fetch(client, project_id, kind=_ref.IMPLEMENTATION_REASON), wanted)
+                or _ref.find(_ref.fetch(client, project_id), wanted))
+    except Exception as exc:
+        print(f"Error: 決定を読めませんでした: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if len(rows) != 1:
+        print(f"Error: {wanted} に当たる決定が {len(rows)} 件あります。"
+              + (" ID を長くしてください: " + ", ".join(r["decision_id"] for r in rows) if rows else ""),
+              file=sys.stderr)
+        sys.exit(1)
+    if os.environ.get("BEACON_JSON", "") == "1":
+        print(json.dumps(rows[0], ensure_ascii=False))
+        return
+    row = rows[0]
+    print(_ref.describe(row))
+    print(f"    根拠: {', '.join(row.get('evidence') or [])}")
+    print(f"    記録: {row.get('created_at', '')} / {row.get('decided_by') or '?'} / {row['decision_id']}")
+
+
 def cmd_decision_record():
-    kind = os.environ.get("BEACON_DECISION_KIND", "").strip() or "log-backstop"
+    files = _files_from_env()
+    kind = (os.environ.get("BEACON_DECISION_KIND", "").strip()
+            or (_ref.IMPLEMENTATION_REASON if files else "log-backstop"))
     what = os.environ.get("BEACON_DECISION_WHAT", "").strip()
     rationale = os.environ.get("BEACON_DECISION_RATIONALE", "").strip()
     # ms-166 e-6603 (2): 帰属を **session-kind から機械決定** する。旧実装は既定が
@@ -80,7 +127,8 @@ def cmd_decision_record():
     from commands_shared import decided_by_for_review
     explicit_decided_by = os.environ.get("BEACON_DECISION_DECIDED_BY", "").strip()
     decided_by = explicit_decided_by or decided_by_for_review()
-    evidence = _split_evidence(os.environ.get("BEACON_DECISION_EVIDENCE", ""))
+    evidence = ([_ref.FILE_TAG + f for f in files]
+                + _split_evidence(os.environ.get("BEACON_DECISION_EVIDENCE", "")))
     related_task = os.environ.get("BEACON_DECISION_RELATED_TASK", "").strip()
     # 対象 (related.target_id) を **明示指定** する口。読み側の
     # `beacon decision list --target` と対になる書き側で、2 つの機能が独立に同じ旗を
@@ -109,6 +157,10 @@ def cmd_decision_record():
                   f"タスクに紐づけたいなら --related-task を使ってください",
                   file=sys.stderr)
             sys.exit(1)
+    if kind == _ref.IMPLEMENTATION_REASON and not (files and rationale):
+        print("Error: 実装の理由 (implementation-reason) には、対象のファイル (--file) と "
+              "理由 (--rationale) が要ります。", file=sys.stderr)
+        sys.exit(1)
     if decided_by not in _DECIDED_BY:
         print(f"Error: --decided-by must be one of {sorted(_DECIDED_BY)}",
               file=sys.stderr)
@@ -199,6 +251,7 @@ def cmd_decision_record():
                   else [t for t in _dd.target_ids_in_text(what, rationale)])
     if json_mode:
         out = dict(result) if isinstance(result, dict) else {"result": result}
+        out["short_ref"] = _ref.short_ref(out.get("decision_id") or "")
         out["decided_by"] = decided_by
         out["decided_by_source"] = "explicit" if explicit_decided_by else "session-kind"
         # ms-185 e-7320 (F2 の書き込み側): 引退した種別で **新しい** 判断を書こうと
@@ -232,6 +285,9 @@ def cmd_decision_record():
                   "(完遂の記録は 1 度だけ残ります)")
         else:
             print(f"Decision recorded [{did}]: {kind} — {what[:60]}")
+            if files:
+                _ref.forget_cache(_project_root())
+                print(f"  短い ID: {_ref.short_ref(did)}  (テスト名に入れるとき: {_ref.test_name(did)}…)")
         print(f"  帰属: {decided_by} ({_attr_source})")
         if _explain_retired(kind):
             # text と --json で同じ情報を出す (= 片方だけに開示を書かない)。
@@ -351,6 +407,10 @@ def cmd_decision_list():
     session = os.environ.get("BEACON_DECISION_SESSION", "").strip()
     target = os.environ.get("BEACON_DECISION_TARGET", "").strip()
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
+    files = _files_from_env()
+    if files:
+        kind = kind or _ref.IMPLEMENTATION_REASON
+        limit = max(limit, 5000)
 
     if not _is_cloud_mode():
         # AX review PR#708: when a --session / --target filter was given, an empty
@@ -358,7 +418,7 @@ def cmd_decision_list():
         # decisions" — the stream simply does not exist locally and the filter was
         # never evaluated. Signal ``filter_applied: false`` (JSON) / a note (text)
         # so a caller can tell "filter ran, 0 matches" from "filter not evaluated".
-        filtered = bool(session or target)
+        filtered = bool(session or target or files)
         if json_mode:
             out = {"decisions": [], "count": 0}
             if filtered:
@@ -386,6 +446,9 @@ def cmd_decision_list():
         sys.exit(1)
 
     rows = result.get("decisions", []) if isinstance(result, dict) else []
+    if files:
+        rows = [r for r in rows if any(r in _ref.for_file(rows, f) for f in files)]
+        result = {**result, "decisions": rows, "count": len(rows)}
     # ms-166 e-6633: 存在しない種別名を渡しても黙って 0 件が返っていた。綴りを
     # 間違えた人は「この種別の判断は 1 件も無い」と読み、実際には **問い合わせ自体が
     # 的を外していた** ことに気づけない (e-6603 で直した「全部除外されて 0 件」と

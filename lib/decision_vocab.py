@@ -62,6 +62,7 @@ KNOWN_DECISION_KINDS: frozenset[str] = frozenset(
         # 1000 件中 86 件あるのに既知 kind として載っていなかった (= 捕獲台帳の被覆
         # 検査が disposition を素通りし、配線が外れても checker が緑のままだった)。
         "disposition",
+        "implementation-reason",
     }
 )
 

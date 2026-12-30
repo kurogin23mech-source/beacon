@@ -1098,6 +1098,7 @@ DECISION_CAPTURE_PRODUCERS = {
     "review-adjudication": frozenset({"_record_review_decision",
                                       "_record_review_adjudication_decision"}),
     "log-backstop": frozenset({"cmd_decision_record"}),
+    "implementation-reason": frozenset({"cmd_decision_record"}),
     # ms-166 e-6599: 判断 seam は営業の商談ゲート settle (全 4 遷移の唯一の漏斗)。
     "gate-judgement": frozenset({"stage_gate_judgement_decision"}),
     # ms-166 e-6756: 採否 (未着手の重要タスクをどう処分したか) の seam。達成ゲートが

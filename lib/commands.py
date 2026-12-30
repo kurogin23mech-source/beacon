@@ -189,7 +189,7 @@ from cmd_note import (  # noqa: F401
     DEFAULT_LIST_SINCE_DAYS, DEFAULT_LIST_LIMIT,
     DEFAULT_REAP_LIVENESS_WINDOW_MIN,
 )
-from cmd_decision import (cmd_decision_record, cmd_decision_list,  # noqa: F401  (ms-154 e-5594/e-5595)
+from cmd_decision import (cmd_decision_record, cmd_decision_list, cmd_decision_show,  # noqa: F401  (ms-154 e-5594/e-5595)
                           cmd_decision_derive)  # noqa: F401  (ms-166 e-5972)
 from cmd_incident import (  # noqa: F401
     cmd_incident_open, cmd_incident_close, cmd_incident_escalate, cmd_incident_list,
@@ -12788,6 +12788,7 @@ if __name__ == "__main__":
         "tool_used": cmd_tool_used,                 # ms-180 e-7004
         "decision_record": cmd_decision_record,
         "decision_list": cmd_decision_list,
+        "decision_show": cmd_decision_show,
         "decision_derive": cmd_decision_derive,
 
         "bus_send": cmd_bus_send,
