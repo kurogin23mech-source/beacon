@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-#
-# ms-96 e-2382 — S3 退避物からの MySQL 復旧 + 復旧検証。
-#
-# 退避 (vps-backup.sh) の対になる復旧側。「退避物から本当に戻せるか」を確かめて
-# 初めてバックアップは成立する (SPEC f2ERhlUYJIrzytdBf7C5 の受入条件: リストア成功
-# の実機確認)。
-#
-# 2 つのモード:
-#   verify (既定): 退避物を **検証用の別 DB** (<db>_restore_check) に流し込み、主要
-#                  テーブルの行数を出す。本番 DB には一切触れないので、6 時間毎の
-#                  退避が「戻せる状態」であることを無停止で確かめられる。
-#   restore     : 実際の復旧。--into <db> 先に流し込む。本番 DB を上書きする場合は
-#                  事故防止で --force を必須にする。
-#
-# キー指定:
-#   --latest (既定)   : s3://bucket/prefix/env/ の中で最新のオブジェクトを使う。
-#   --key <s3-key>    : バケット相対キーを明示。
-#
-# 認証情報は db.env / backup.env から (vps-backup.sh と同じ)。
 set -euo pipefail
 
 main() {
@@ -48,9 +29,7 @@ main() {
   [ -z "$DB_USER" ]   && { log "ERROR: MySQL user 未設定 (/etc/beacon/db.env)"; exit 2; }
   [ -z "$S3_BUCKET" ] && { log "ERROR: S3 バケット未設定 (/etc/beacon/backup.env)"; exit 2; }
 
-  # 復旧元キーを決める。
   if [ "$USE_LATEST" = "1" ]; then
-    # aws s3 ls は日時順で列挙するので末尾が最新。キーだけ取り出す。
     KEY=$(aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/${ENV_NAME}/" \
             | awk 'NF{print $NF}' | grep -E '\.sql\.gz$' | tail -n1 || true)
     [ -z "$KEY" ] && { log "ERROR: s3://${S3_BUCKET}/${S3_PREFIX}/${ENV_NAME}/ に退避物が無い"; exit 1; }
@@ -58,7 +37,6 @@ main() {
   fi
   local SRC="s3://${S3_BUCKET}/${KEY}"
 
-  # 流し込み先 DB を決める。
   local TARGET_DB
   if [ "$MODE" = "verify" ]; then
     TARGET_DB="${DB_NAME}_restore_check"
@@ -72,15 +50,11 @@ main() {
 
   log "復旧(${MODE}): ${SRC} → ${TARGET_DB}@${DB_HOST}:${DB_PORT}"
 
-  # verify モードは検証用 DB を作り直してから流す (本番 DB は不可侵)。
   if [ "$MODE" = "verify" ]; then
     MYSQL_PWD="$DB_PASS" mysql --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" \
       -e "DROP DATABASE IF EXISTS \`${TARGET_DB}\`; CREATE DATABASE \`${TARGET_DB}\`;"
   fi
 
-  # S3 → gunzip → mysql をパイプ直結。dump 内の CREATE DATABASE/USE を無視して
-  # TARGET_DB へ流すため、--one-database で対象を固定する。
-  # errexit を一時解除して PIPESTATUS で 3 段の成否を自前判定 (vps-backup.sh と同型)。
   set +e
   aws s3 cp "$SRC" - --only-show-errors \
     | gunzip -c \
@@ -93,7 +67,6 @@ main() {
     exit 1
   fi
 
-  # verify モードは主要テーブルの行数を出して「戻った」ことを可視化する。
   if [ "$MODE" = "verify" ]; then
     log "復旧検証: ${TARGET_DB} のテーブル別行数 —"
     MYSQL_PWD="$DB_PASS" mysql --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" \

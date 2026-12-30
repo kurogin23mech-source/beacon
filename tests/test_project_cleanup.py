@@ -1,30 +1,12 @@
-"""Orphan / throwaway project detection signals (ms-123 / e-4030).
-
-The ``beacon project orphans`` command is a read-only pre-step for the
-destructive cleanup (e-4028): before a human archives 48 throwaway test
-projects, they need to *see* the candidates and why each was flagged, with
-zero risk of a real project being swept up. The CLI wrapper does I/O; this
-suite pins the pure classifier in ``lib/project_cleanup`` so the signal
-logic can't silently drift.
-
-Grounding (2026-07-23 live scan): the real residue is 45× ``phase4-test``
-plus ``test_beacon`` / ``beacon-test`` / ``Idle Wake Test``, all owned by
-the current user, and the project listing carries NO ``created_at`` — so
-the discriminating signal in practice is the name pattern. The genuine
-project (``beacon-b95643``) must never be flagged.
-"""
-
 import os
 import sys
 import unittest
 
-# Make lib/ importable without packaging gymnastics — same pattern as
-# tests/test_session_start_operation_activation.py.
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", "lib")
 )
 
-import project_cleanup as pc  # noqa: E402
+import project_cleanup as pc
 
 
 def _proj(pid, name, owner="u-1", archived=False, **extra):
@@ -51,12 +33,11 @@ class TestNameSignal(unittest.TestCase):
             )
 
     def test_real_projects_not_flagged(self):
-        # The genuine project and other real names must carry NO signals.
         for pid, name in (
             ("beacon-b95643", "Beacon"),
             ("sales-crm", "Sales CRM"),
             ("trailnode", "TrailNode"),
-            ("greatest-hits", "Greatest Hits"),  # 'test' as a substring only
+            ("greatest-hits", "Greatest Hits"),
         ):
             self.assertEqual(
                 [], pc.project_signals(_proj(pid, name)),
@@ -75,16 +56,13 @@ class TestOtherSignals(unittest.TestCase):
         self.assertIn("ownerless", sig)
 
     def test_empty_created_at_only_when_present(self):
-        # Field absent → no signal (the common listing shape).
         self.assertNotIn(
             "empty_created_at", pc.project_signals(_proj("p", "Real")),
         )
-        # Field present but blank → signal.
         self.assertIn(
             "empty_created_at",
             pc.project_signals(_proj("p", "Real", created_at="")),
         )
-        # Field present and populated → no signal.
         self.assertNotIn(
             "empty_created_at",
             pc.project_signals(_proj("p", "Real", created_at="2026-01-01")),
@@ -94,11 +72,11 @@ class TestOtherSignals(unittest.TestCase):
 class TestDetectCandidates(unittest.TestCase):
     def _batch(self):
         return [
-            _proj("beacon-b95643", "Beacon"),                  # real, keep
-            _proj("phase4-test-01", "phase4-test"),            # candidate
-            _proj("phase4-test-02", "phase4-test", archived=True),  # already done
-            _proj("test-beacon", "test_beacon"),               # candidate
-            _proj("ghost", "Ghost", owner=""),                 # ownerless candidate
+            _proj("beacon-b95643", "Beacon"),
+            _proj("phase4-test-01", "phase4-test"),
+            _proj("phase4-test-02", "phase4-test", archived=True),
+            _proj("test-beacon", "test_beacon"),
+            _proj("ghost", "Ghost", owner=""),
         ]
 
     def test_excludes_real_archived_and_current(self):
@@ -107,9 +85,7 @@ class TestDetectCandidates(unittest.TestCase):
         )
         ids = {c["project_id"] for c in cands}
         self.assertEqual(ids, {"phase4-test-01", "test-beacon", "ghost"})
-        # archived candidate is excluded (nothing left to do)
         self.assertNotIn("phase4-test-02", ids)
-        # the current/real project is never proposed
         self.assertNotIn("beacon-b95643", ids)
 
     def test_current_project_excluded_even_if_test_named(self):
@@ -120,7 +96,7 @@ class TestDetectCandidates(unittest.TestCase):
         self.assertEqual([], cands)
 
     def test_confidence_high_when_two_signals(self):
-        batch = [_proj("phase4-test-x", "phase4-test", owner="")]  # test + ownerless
+        batch = [_proj("phase4-test-x", "phase4-test", owner="")]
         cands = pc.detect_orphan_candidates(batch)
         self.assertEqual(1, len(cands))
         self.assertEqual("high", cands[0]["confidence"])
@@ -134,7 +110,7 @@ class TestDetectCandidates(unittest.TestCase):
         batch = self._batch()
         before = [dict(p) for p in batch]
         pc.detect_orphan_candidates(batch)
-        self.assertEqual(before, batch)  # input rows untouched
+        self.assertEqual(before, batch)
 
 
 class TestBuildArchivePlan(unittest.TestCase):
@@ -181,20 +157,15 @@ class TestFormatReport(unittest.TestCase):
         out = pc.format_orphan_report(cands, total_scanned=54)
         self.assertIn("phase4-test-01", out)
         self.assertIn("test_named", out)
-        # states plainly that nothing was archived
         self.assertIn("archive", out.lower())
 
 
 class TestSignalCoverage(unittest.TestCase):
-    """ms-125 e-4095: name which signals are degraded so the human doesn't
-    trust a phantom redundancy (in prod only test_named effectively fires)."""
-
     def test_name_pattern_always_effective(self):
         cov = pc.assess_signal_coverage([_proj("p", "phase4-test")])
         self.assertEqual("effective", cov["test_named"]["status"])
 
     def test_ownerless_degraded_when_none_visible(self):
-        # A non-admin scan never receives ownerless rows → can't fire.
         cov = pc.assess_signal_coverage([_proj("p", "Real", owner="u-1")])
         self.assertEqual("degraded", cov["ownerless"]["status"])
 
@@ -203,7 +174,6 @@ class TestSignalCoverage(unittest.TestCase):
         self.assertEqual("effective", cov["ownerless"]["status"])
 
     def test_created_at_degraded_when_field_absent(self):
-        # The standard listing carries no created_at at all.
         cov = pc.assess_signal_coverage([_proj("p", "Real")])
         self.assertEqual("degraded", cov["empty_created_at"]["status"])
 
@@ -220,7 +190,6 @@ class TestSignalCoverage(unittest.TestCase):
         self.assertIn("empty_created_at", note)
 
     def test_note_reassuring_when_all_effective(self):
-        # Ownerless present + created_at present → nothing degraded.
         cov = pc.assess_signal_coverage(
             [_proj("p", "Ghost", owner="", created_at="")])
         note = pc.format_coverage_note(cov)
@@ -232,9 +201,6 @@ class TestSignalCoverage(unittest.TestCase):
 
 
 class TestBindConfirmedPlan(unittest.TestCase):
-    """ms-125 e-4095: a confirmed run archives EXACTLY the reviewed ids — never
-    a freshly recomputed candidate set."""
-
     def _cands(self, *ids):
         return [
             {"project_id": i, "name": i, "owner": "u",
@@ -248,7 +214,6 @@ class TestBindConfirmedPlan(unittest.TestCase):
         self.assertEqual(["a", "c"], [c["project_id"] for c in out["plan"]])
 
     def test_new_candidate_refused(self):
-        # 'z' became a candidate after the dry-run (human confirmed only a,b).
         cands = self._cands("a", "b", "z")
         out = pc.bind_confirmed_plan(cands, ["a", "b"])
         self.assertEqual(["a", "b"], [c["project_id"] for c in out["plan"]])
@@ -256,7 +221,6 @@ class TestBindConfirmedPlan(unittest.TestCase):
                          [c["project_id"] for c in out["unreviewed_new"]])
 
     def test_confirmed_but_gone_is_skipped(self):
-        # Human confirmed 'x' but it's no longer a candidate.
         cands = self._cands("a")
         out = pc.bind_confirmed_plan(cands, ["a", "x"])
         self.assertEqual(["a"], [c["project_id"] for c in out["plan"]])
@@ -268,8 +232,6 @@ class TestBindConfirmedPlan(unittest.TestCase):
         self.assertEqual(["a", "b"], [c["project_id"] for c in out["plan"]])
 
     def test_limit_dropped_ids_are_reported(self):
-        # ms-125 review: ids cut by --limit must not vanish silently — they land
-        # in dropped_by_limit so the caller can say "N NOT archived this run".
         cands = self._cands("a", "b", "c", "d")
         out = pc.bind_confirmed_plan(cands, ["a", "b", "c", "d"], limit=2)
         self.assertEqual(["c", "d"], out["dropped_by_limit"])
@@ -283,7 +245,6 @@ class TestBindConfirmedPlan(unittest.TestCase):
         cands = self._cands("a", "b")
         out = pc.bind_confirmed_plan(cands, [])
         self.assertEqual([], out["plan"])
-        # everything is 'unreviewed' → nothing gets archived
         self.assertEqual(["a", "b"],
                          [c["project_id"] for c in out["unreviewed_new"]])
 

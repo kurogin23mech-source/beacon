@@ -1,22 +1,3 @@
-"""Tests for fork session log / Trek summary inclusion in retrospect
-search (ms-79 / e-1835 / UC10-F4).
-
-Verifies:
-
-* ``_load_session_logs`` discovers local-mode .beacon/session_logs/*.json
-* ``_load_bus_archive`` discovers local-mode .beacon/bus_archive/*.json
-* ``_load_trek_summaries`` discovers .beacon/treks/*/summaries/*.json
-* End-to-end: cmd_search with --include-session-logs --include-trek
-  surfaces fork session log + Trek summary rows in the result set,
-  with the from_fork / from_trek markers set.
-* End-to-end: cmd_search with --include-bus-dm surfaces DM archive
-  rows with the from_dm marker.
-
-These tests guard against the regression UC10-F4 worried about:
-"fork で何を決めたか" / "Trek 内でいつ合意したか" が retrospect から
-見えず cross-session 知見が遭難する。
-"""
-
 from __future__ import annotations
 
 import io
@@ -31,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
+import commands
 
 
 def _make_project(tmp: Path) -> Path:
@@ -65,7 +46,6 @@ def project(monkeypatch):
 
 
 def test_load_session_logs_empty_when_no_dir(project):
-    # No .beacon/session_logs/ yet → empty list, no exception.
     assert commands._load_session_logs() == []
 
 
@@ -95,7 +75,6 @@ def test_load_session_logs_ignores_malformed_json(project):
     )
     (sl_dir / "bad.json").write_text("not json {{", encoding="utf-8")
     rows = commands._load_session_logs()
-    # Bad file silently skipped; good file kept.
     assert len(rows) == 1
     assert rows[0]["session_id"] == "s-1"
 
@@ -135,7 +114,6 @@ def test_load_trek_summaries_finds_local_files(project):
 
 
 def test_cmd_search_with_session_logs_surfaces_fork_marker(project, monkeypatch):
-    # Plant a fork session_log
     sl_dir = project / ".beacon" / "session_logs"
     sl_dir.mkdir()
     (sl_dir / "sv-fork-1.json").write_text(
@@ -211,8 +189,6 @@ def test_cmd_search_with_bus_dm_surfaces_dm_marker(project, monkeypatch):
 
 def test_cmd_search_default_path_does_not_include_extension_types(project,
                                                                     monkeypatch):
-    """Without any --include-* flags, extension entity types are NOT merged.
-    Back-compat: existing retrospect Skill behavior is unchanged."""
     sl_dir = project / ".beacon" / "session_logs"
     sl_dir.mkdir()
     (sl_dir / "sv-1.json").write_text(
@@ -222,7 +198,6 @@ def test_cmd_search_default_path_does_not_include_extension_types(project,
     )
     monkeypatch.setenv("BEACON_QUERY", "data")
     monkeypatch.setenv("BEACON_JSON", "1")
-    # No --include-* flags
     monkeypatch.delenv("BEACON_INCLUDE_SESSION_LOGS", raising=False)
     monkeypatch.delenv("BEACON_INCLUDE_BUS_DM", raising=False)
     monkeypatch.delenv("BEACON_INCLUDE_TREK", raising=False)
@@ -230,13 +205,11 @@ def test_cmd_search_default_path_does_not_include_extension_types(project,
     with redirect_stdout(buf):
         commands.cmd_search()
     out = json.loads(buf.getvalue())
-    # No session_log row should be present in default path.
     assert all(r.get("entity_type") != "session_log" for r in out["results"])
 
 
 def test_cmd_search_source_filter_excludes_human_default_when_only_auto(project,
                                                                           monkeypatch):
-    """e-1833: --source auto-op narrows result to auto-op tagged entries only."""
     import core
     data = commands.load_project()
     core.log_commit(data, ms_id="ms-1", commit_hash="h-human",
@@ -244,7 +217,6 @@ def test_cmd_search_source_filter_excludes_human_default_when_only_auto(project,
     core.log_commit(data, ms_id="ms-1", commit_hash="h-autop",
                     message="auto-op work item", date="2026-06-15",
                     source="auto-op")
-    # Persist (cmd_search calls load_project again, so we must write back).
     commands.save_project(data)
 
     monkeypatch.setenv("BEACON_QUERY", "work")
@@ -255,7 +227,6 @@ def test_cmd_search_source_filter_excludes_human_default_when_only_auto(project,
         commands.cmd_search()
     out = json.loads(buf.getvalue())
     commit_rows = [r for r in out["results"] if r.get("entity_type") == "commit"]
-    # Only the auto-op commit should survive the filter.
     assert len(commit_rows) == 1
     assert "auto-op" in commit_rows[0].get("title", "").lower() or \
            "auto-op" in commit_rows[0].get("snippet", "").lower()

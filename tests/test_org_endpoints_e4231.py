@@ -1,15 +1,3 @@
-"""Org REST endpoint tests (ms-118 / e-4231).
-
-Pins the contract of the three endpoints that let the client `beacon org`
-CLI reach the ms-113 org store (server side):
-
-  * POST /api/orgs           — create a team org, caller becomes owner
-  * GET  /api/orgs           — list orgs the caller is a member of
-  * GET  /api/orgs/{org_id}  — show one org; non-member gets 404 (存在を漏らさない)
-
-Mirrors the mock-store + dependency-override pattern from
-test_trek_scope_aggregate_endpoints.py so the surface stays consistent.
-"""
 from __future__ import annotations
 
 import copy
@@ -23,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # noqa: E402,F401
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+import firestore_client
+from fastapi.testclient import TestClient
+import app as app_module
 
 
 _orgs: dict[str, dict] = {}
@@ -63,9 +51,6 @@ def _bind_mock_db():
     ]:
         prior[name] = getattr(db_module, name, None)
         setattr(db_module, name, mock)
-    # Pin auth ON so the membership filters (list) and member-only 404 (show)
-    # are actually exercised — other test modules flip _auth_enabled=False and
-    # may not restore it, which would silently disable those gates here.
     prior_auth = app_module._auth_enabled
     app_module._auth_enabled = True
     _orgs.clear()
@@ -109,7 +94,6 @@ def test_create_org_rejects_empty_name():
 
 
 def test_create_org_requires_authenticated_user():
-    # sub 空 (= auth 無効モード等) は unhandled 500 でなく明示 400 で弾く。
     def _empty_auth():
         return {"sub": "", "email": ""}
     app_module.app.dependency_overrides[app_module.require_auth] = _empty_auth
@@ -126,22 +110,19 @@ def test_list_orgs_filters_by_membership():
 
     _impersonate("u1")
     names = {o["name"] for o in client.get("/api/orgs").json()}
-    assert names == {"A"}  # u1 only sees the org it owns
+    assert names == {"A"}
 
 
 def test_get_org_member_ok_nonmember_404():
     _impersonate("u1")
     org_id = client.post("/api/orgs", json={"name": "Acme"}).json()["org_id"]
 
-    # owner (member) can read it
     _impersonate("u1")
     assert client.get(f"/api/orgs/{org_id}").status_code == 200
 
-    # non-member gets 404 (= 存在を漏らさない), not 403
     _impersonate("stranger")
     r = client.get(f"/api/orgs/{org_id}")
     assert r.status_code == 404
 
-    # unknown id is also 404
     _impersonate("u1")
     assert client.get("/api/orgs/org-t-nope").status_code == 404

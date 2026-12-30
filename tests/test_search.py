@@ -1,14 +1,3 @@
-"""Unit tests for lib/search.search_project (e-622 / UC10-O9).
-
-Pins the search contract documented in SPEC `3ne57ccZegYQXDQA03op`:
-  - All entity types are searchable through one function
-  - Metadata filters (type/status/priority/scope/ms/op/id/assignee/owner/from/to) are AND-combined
-  - q is OR-combined across configured fields per entity type
-  - Empty params return the recent activity (no filtering)
-  - Date sort is by updated_at (or created_at) desc
-  - Pagination via limit/offset works
-"""
-
 from __future__ import annotations
 
 import os
@@ -17,7 +6,7 @@ import sys
 _LIB = os.path.join(os.path.dirname(__file__), "..", "lib")
 sys.path.insert(0, _LIB)
 
-import search  # noqa: E402
+import search
 
 
 def _make_project(**overrides):
@@ -98,10 +87,6 @@ def _make_docs():
     ]
 
 
-# ---------------------------------------------------------------------------
-# q (fulltext) search across entity types
-# ---------------------------------------------------------------------------
-
 def test_q_matches_milestone_title():
     project = _make_project()
     out = search.search_project(project, q="Onboarding")
@@ -113,7 +98,7 @@ def test_q_matches_task_motivation_not_just_description():
     project = _make_project()
     out = search.search_project(project, q="friction")
     ids = [r["id"] for r in out["results"]]
-    assert "e-100" in ids  # found via motivation field, not description
+    assert "e-100" in ids
 
 
 def test_q_matches_commit_meta_hash():
@@ -136,10 +121,6 @@ def test_q_matches_incident_title():
     ids = [r["id"] for r in out["results"]]
     assert "e-300" in ids
 
-
-# ---------------------------------------------------------------------------
-# q matches entity id / doc_id by number (ms-43 e-1010)
-# ---------------------------------------------------------------------------
 
 def test_q_matches_entry_id_exact():
     project = _make_project()
@@ -170,16 +151,11 @@ def test_q_matches_document_doc_id():
 
 
 def test_q_id_match_does_not_break_text_search():
-    """The id match is additive — text queries still work unchanged."""
     project = _make_project()
     out = search.search_project(project, q="Onboarding")
     ids = [r["id"] for r in out["results"]]
     assert "ms-1" in ids
 
-
-# ---------------------------------------------------------------------------
-# Metadata filters
-# ---------------------------------------------------------------------------
 
 def test_type_filter_restricts_to_listed_types():
     project = _make_project()
@@ -212,7 +188,6 @@ def test_scope_filter_for_documents():
 def test_ms_filter_restricts_entries():
     project = _make_project()
     out = search.search_project(project, ms="ms-1")
-    # All entries returned should be tied to ms-1
     for r in out["results"]:
         if r["entity_type"] in ("task", "commit"):
             assert r["ms_id"] == "ms-1"
@@ -232,17 +207,12 @@ def test_date_range_excludes_outside():
         from_date="2026-05-12T00:00:00Z",
     )
     ids = [r["id"] for r in out["results"]]
-    assert "e-100" not in ids  # 2026-05-11 < from
+    assert "e-100" not in ids
 
-
-# ---------------------------------------------------------------------------
-# Pagination and sorting
-# ---------------------------------------------------------------------------
 
 def test_empty_query_returns_recent_activity():
     project = _make_project()
     out = search.search_project(project)
-    # Should include everything, sorted by date desc
     assert out["total"] > 0
 
 
@@ -262,10 +232,6 @@ def test_limit_and_offset():
     assert page1["results"][0]["id"] != page2["results"][0]["id"]
 
 
-# ---------------------------------------------------------------------------
-# Facets
-# ---------------------------------------------------------------------------
-
 def test_facets_count_by_type():
     project = _make_project()
     out = search.search_project(project)
@@ -282,10 +248,6 @@ def test_facets_count_by_status():
     assert statuses.get("done", 0) == 1
 
 
-# ---------------------------------------------------------------------------
-# Snippet extraction
-# ---------------------------------------------------------------------------
-
 def test_snippet_centers_on_match():
     project = _make_project()
     out = search.search_project(project, q="5xx")
@@ -293,15 +255,7 @@ def test_snippet_centers_on_match():
     assert "5xx" in inc["snippet"]
 
 
-# ---------------------------------------------------------------------------
-# ms-43 e-631: cross-entity search returns documents/push/deploy/operation
-# alongside milestones/tasks/commits in a single response.
-# ---------------------------------------------------------------------------
-
 def test_cross_entity_search_covers_all_types():
-    """A single search with a shared keyword across multiple entity types must
-    return results from every contributing entity, so the Web UI can render a
-    grouped view (e-631)."""
     project = {
         "milestones": [
             {"id": "ms-1", "title": "Authentication overhaul",
@@ -342,7 +296,6 @@ def test_cross_entity_search_covers_all_types():
     out = search.search_project(project, docs, q="auth")
     found_types = {r["entity_type"] for r in out["results"]}
 
-    # All five contributing types must appear in the unified result set.
     assert "milestone" in found_types
     assert "task" in found_types
     assert "commit" in found_types
@@ -354,14 +307,11 @@ def test_cross_entity_search_covers_all_types():
 
 
 def test_cross_entity_facets_count_per_type():
-    """Facets must aggregate cross-entity counts so the Web UI can render
-    the grouping chips with totals (e-631)."""
     project = _make_project()
     docs = _make_docs()
-    out = search.search_project(project, docs)  # empty q → all recent
+    out = search.search_project(project, docs)
 
     type_facet = out["facets"]["type"]
-    # We added milestones / tasks / commits / operation / incident / run / push / deploy / document.
     assert type_facet.get("milestone", 0) >= 1
     assert type_facet.get("task", 0) >= 1
     assert type_facet.get("commit", 0) >= 1
@@ -371,20 +321,12 @@ def test_cross_entity_facets_count_per_type():
 
 
 def test_document_scope_filter_excludes_other_scopes():
-    """e-616: Documents-tab fulltext+scope filtering. Asking for scope=spec
-    must not leak core/memo documents."""
     project = _make_project()
     docs = _make_docs()
     out = search.search_project(project, docs, type=["document"], scope="spec")
     scopes = {r.get("scope") for r in out["results"]}
     assert scopes == {"spec"}, scopes
 
-
-# ---------------------------------------------------------------------------
-# ms-109 e-5524 (C5 per-class strangler): search now covers a sales project's
-# Target classes (opportunities / accounts) via the generic target-class engine,
-# which it silently missed before (dev-only hardcoded milestone/operation loops).
-# ---------------------------------------------------------------------------
 
 def _make_sales_project():
     return {
@@ -405,9 +347,9 @@ def _make_sales_project():
 def test_sales_opportunity_and_account_are_searchable_by_label():
     out = search.search_project(_make_sales_project(), q="Acme")
     hits = {(r["entity_type"], r["id"]) for r in out["results"]}
-    assert ("opportunity", "opp-1") in hits   # label "Acme 年間更新"
-    assert ("account", "acc-1") in hits        # label "AcmeCo"
-    assert ("opportunity", "opp-2") not in hits  # "Globex" does not match "Acme"
+    assert ("opportunity", "opp-1") in hits
+    assert ("account", "acc-1") in hits
+    assert ("opportunity", "opp-2") not in hits
 
 
 def test_sales_target_searchable_by_id():
@@ -418,7 +360,7 @@ def test_sales_target_searchable_by_id():
 def test_sales_target_render_uses_canonical_label_as_title():
     out = search.search_project(_make_sales_project(), q="Globex")
     r = next(x for x in out["results"] if x["id"] == "opp-2")
-    assert r["title"] == "Globex 新規"       # work_model.target_label read
+    assert r["title"] == "Globex 新規"
     assert r["entity_type"] == "opportunity"
     assert r["url_hash"] == "#opportunity/opp-2"
 
@@ -430,15 +372,13 @@ def test_sales_type_filter_selects_target_class():
 
 
 def test_sales_facets_count_target_classes():
-    out = search.search_project(_make_sales_project())  # empty q → all
+    out = search.search_project(_make_sales_project())
     tf = out["facets"]["type"]
     assert tf.get("opportunity", 0) == 2
     assert tf.get("account", 0) == 1
 
 
 def test_dev_project_has_no_sales_target_leakage():
-    """A development project carries no opportunities/accounts, so the generic
-    loop adds none of those kinds."""
     project = _make_project()
     out = search.search_project(project)
     kinds = {r["entity_type"] for r in out["results"]}
@@ -446,12 +386,7 @@ def test_dev_project_has_no_sales_target_leakage():
     assert "account" not in kinds
 
 
-# --- PR#683 review fixes (independent AX + maintainability judges) ----------
-
 def test_status_filter_round_trips_on_phase_driven_class():
-    """AX/M4: an opportunity's state lives under `phase`; the rendered status and
-    the --status filter must read the SAME (manifest-declared) field, so filtering
-    by the value shown as status returns the record (no silent 0-result)."""
     sales = {
         "profession": "sales",
         "opportunities": [
@@ -461,22 +396,18 @@ def test_status_filter_round_trips_on_phase_driven_class():
     }
     out = search.search_project(sales)
     rendered = {r["id"]: r["status"] for r in out["results"]}
-    assert rendered["opp-1"] == "negotiation"          # rendered from `phase`
+    assert rendered["opp-1"] == "negotiation"
     filtered = search.search_project(sales, status=["negotiation"])
-    assert [r["id"] for r in filtered["results"]] == ["opp-1"]   # round-trips
+    assert [r["id"] for r in filtered["results"]] == ["opp-1"]
 
 
 def test_ms_and_op_filter_exclude_generic_targets():
-    """AX: --ms / --op are development-scope filters; a sales Target (no ms_id /
-    op_id) must NOT leak into an --ms / --op query."""
     sales = _make_sales_project()
     assert search.search_project(sales, ms="ms-1")["results"] == []
     assert search.search_project(sales, op="op-1")["results"] == []
 
 
 def test_dev_release_target_is_searchable_via_generic_loop():
-    """M3: a dev project's release Targets (release_targets collection) are walked
-    by the generic loop — search covers them now (they were unfindable before)."""
     dev = {
         "profession": "dev",
         "milestones": [{"id": "ms-1", "title": "Auth", "entries": []}],
@@ -484,14 +415,11 @@ def test_dev_release_target_is_searchable_via_generic_loop():
     }
     out = search.search_project(dev, q="v2.0")
     assert [(r["entity_type"], r["id"]) for r in out["results"]] == [("release", "rt-1")]
-    # and the exact set of Target entity_types a dev project emits is pinned:
     all_kinds = {r["entity_type"] for r in search.search_project(dev)["results"]}
     assert all_kinds == {"milestone", "release"}
 
 
 def test_generic_target_findable_by_label_via_fallback():
-    """M2: a Target class with NO bespoke q-field entry is still findable by its
-    canonical `label` through the fallback (no per-kind wiring in search.py)."""
     sales = {"profession": "sales",
              "accounts": [{"id": "acc-9", "label": "Zenith Industries"}]}
     out = search.search_project(sales, q="Zenith")

@@ -1,9 +1,3 @@
-"""Tests for the deploy-health monitor orchestration (ms-105 e-3230).
-
-Exercises scripts/deploy-health-monitor.py's ``decide_and_alert`` with injected
-IO (no network / bus / CLI). The pure detection + recipient logic it delegates
-to is covered by test_deploy_health.py; here we pin the alert / dedup wiring.
-"""
 from __future__ import annotations
 
 import importlib.util
@@ -13,7 +7,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
-import deploy_health as dh  # noqa: E402
+import deploy_health as dh
 
 
 def _load():
@@ -62,7 +56,7 @@ def test_deploying_within_grace_does_not_alert():
 
 def test_lagging_alerts_the_deploying_session():
     send, sent = _recorder()
-    sessions = [_sess("sv-dep", "newcafe")]  # session at the target rev
+    sessions = [_sess("sv-dep", "newcafe")]
     v = MON.decide_and_alert(
         reachable=True, prod_rev="oldrev0", target_rev="newcafe0", target_age_seconds=1800,
         owner_user_id="u-owner", live_sessions=sessions, last_alerted_rev="",
@@ -75,8 +69,6 @@ def test_lagging_alerts_the_deploying_session():
 
 
 def test_ahead_is_not_an_alert():
-    # prod is a *descendant* of the marker → a deploy happened but wasn't
-    # recorded. Drift, not an incident — no alert, no red.
     send, sent = _recorder()
     v = MON.decide_and_alert(
         reachable=True, prod_rev="newrev0", target_rev="oldmark0", target_age_seconds=1800,
@@ -87,7 +79,6 @@ def test_ahead_is_not_an_alert():
 
 
 def test_no_marker_is_not_an_alert():
-    # No deploy marker yet → can't judge lag on rev; stay quiet.
     send, sent = _recorder()
     v = MON.decide_and_alert(
         reachable=True, prod_rev="anything", target_rev="", target_age_seconds=10_000,
@@ -97,8 +88,6 @@ def test_no_marker_is_not_an_alert():
 
 
 def test_unknown_direction_past_grace_is_lagging():
-    # Direction couldn't be determined (shallow / diverged) → conservatively
-    # treated as behind so a real stuck deploy is never dropped.
     send, sent = _recorder()
     v = MON.decide_and_alert(
         reachable=True, prod_rev="oldrev0", target_rev="newcafe0", target_age_seconds=1800,
@@ -143,7 +132,7 @@ def test_new_rev_alerts_even_after_prior_alert():
 
 def test_send_failure_marks_not_alerted():
     def send(recipient, text):
-        return False  # e.g. owner offline / bus down
+        return False
     v = MON.decide_and_alert(
         reachable=True, prod_rev="oldrev0", target_rev="newcafe0", target_age_seconds=1800,
         owner_user_id="u-owner", live_sessions=[_sess("sv-dep", "newcafe0")],
@@ -153,14 +142,8 @@ def test_send_failure_marks_not_alerted():
     assert v["sent"] is False and v["alerted"] is False
 
 
-# ---------------------------------------------------------------------------
-# IO helpers: read_deploy_marker / git_prod_ancestry (subprocess mocked so the
-# branches are testable without a live git state) — maintainability review
-# 2026-07-30.
-# ---------------------------------------------------------------------------
-
-from types import SimpleNamespace  # noqa: E402
-from unittest import mock  # noqa: E402
+from types import SimpleNamespace
+from unittest import mock
 
 
 def _run_result(stdout="", returncode=0):
@@ -168,7 +151,6 @@ def _run_result(stdout="", returncode=0):
 
 
 def test_read_deploy_marker_missing_tag_returns_empty():
-    # git rev-parse --verify --quiet on a missing ref: nonzero exit, empty out.
     def fake_run(cmd, **kw):
         if "rev-parse" in cmd:
             return _run_result(stdout="", returncode=1)
@@ -183,22 +165,20 @@ def test_read_deploy_marker_present_uses_tag_date():
         if "rev-parse" in cmd:
             return _run_result(stdout="abc1234def\n", returncode=0)
         if "for-each-ref" in cmd:
-            return _run_result(stdout="1000\n", returncode=0)  # unix ts
+            return _run_result(stdout="1000\n", returncode=0)
         return _run_result()
     with mock.patch.object(MON.subprocess, "run", side_effect=fake_run), \
             mock.patch("time.time", return_value=1900.0):
         rev, age = MON.read_deploy_marker("deployed-prod")
     assert rev == "abc1234def"
-    assert age == 900.0  # 1900 - 1000
+    assert age == 900.0
 
 
 def test_git_prod_ancestry_behind():
-    # prod is an ancestor of the marker → BEHIND.
     def fake_run(cmd, **kw):
         if "rev-parse" in cmd:
-            return _run_result(returncode=0)  # both revs resolve
+            return _run_result(returncode=0)
         if "merge-base" in cmd:
-            # first call: is prod ancestor of target? yes.
             return _run_result(returncode=0)
         return _run_result()
     with mock.patch.object(MON.subprocess, "run", side_effect=fake_run):
@@ -213,7 +193,6 @@ def test_git_prod_ancestry_ahead():
             return _run_result(returncode=0)
         if "merge-base" in cmd:
             calls["merge_base"] += 1
-            # 1st: prod ancestor of target? no. 2nd: target ancestor of prod? yes.
             return _run_result(returncode=1 if calls["merge_base"] == 1 else 0)
         return _run_result()
     with mock.patch.object(MON.subprocess, "run", side_effect=fake_run):
@@ -223,7 +202,7 @@ def test_git_prod_ancestry_ahead():
 def test_git_prod_ancestry_unknown_when_rev_missing():
     def fake_run(cmd, **kw):
         if "rev-parse" in cmd:
-            return _run_result(returncode=1)  # a rev doesn't resolve locally
+            return _run_result(returncode=1)
         return _run_result()
     with mock.patch.object(MON.subprocess, "run", side_effect=fake_run):
         assert MON.git_prod_ancestry("prodrev", "markrev") == dh.ANCESTRY_UNKNOWN

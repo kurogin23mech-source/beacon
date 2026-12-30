@@ -1,14 +1,3 @@
-"""Tests for ms-106 e-3526 (商談の自由記述 description) + e-3527 (提案準備へ進む
-際の 想定金額 require_amount 警告).
-
-e-3526: an Opportunity gains a free-text 背景 / 経緯 / メモ field, set at 起票
-(``--description``) or later (``opportunity describe``).
-
-e-3527: moving into a phase whose ``require_amount`` flag is set, while the deal
-has neither a goal nor a deal amount, surfaces a non-blocking warning. A tolerant
-backfill covers projects whose phases were seeded before the flag existed.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -25,12 +14,7 @@ REPO = HERE.parent
 BEACON_BIN = REPO / "bin" / "beacon"
 
 sys.path.insert(0, str(REPO / "lib"))
-import sales_entities as se  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# e-3526 — description field (unit)
-# ---------------------------------------------------------------------------
+import sales_entities as se
 
 
 def _sales_data():
@@ -47,7 +31,7 @@ def test_opportunity_add_stores_description():
     data = _sales_data()
     oid = se.opportunity_add(data, "Acme deal", description="  紹介経由。3月締め。 ")
     opp = se.find_opportunity(data, oid)
-    assert opp["description"] == "紹介経由。3月締め。"  # stripped
+    assert opp["description"] == "紹介経由。3月締め。"
 
 
 def test_opportunity_add_default_description_empty():
@@ -70,11 +54,6 @@ def test_opportunity_set_description_unknown_raises():
         se.opportunity_set_description(_sales_data(), "opp-999", "x")
 
 
-# ---------------------------------------------------------------------------
-# e-3527 — require_amount warning (unit)
-# ---------------------------------------------------------------------------
-
-
 def test_proposal_phase_without_amount_warns():
     data = _sales_data()
     w = se.opportunity_phase_warnings(data, "商談準備", "提案準備", goal_amount=None)
@@ -88,7 +67,6 @@ def test_proposal_phase_with_goal_amount_no_warning():
 
 
 def test_proposal_phase_with_deal_amount_no_warning():
-    # amount (set later via `opportunity amount`) also satisfies the check.
     data = _sales_data()
     w = se.opportunity_phase_warnings(data, "商談準備", "提案準備",
                                       goal_amount=None, amount=300000)
@@ -96,7 +74,6 @@ def test_proposal_phase_with_deal_amount_no_warning():
 
 
 def test_商談準備_entry_does_not_require_amount():
-    # The entry phase (商談準備) has no require_amount → no warning.
     data = _sales_data()
     w = se.opportunity_phase_warnings(data, "", "商談準備", goal_amount=None)
     assert not any("想定金額" in s for s in w)
@@ -110,8 +87,6 @@ def test_zero_amount_counts_as_unset():
 
 
 def test_backfill_for_phases_seeded_before_flag():
-    # Simulate a project whose opportunity_phases were seeded from the shipped
-    # default BEFORE require_amount existed (strip the flag).
     data = _sales_data()
     data["opportunity_phases"] = [
         {k: v for k, v in ph.items() if k != "require_amount"}
@@ -123,7 +98,6 @@ def test_backfill_for_phases_seeded_before_flag():
 
 
 def test_explicit_require_amount_false_opts_out():
-    # A company can explicitly opt a phase out of the amount requirement.
     data = _sales_data()
     for ph in data["opportunity_phases"]:
         if ph["name"] == "提案準備":
@@ -132,26 +106,15 @@ def test_explicit_require_amount_false_opts_out():
     assert not any("想定金額" in s for s in w), "explicit False must be honored"
 
 
-# ---------------------------------------------------------------------------
-# CLI wiring (subprocess) — --description + describe subcommand round-trip
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def sales_project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     subprocess.run([str(BEACON_BIN), "init"],
                    input="e3526-test\nobj\n5\n1\n",
                    text=True, check=True, capture_output=True)
-    # Flip to a sales project and seed the phase vocabulary from the default.
     pf = tmp_path / ".beacon" / "project.json"
     d = json.loads(pf.read_text())
     d["profession"] = "sales"
-    # ms-150: the adopted set is the authoritative ownership truth (not the
-    # profession field), so flipping profession must also flip the adopted set —
-    # otherwise this project keeps dev's built-ins (milestone/operation) and
-    # `account add` is correctly refused. A real sales project inits with exactly
-    # this set; this hand-flip fixture must match.
     d["adopted_target_classes"] = ["opportunity", "account", "acquisition"]
     d["opportunity_phases"] = copy.deepcopy(se.DEFAULT_OPPORTUNITY_PHASES)
     d["account_phases"] = copy.deepcopy(se.DEFAULT_ACCOUNT_PHASES)

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_issue.py — the `beacon issue *` command family (ms-127 e-4320).
-
-Extracted verbatim from commands.py (god-module split). Depends only on
-commands_shared (upward) + leaf domain modules, never on commands.py — acyclic
-(SPEC 方針4). commands.py re-imports these names for dispatch + `commands.X`.
-"""
-
 import json
 import os
 import sys
@@ -14,14 +7,7 @@ import core
 import gh_port
 from commands_shared import load_project, save_project
 
-# gh forge calls live behind gh_port (ms-142 e-5527, spine §5): the outward
-# `gh` subprocess is the adapter, the handlers below keep only the record(L2) +
-# business(L3) halves. Tests swap the adapter via gh_port.set_adapter / stub
-# gh_port.issue_view.
-
-
 def cmd_issue_import():
-    """Import a GitHub Issue as a beacon task."""
     number_str = os.environ.get("BEACON_ISSUE_NUMBER", "")
     ms_id = os.environ.get("BEACON_MS_ID", "")
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
@@ -66,7 +52,6 @@ def cmd_issue_import():
 
 
 def cmd_issue_list():
-    """List open GitHub issues not yet imported into beacon."""
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
 
     try:
@@ -91,7 +76,6 @@ def cmd_issue_list():
 
 
 def cmd_issue_sync():
-    """Import all open GitHub issues not yet in beacon."""
     ms_id = os.environ.get("BEACON_MS_ID", "")
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
 

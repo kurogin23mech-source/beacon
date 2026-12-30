@@ -1,13 +1,3 @@
-"""Tests for the doc/skill drift detectors (ms-10 e-722).
-
-Three independent guards live under ``scripts/`` and one new check lives
-inside ``cmd_doctor``. They share the same purpose: catch the moment
-when a feature commit forgets to update the matching doc / Skill surface.
-
-Each test pair covers a clean (no-drift) state and a drifted state so
-the script's binary signal stays trustworthy.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -23,11 +13,6 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SCRIPTS = REPO / "scripts"
 
-
-# ---------------------------------------------------------------------------
-# Module loaders — the drift scripts have hyphenated filenames, so we have to
-# load them via importlib rather than `from scripts.check_skill_drift import`.
-# ---------------------------------------------------------------------------
 
 def _load(path: Path):
     spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
@@ -52,12 +37,7 @@ def install_md():
     return _load(SCRIPTS / "check-install-md.py")
 
 
-# ===========================================================================
-# Skill drift  — scripts/check-skill-drift.py
-# ===========================================================================
-
 def _make_skill_repo(root: Path, files: dict[str, str]) -> Path:
-    """Create a fake skills/ directory under ``root`` with the given files."""
     src = root / "skills"
     src.mkdir(parents=True, exist_ok=True)
     for name, body in files.items():
@@ -66,10 +46,6 @@ def _make_skill_repo(root: Path, files: dict[str, str]) -> Path:
 
 
 def _make_installed(root: Path, skill_files: dict[str, str]) -> Path:
-    """Create a fake ~/.claude/skills/ tree.
-
-    ``skill_files`` is ``{"<skill-name>/<filename>": body}``.
-    """
     dst = root / ".claude" / "skills"
     dst.mkdir(parents=True, exist_ok=True)
     for rel, body in skill_files.items():
@@ -80,7 +56,6 @@ def _make_installed(root: Path, skill_files: dict[str, str]) -> Path:
 
 
 def test_skill_drift_clean_no_findings(tmp_path, skill_drift):
-    """When repo and install match exactly, exit 0 and ok=True."""
     src = _make_skill_repo(tmp_path, {"foo.md": "hello"})
     dst = _make_installed(tmp_path, {"foo/SKILL.md": "hello"})
     report = skill_drift.collect_drift(skills_src=src, claude_skills=dst)
@@ -98,7 +73,7 @@ def test_skill_drift_content_mismatch_flagged(tmp_path, skill_drift):
 
 def test_skill_drift_not_installed_flagged(tmp_path, skill_drift):
     src = _make_skill_repo(tmp_path, {"foo.md": "hello"})
-    dst = _make_installed(tmp_path, {})  # empty install
+    dst = _make_installed(tmp_path, {})
     report = skill_drift.collect_drift(skills_src=src, claude_skills=dst)
     assert report["ok"] is False
     assert any(d["name"] == "foo" and d["reason"] == "not_installed" for d in report["drift"])
@@ -114,7 +89,6 @@ def test_skill_drift_no_install_dir_at_all(tmp_path, skill_drift):
 
 
 def test_skill_drift_companion_resolution(tmp_path, skill_drift):
-    """``_foo-bar.md`` should map to ``foo/bar.md`` in install."""
     src = _make_skill_repo(tmp_path, {
         "foo.md": "skill body",
         "_foo-methodology.md": "companion body",
@@ -142,7 +116,6 @@ def test_skill_drift_companion_drifted(tmp_path, skill_drift):
 
 
 def test_skill_drift_orphan_companion(tmp_path, skill_drift):
-    """Companion file with no matching skill is flagged as orphan_in_repo."""
     src = _make_skill_repo(tmp_path, {
         "_bogus-thing.md": "companion without owner",
     })
@@ -153,8 +126,6 @@ def test_skill_drift_orphan_companion(tmp_path, skill_drift):
 
 
 def test_skill_drift_recognises_lowercase_skill_md(tmp_path, skill_drift):
-    """Backward compat: cmd_skill_install historically wrote lowercase
-    ``skill.md`` so the checker must also recognise that placement."""
     src = _make_skill_repo(tmp_path, {"foo.md": "hello"})
     dst = _make_installed(tmp_path, {"foo/skill.md": "hello"})
     report = skill_drift.collect_drift(skills_src=src, claude_skills=dst)
@@ -167,7 +138,7 @@ def test_skill_drift_warn_mode_exits_zero(tmp_path, skill_drift):
     rc = skill_drift.main([
         "--skills-src", str(src), "--claude-skills", str(dst),
     ])
-    assert rc == 0  # warn mode default
+    assert rc == 0
 
 
 def test_skill_drift_strict_mode_exits_one(tmp_path, skill_drift):
@@ -190,12 +161,7 @@ def test_skill_drift_json_mode(tmp_path, skill_drift, capsys):
     assert data["ok"] is True
 
 
-# ===========================================================================
-# CLI help drift  — scripts/check-cli-help-drift.py
-# ===========================================================================
-
 def test_cli_drift_real_repo_is_aligned(cli_drift):
-    """Baseline / regression: the current repo state must report ok=True."""
     report = cli_drift.collect_drift()
     assert report["ok"], (
         "CLI help drift detected in current repo state — "
@@ -206,8 +172,6 @@ def test_cli_drift_real_repo_is_aligned(cli_drift):
 
 
 def test_cli_drift_detects_new_subcommand_missing_from_help_json(tmp_path, cli_drift):
-    """A new subcommand added to bin/beacon and README but not to
-    cmd_help_json must be flagged."""
     bin_text = """#!/usr/bin/env bash
 cat <<EOF
   beacon brandnew foo  Do something fresh
@@ -273,13 +237,6 @@ def cmd_help_json():
         readme_path=tmp_path / "README.md",
     )
     assert "brandnew foo" in report["missing_from_readme"]
-    # "old thing" is documented in README but absent from the cmd_help_json
-    # registry. ms-120 e-3897 made `beacon --help` RENDER that registry, so
-    # bin help and the registry share one source: "missing from help" now means
-    # "absent from the canonical registry", surfaced as missing_from_help_json
-    # (not missing_from_bin_help, which is reserved for registry commands the
-    # renderer drops). The README/registry gap is still detected — just in the
-    # bucket that matches the post-e-3897 single-source model.
     assert "old thing" in report["missing_from_help_json"]
 
 
@@ -311,22 +268,15 @@ def cmd_help_json():
 
 
 def test_cli_drift_extract_verb_ignores_placeholders(cli_drift):
-    """Positional / flag tokens must not be treated as subverbs."""
     assert cli_drift._extract_verb("beacon milestone add \"title\"") == "milestone add"
     assert cli_drift._extract_verb("beacon task add \"desc\" [-m ms-id]") == "task add"
     assert cli_drift._extract_verb("beacon status") == "status"
     assert cli_drift._extract_verb("beacon") == ""
     assert cli_drift._extract_verb("not a beacon line") is None
-    # Description words after the verb must not leak in (the old bug).
     assert cli_drift._extract_verb("beacon doctor Check PATH, hooks") == "doctor"
 
 
-# ===========================================================================
-# INSTALL.md static validation  — scripts/check-install-md.py
-# ===========================================================================
-
 def test_install_md_real_file_passes(install_md):
-    """Regression: current INSTALL.md must validate cleanly."""
     report = install_md.collect_findings()
     assert report["ok"], f"INSTALL.md regressed: {report['findings']}"
 
@@ -395,8 +345,6 @@ def test_install_md_strict_vs_warn_exit_codes(tmp_path, install_md):
 
 
 def test_install_md_joins_backslash_continuations(tmp_path, install_md):
-    """A multi-line gcloud command split with backslashes must be
-    normalised into a single command before flag detection runs."""
     f = tmp_path / "INSTALL.md"
     f.write_text("""```bash
 gcloud run deploy x \\
@@ -409,18 +357,7 @@ gcloud run deploy x \\
     assert any(f["flag"] == "--build-arg" for f in report["findings"])
 
 
-# ===========================================================================
-# beacon doctor check #6 (skills drift)
-# ===========================================================================
-
 def test_doctor_includes_skills_drift_section():
-    """cmd_doctor's docstring lists the new check #6, and its body runs
-    the drift script. We exercise it by calling the doctor subprocess
-    in a way that triggers the section's code path (the script exists
-    in this repo). A clean repo state must still exit 0 from doctor."""
-    # Run doctor against the worktree. Doctor may emit other unrelated
-    # warnings (auth token, hooks), but it must NOT crash and the skills-drift
-    # line, if present, must obey the new format.
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPO / "lib") + os.pathsep + env.get("PYTHONPATH", "")
     proc = subprocess.run(
@@ -428,36 +365,6 @@ def test_doctor_includes_skills_drift_section():
         cwd=str(REPO),
         capture_output=True, text=True, env=env, timeout=30,
     )
-    # Doctor exits 0 (clean) or 1 (warnings) — never crash.
     assert proc.returncode in (0, 1), proc.stderr
-    # If skills are out of sync, the line must use the agreed prefix and
-    # mention the repair command.
     if "[skills-drift]" in proc.stdout:
         assert "beacon skill install" in proc.stdout
-
-
-def test_doctor_docstring_mentions_skills_drift():
-    """The docstring is part of the user-visible contract — keep it
-    in sync with the implementation."""
-    spec = importlib.util.spec_from_file_location(
-        "_beacon_commands_for_doc",
-        REPO / "lib" / "commands.py",
-    )
-    assert spec is not None and spec.loader is not None
-    # Add lib/ to sys.path so commands.py can import siblings (auth, etc).
-    lib_path = str(REPO / "lib")
-    added = lib_path not in sys.path
-    if added:
-        sys.path.insert(0, lib_path)
-    try:
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-    finally:
-        if added:
-            try:
-                sys.path.remove(lib_path)
-            except ValueError:
-                pass
-    doc = mod.cmd_doctor.__doc__ or ""
-    assert "skills/" in doc
-    assert "e-722" in doc, "Doctor docstring should reference the new check's task id"

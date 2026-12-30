@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_claim.py — the `beacon claim *` command family (ms-127 e-4321).
-
-Extracted verbatim from commands.py (god-module split). Depends only on
-commands_shared (upward) + leaf domain modules, never on commands.py — acyclic
-(SPEC 方針4). commands.py re-imports the PUBLIC handlers for dispatch + `commands.X`;
-family-private helpers are NOT re-exported (patch them at cmd_claim.<name>).
-"""
-
 import json
 import os
 import sys
@@ -26,17 +18,6 @@ from commands_shared import (
 
 
 def _claims_register_provider() -> None:
-    """Wire lib/claims.py's cloud provider hook to this CLI's transport
-    (ms-55 e-1730).
-
-    Called lazily by each claim command so import-time of lib/claims.py
-    stays side-effect-free. Re-registers on every call (cheap, idempotent)
-    — handy if the user switches cloud mode mid-session.
-
-    The provider closure returns ``(client, project_id)`` when cloud
-    mode is active, or ``None`` to fall back to local. Errors during
-    resolution map to ``None`` so the worker keeps working.
-    """
     import claims as _claims
 
     def _provider():
@@ -55,14 +36,10 @@ def _claims_register_provider() -> None:
 
 
 def _claim_parse_target_env() -> tuple[str, str]:
-    """Pull --target kind:id from env vars set by the bash dispatcher."""
     tk = os.environ.get("BEACON_CLAIM_TARGET_KIND", "").strip()
     ti = os.environ.get("BEACON_CLAIM_TARGET_ID", "").strip()
     if not tk or not ti:
-        # 語彙は手書きしない: 正本 (claims._VALID_TARGET_KINDS) から組み立てる。
-        # ms-185 (PR#840) まではここが hard-coded で、集合から trek を外したときに
-        # 手で直す面が 4 つあった。導出なら直す面が 1 つ減る。
-        import claims as _claims  # noqa: PLC0415
+        import claims as _claims
         print(
             "Error: --target <kind>:<id> is required "
             f"(kind = {'|'.join(sorted(_claims.valid_target_kinds()))})",
@@ -73,13 +50,6 @@ def _claim_parse_target_env() -> tuple[str, str]:
 
 
 def _claim_post_event(payload: dict) -> dict:
-    """Common transport for claim / response / release events.
-
-    Same shape as _stop_post_event: bypass the envelope-issue path
-    because claim signals are coordination, not tier-gated capability
-    grants — broadcasting "I'm picking up this task" should not require
-    the auxiliary endpoint to be up.
-    """
     import claims as _claims
     client, config = _get_api_client()
     project_id = _resolve_bus_project_id(config)
@@ -96,7 +66,6 @@ def _claim_post_event(payload: dict) -> dict:
 
 
 def _claim_issue(claim_kind: str):
-    """Shared body for `beacon claim request|handoff|post`."""
     import claims as _claims
 
     tk, ti = _claim_parse_target_env()
@@ -126,15 +95,10 @@ def _claim_issue(claim_kind: str):
 
     event = _claim_post_event(payload)
 
-    # Persist the issuer's view of the claim. Cloud-mode rounds through
-    # the server subcollection (= multi-machine view) + the local cache
-    # mirror; local-mode just writes the cache (ms-55 e-1730).
     _claims_register_provider()
     try:
         _claims.record_claim(payload)
     except (OSError, ValueError) as e:
-        # Don't fail the send if persistence is broken — the bus event
-        # is the canonical record, this store is a derived view.
         print(f"Note: could not persist claim: {e}",
               file=sys.stderr)
 
@@ -158,26 +122,18 @@ def _claim_issue(claim_kind: str):
 
 
 def cmd_claim_request():
-    """beacon claim request --target <k>:<id> --to <sid> [--intent ...]"""
     _claim_issue("request")
 
 
 def cmd_claim_handoff():
-    """beacon claim handoff --target <k>:<id> --to <sid> [--intent ...]"""
     _claim_issue("handoff")
 
 
 def cmd_claim_post():
-    """beacon claim post --target <k>:<id> [--intent ...]
-
-    Broadcast a claim (= "I'm taking X"). First-publisher-wins; no
-    recipient consent needed.
-    """
     _claim_issue("claim")
 
 
 def cmd_claim_respond():
-    """beacon claim respond <claim_id> --accept|--decline [--reason ...]"""
     import claims as _claims
 
     claim_id = os.environ.get("BEACON_CLAIM_ID", "").strip()
@@ -219,7 +175,6 @@ def cmd_claim_respond():
 
 
 def cmd_claim_release():
-    """beacon claim release <claim_id> [--outcome completed|abandoned] [--reason ...]"""
     import claims as _claims
 
     claim_id = os.environ.get("BEACON_CLAIM_ID", "").strip()
@@ -249,8 +204,6 @@ def cmd_claim_release():
 
     event = _claim_post_event(payload)
 
-    # Drop the local cache entry + cloud-mode subcollection record
-    # (ms-55 e-1730). Same fall-back rule as the issue path.
     _claims_register_provider()
     try:
         _claims.release_claim(claim_id)
@@ -266,16 +219,6 @@ def cmd_claim_release():
 
 
 def cmd_claim_list():
-    """beacon claim list [--mine] [--target <k>:<id>] [--json]
-
-    Lists claims this session has issued + still has cached locally.
-
-    For a project-wide view ("what's everyone holding right now?"),
-    use `beacon bus receive --channel claim-signal` (= live stream) or
-    the future `beacon claim status` command that reduces the channel
-    history server-side. The local list is the right surface for
-    "what was I in the middle of when this session restarted?".
-    """
     import claims as _claims
 
     mine_flag = os.environ.get("BEACON_CLAIM_MINE", "") == "1"
@@ -289,8 +232,6 @@ def cmd_claim_list():
               file=sys.stderr)
         sys.exit(1)
 
-    # ms-55 e-1730: cloud-mode pulls from the server subcollection (=
-    # multi-machine view), local-mode falls back to the cached file.
     _claims_register_provider()
     out = _claims.list_claims(
         mine=mine, target_kind=tk, target_id=ti,
@@ -321,23 +262,6 @@ def cmd_claim_list():
 
 
 def _resolve_healthy_session_ids():
-    """Return the set of currently LIVE + healthy session ids for the current
-    project, or ``None`` when liveness cannot be verified (local mode / the
-    directory is unreachable). ``None`` is meaningful to the claim view: it
-    means "assume occupation claims are live" (conservative, non-blocking),
-    whereas an empty set means "verified — nobody is live".
-
-    Best-effort: any failure (no cloud, auth error, network) collapses to
-    ``None`` so ``beacon claim view`` still works offline off the raw
-    occupation claims on project.json.
-    """
-    # ms-125 e-4092 (ms-112 目的達成レビュー指摘): in local mode (no cloud.json)
-    # liveness is unverifiable — return None (assume occupation claims are live)
-    # WITHOUT calling _get_api_client(), which prints a diagnostic to stdout and
-    # sys.exit(1)s. The precondition check keeps `--json` output clean; the
-    # SystemExit in the except is the belt-and-suspenders for the not-logged-in
-    # case (sys.exit is a BaseException, so a bare `except Exception` misses it
-    # and would abort the whole command instead of degrading).
     try:
         if not os.path.exists(_get_cloud_config_path()):
             return None
@@ -354,14 +278,6 @@ def _resolve_healthy_session_ids():
 
 
 def _invert_focus_directory(sessions):
-    """Pure: invert directory session records into ``target_id -> [ {session_id,
-    machine, agent, focused_at}, … ]`` keyed by each session's focus milestone
-    (ms-125 e-4094). No I/O — split out from ``_resolve_focus_directory`` so the
-    inversion (focus.milestone dig-out, actor shaping) is directly unit-testable
-    and its bugs surface as exceptions instead of being swallowed by the
-    cloud-call ``except`` (ms-125 review: a blanket except over both the call and
-    the transform hid transform bugs behind a silent occupation-only fallback).
-    """
     directory: dict = {}
     for s in sessions or ():
         if not isinstance(s, dict):
@@ -385,24 +301,6 @@ def _invert_focus_directory(sessions):
 
 
 def _resolve_focus_directory(live_ids):
-    """Return ``target_id -> [ {session_id, machine, agent, focused_at}, … ]``
-    for the live sessions the bus directory reports as focused on each target,
-    or ``None`` when the directory cannot be consulted (ms-125 e-4094).
-
-    This is the second, independent LIVE source the claim view consumes (the
-    first being the occupation claim on the target record). Each live session
-    heartbeats its ``focus.milestone`` into the directory; we invert that into a
-    per-target map so ``claim_view`` can flag "someone is focused on this target
-    now" even when the one-time occupation claim has gone stale.
-
-    ``live_ids is None`` means liveness could not be verified (local mode /
-    directory unreachable) — there is no directory to read a focus from, so we
-    return ``None`` and the claim view falls back to occupation-only. A failure
-    of the cloud CALL (no cloud, auth error, network) also collapses to ``None``
-    so the command keeps working; the focus source is a bonus, never a hard
-    dependency. The ``except`` wraps ONLY the cloud call — the pure inversion is
-    outside it so a transform bug is not masked as "focus unavailable".
-    """
     if live_ids is None:
         return None
     try:
@@ -418,18 +316,6 @@ def _resolve_focus_directory(live_ids):
 
 
 def cmd_claim_view():
-    """beacon claim view [--target <k>:<id>] [--json]
-
-    Read the 2-layer claim state (ms-112 e-3674): for a target, WHO is LIVE
-    working on it (occupation claim, liveness-checked against the bus
-    directory) + WHO is the persistent assignee — bundled into one view,
-    across target-classes (milestone / opportunity / account).
-
-    Non-exclusive (SPEC 設計方針 3): this is a READ. It never blocks work; it
-    surfaces flags/warnings so consumers (session-start「次の一手」/ dispatch /
-    cockpit) can組み立てる claim-aware without stopping anyone. With ``--target``
-    it emits a single view; without, the view for every target keyed by id.
-    """
     import claim_view as _claim_view
 
     tk = os.environ.get("BEACON_CLAIM_TARGET_KIND", "").strip()
@@ -438,15 +324,6 @@ def cmd_claim_view():
 
     data = load_project()
 
-    # ms-112 AX+maintainability consensus: the <kind> in --target <kind>:<id>
-    # was read then never used by `view` — `--target opp:ms-1` passed silently.
-    # Validate it against the id's derived kind (fail-fast, before the cloud call
-    # in build_claim_views below) so a mismatch is rejected instead of ignored.
-    # ms-109 e-5525 (C9): both sides are descriptor-driven now — the accepted
-    # <kind> tokens come from occupation.narrowing_id_prefixes and the id→kind
-    # derivation from narrowing_kind_for_ref (built-in fallback work_model.target_
-    # kind keeps acquisition/release covered), so a data-defined occupation's
-    # claimable kind validates too instead of the built-in ms/opp/acc hardcode.
     if ti and tk:
         _declared = occupation.canonical_claim_kind(tk, data)
         _actual = occupation.narrowing_kind_for_ref(ti, data) \
@@ -457,10 +334,6 @@ def cmd_claim_view():
                   file=sys.stderr)
             sys.exit(1)
     my_session_id = _resolve_session_id()
-    # "me" for the assignee layer: the assignee auto-add on `milestone start`
-    # writes ``agent.get_actor()["agent"]`` (e.g. "MACHINE-claude"), so match
-    # against that first, plus machine / email / the git-actor handle, so a
-    # target assigned to any of my aliases reads as assigned_to_me.
     my_identities: set = set()
     try:
         import agent as _agent
@@ -478,8 +351,6 @@ def cmd_claim_view():
         pass
 
     live_ids = _resolve_healthy_session_ids()
-    # Second LIVE source (ms-125 e-4094): the bus-directory focus. Best-effort —
-    # None (local mode / unreachable) collapses the claim view to occupation-only.
     focus_directory = _resolve_focus_directory(live_ids)
 
     views = _claim_view.build_claim_views(
@@ -490,15 +361,10 @@ def cmd_claim_view():
         my_identities=my_identities,
     )
 
-    # ms-125 review (AX): disclose whether the focus source was actually
-    # consulted, so a transient focus outage reads as "focus unavailable" instead
-    # of silently collapsing to "nobody live" (the exact mis-read e-4094 set out
-    # to fix). Mirrors cleanup's signal_coverage disclosure. Additive per-view
-    # key, so existing consumers of the view map are unaffected.
     if live_ids is None:
-        focus_status = "unverified"   # local mode: no directory to read focus
+        focus_status = "unverified"
     elif focus_directory is None:
-        focus_status = "unavailable"  # liveness verified but focus fetch failed
+        focus_status = "unavailable"
     else:
         focus_status = "checked"
     for _v in views.values():
@@ -509,11 +375,6 @@ def cmd_claim_view():
     if ti:
         view = views.get(ti)
         if view is None:
-            # The target isn't in project.json — still return a well-formed
-            # (unclaimed) view so callers don't special-case a miss.
-            # ms-112 AX finding: a miss (unknown id, or a kind this view does
-            # not walk — task/operation/trek) is NOT "unclaimed=free to grab".
-            # Mark exists=False so a typo can't read as a safe claim target.
             view = _claim_view.build_claim_view(
                 {"id": ti},
                 live_session_ids=live_ids,
@@ -530,13 +391,6 @@ def cmd_claim_view():
         label = view.get("label") or view.get("target_id")
         print(f"{view.get('target_id')} {label}")
         if not view.get("exists", True):
-            # ms-109 e-5525 / e-5689 / e-5692 (C9): BOTH lists are derived via named
-            # accessors in occupation, not hardcoded or inlined here. Claimable = the
-            # kinds build_claim_views walks (claim_target_kinds); out-of-scope = the
-            # claim-protocol kinds this VIEW does not surface (non_claimable_protocol_
-            # kinds). The old "milestone/opportunity/account" + "task/trek/free" text
-            # had drifted on BOTH sides; the vocabulary-bridge rationale now lives once
-            # in non_claimable_protocol_kinds, not as an inline formula here.
             _claimable = " / ".join(occupation.claim_target_kinds(data))
             _out = " / ".join(occupation.non_claimable_protocol_kinds(data))
             print(f"  ⚠ この id の target は見つかりません (claim 対象は {_claimable}。"
@@ -561,7 +415,7 @@ def cmd_claim_view():
     for tid, view in views.items():
         line = _claim_view.format_claim_line(view)
         if not line:
-            continue  # unclaimed targets are noise in the human view
+            continue
         label = view.get("label") or tid
         print(f"{tid} {label}: {line}")
         shown += 1

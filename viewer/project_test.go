@@ -7,12 +7,8 @@ import (
 	"testing"
 )
 
-// /api/open が開く対象を検証する resolveOpenTarget の単体テスト (e-6526)。
-//
-// 実在しないパスを受理すると、OpenLocal の walk-up が cwd 側の無関係な既存
-// プロジェクトを誤って掴む (「開けない場所が受理される」穴)。存在チェックで塞ぐ。
 func TestResolveOpenTarget(t *testing.T) {
-	existing := t.TempDir() // 実在するフォルダ
+	existing := t.TempDir()
 
 	t.Run("実在するフォルダは受理し abs を返す", func(t *testing.T) {
 		abs, err := resolveOpenTarget(existing)
@@ -36,8 +32,6 @@ func TestResolveOpenTarget(t *testing.T) {
 	})
 
 	t.Run("Windows 風の存在しないドライブパスも拒否 (parity test と同型)", func(t *testing.T) {
-		// test_bad_path_is_refused_with_a_reason が送る値。macOS では cwd に接ぎ木
-		// されて存在しないので拒否されるべき (この誤掴みが元バグ)。
 		_, err := resolveOpenTarget("Z:/存在しない場所")
 		if err == nil {
 			t.Fatal("存在しないドライブパスを受理してしまった")

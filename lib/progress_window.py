@@ -1,46 +1,3 @@
-"""「期間内に進捗した対象」の導出 — the ONE definition (ms-184 / e-7015).
-
-What this answers
-=================
-"Which Targets actually moved between date A and date B, and what moved them?"
-
-Three different consumers ask that same question and **must not each own a
-copy** of the answer (ms-184 SPEC 方針 5):
-
-1. one project's detail  — ``beacon recap targets``        (e-7015)
-2. a named project's detail, read without leaving the current one
-                           — ``beacon recap targets --project <id>`` (e-7020)
-3. every owned project, aggregated
-                           — ``beacon recap projects``     (e-7017)
-
-:func:`derive` is that single definition; :func:`aggregate` folds many
-``derive`` results into the cross-project answer. Nothing here does I/O — the
-caller (CLI in local mode, CLI over the API, or the server) hands in the
-project dict, its documents, and optionally its decision records.
-
-Why evidence, not the Target's own date
-=======================================
-The obvious implementation — filter Targets by their own ``created_at`` —
-answers a *different* question ("which Targets were created then") and was
-measurably wrong: on 2026-10-15 it returned 25 long-finished Targets for every
-period asked, and never returned the Target that took 8 commits the day
-before. Progress percentage is no better: it is the AI's own self-report, and
-a Target showed 100% with 15 work items still open the same day.
-
-So progress is derived from **what got attached to the Target during the
-period** — commits, PRs, work items raised or finished, documents written,
-completion approvals, recorded decisions. A Target's own creation timestamp is
-deliberately NOT evidence (ms-184 受入条件 1); in practice raising a Target
-also raises its work items, which *are* evidence.
-
-Undated records
-===============
-Records carrying no timestamp at all cannot be judged against a period. They
-are excluded from the evidence AND counted in ``undated`` so the caller can
-say "N records could not be judged" instead of implying they did not happen
-(ms-184 SPEC 方針 8, via :mod:`date_window`).
-"""
-
 from __future__ import annotations
 
 import json
@@ -51,55 +8,19 @@ import date_window as _dw
 import occupation as _occ
 import work_model as _wm
 
-#: Which stamps count as "this record moved" — the DECLARED movement set
-#: (``date_window.MOVEMENT_STAMPS``), not a list private to this module. Its
-#: sibling ``CREATION_STAMPS`` answers the other period question ("raised in
-#: this window", what ``search`` means); keeping both named in one place is
-#: what makes the difference between them a stated choice instead of an
-#: accident two files apart (maintainability review PR#803).
 _STAMP_FIELDS = _dw.MOVEMENT_STAMPS
 
-#: Entry types that are NOT evidence of the Target moving. ``task`` IS evidence
-#: (raising or finishing a work item is movement), so this set stays tiny and
-#: explicit rather than an allowlist that silently drops newly-introduced types
-#: — a new entry type should count as movement by default.
 _NON_EVIDENCE_TYPES = frozenset({
-    # A note/comment attached to a Target records a thought, not a change to
-    # the work. Keep this list justified, one line per entry.
 })
 
-#: The evidence sources :func:`derive` can consult. Reported back so a caller
-#: can tell "nothing happened" from "we did not look" (方針 8 again).
 EVIDENCE_SOURCES = ("entry", "document", "decision", "shipping")
 
-#: Project-level records of SHIPPING — pushing, deploying, cutting a release.
-#:
-#: These do not live on a Target's arm; they sit directly on the project, each
-#: naming the Target(s) it carried. Leaving them out meant the derivation could
-#: only see work that landed *under* a Target, so a day whose whole story was
-#: "we put it in production" read as "nothing happened" (ms-184 / e-7055).
-#: Measured before this change: of 32 days with a deploy, the recap mentioned
-#: the deploy on **zero** of them, and one day (5 deploys, nothing attached to
-#: a Target) came back as 0 件 — a confident wrong answer to the one question
-#: this milestone exists to answer.
-#:
-#: Each entry declares only where the collection lives, what to call the
-#: evidence, and which fields date it. It deliberately does NOT name the field
-#: that holds the Target ids: the first version did (``milestones``), and this
-#: module's own guard caught that as profession coupling — a deploy's
-#: ``milestones`` field is dev-era schema, so a sales project's shipping record
-#: would never match it. :func:`_shipping_targets` discovers the attribution by
-#: looking for values that ARE known Target ids instead, which works for any
-#: class without this table knowing one.
-#:
-#: ``via`` is the one structural hop: a release names its deploys, and the
-#: deploys name the Targets.
 SHIPPING_SOURCES = (
     {"collection": "pushes", "kind": "push",
      "stamps": ("pushed_at", "created_at")},
     {"collection": "deployments", "kind": "deploy",
      "stamps": ("deployed_at", "date")},
-    {"collection": "deploys", "kind": "deploy",      # legacy spelling
+    {"collection": "deploys", "kind": "deploy",
      "stamps": ("deployed_at", "date")},
     {"collection": "releases", "kind": "release",
      "stamps": ("date", "created_at"),
@@ -108,7 +29,6 @@ SHIPPING_SOURCES = (
 
 
 def _stamps(record: dict) -> list:
-    """Every movement timestamp ``record`` carries (ordering not assumed)."""
     return _dw.stamps_of(record, _STAMP_FIELDS)
 
 
@@ -121,38 +41,12 @@ def _summary(record: dict) -> str:
 
 
 def _arms_for(project: dict, collection: str, all_arms: tuple) -> tuple:
-    """The child-record arms to walk for ``collection``.
-
-    Normally the class's DECLARED arms (``occupation.target_decomposition``),
-    so a sales Opportunity's activities / communications are evidence by the
-    same rule a dev Milestone's entries are — no arm name is written here, and
-    declaring a new occupation lights this derivation up with no edit
-    (ms-142's "declare ⇒ light up" contract).
-
-    A class that declares NO arms falls back to the union of every known
-    child-table name. That is not laziness: a development Operation
-    deliberately has undeclared arms (ms-142 e-5156 / T1 ruling) while its
-    records physically carry run records and incidents, so a strict read of the
-    declaration would silently drop every Operation's movement. The fallback
-    is still declaration-derived (``target_child_tables``) rather than a
-    hardcoded ``"entries"``, so it cannot rot into profession coupling.
-    """
     declared = tuple((_occ.target_decomposition(project).get(collection)
                       or {}).get("arms") or ())
     return declared or all_arms
 
 
 def _walk_arms(record: dict, arms: tuple, out, task_index, target_id):
-    """Flatten a Target's child records (and their nesting) into ``out``.
-
-    Recurses through the SAME arm names at every depth, which is how a dev
-    Milestone's ``entries``-within-``entries`` tree (a PR's commits nested
-    under it) is reached without naming the arm.
-
-    ``task_index`` maps every child record id under this Target to the Target
-    id, so a decision that references a work item is attributed to the Target
-    owning it without a second pass.
-    """
     for arm in arms:
         for item in record.get(arm) or []:
             if not isinstance(item, dict):
@@ -165,13 +59,6 @@ def _walk_arms(record: dict, arms: tuple, out, task_index, target_id):
 
 
 def _target_rows(project: dict) -> list:
-    """Every Target record with its kind and arms, occupation-generically.
-
-    Walks ``occupation.target_collections`` — the declared registry — rather
-    than a concrete collection name, so a sales project's opportunities and any
-    data-defined class are derived by the same rule as a dev project's
-    milestones, with no profession branch here.
-    """
     all_arms = tuple(_occ.target_child_tables(project))
     rows = []
     for coll in _occ.target_collections(project):
@@ -185,20 +72,6 @@ def _target_rows(project: dict) -> list:
     return rows
 
 
-#: Fields of a SHIPPING record that are never attribution, whatever they hold.
-#:
-#: Attribution is found by value (see :func:`_target_ids_in`), which is what
-#: keeps it occupation-generic. But value-matching alone is not a guarantee —
-#: an independent review constructed a push whose git author name happened to
-#: be ``ms-7`` and watched it get attributed to that milestone (PR#810). The
-#: first docstring here claimed sibling fields "simply do not resolve"; that
-#: was a coincidence about id shapes, asserted as a property.
-#:
-#: These names are fields of the project-level shipping records themselves
-#: (author, hashes, branch, free text, version) — NOT profession concretes, so
-#: excluding them by name introduces no occupation coupling. The residual risk
-#: is stated honestly in :func:`_target_ids_in`: a field not on this list whose
-#: value collides with a Target id still resolves.
 NON_ATTRIBUTION_FIELDS = frozenset({
     "pushed_by", "from_hash", "to_hash", "branch", "git_hash",
     "commit_hashes", "commits", "description", "summary", "semver",
@@ -207,23 +80,6 @@ NON_ATTRIBUTION_FIELDS = frozenset({
 
 
 def _target_ids_in(record: dict, known_targets) -> list:
-    """Target ids this record carries, in any field not excluded by name.
-
-    Finds attribution by VALUE, not by a positive list of field names. A deploy
-    happens to use ``milestones`` today, but that field name is dev-era schema;
-    naming it here would mean a sales project's shipping record could never be
-    attributed, and this module's own coupling guard rightly rejects the
-    literal. Matching against the project's real Target ids needs no field name
-    and works for every class.
-
-    **The residual risk, stated plainly**: this is not a structural guarantee.
-    Fields known never to carry attribution are excluded by name
-    (``NON_ATTRIBUTION_FIELDS``), which covers the shipping records' own author
-    / hash / free-text / version fields. A field OUTSIDE that set whose value
-    happens to equal a Target id will still be read as attribution. That is a
-    coincidence about id shapes, not something this function prevents — so if
-    the Target id scheme ever becomes short or human-word-like, revisit this.
-    """
     found = []
     for field, value in (record or {}).items():
         if field in NON_ATTRIBUTION_FIELDS:
@@ -239,22 +95,12 @@ def _target_ids_in(record: dict, known_targets) -> list:
 
 def _shipping_targets(project: dict, record: dict, spec: dict,
                       known_targets) -> list:
-    """The Target ids a shipping record names, following any declared hop.
-
-    Returns ``[]`` when the record names none — a real state, not an error:
-    measured on this project, 13 of 958 pushes and 7 of 65 deploys carry no
-    attribution. The caller keeps those as ``unattributed`` rather than
-    dropping them or picking a Target for them (e-7055 受入条件 3, the same
-    rule the date logic uses for a record it cannot judge).
-    """
     direct = _target_ids_in(record, known_targets)
     if direct:
         return direct
     via = spec.get("via") or {}
     if not via:
         return []
-    # A release names deploys, and the deploys name the Targets. Walking the
-    # hop keeps a release attributed instead of permanently unattributed.
     wanted = {i for i in (record.get(via.get("id_list")) or [])
               if isinstance(i, str)}
     out = []
@@ -267,13 +113,6 @@ def _shipping_targets(project: dict, record: dict, spec: dict,
 
 def _walk_shipping(project: dict, from_date: str, to_date: str,
                    known_targets) -> tuple:
-    """Return ``(per_target, unattributed, undated)`` for the shipping records.
-
-    ``per_target`` maps a Target id to the evidence rows it carried;
-    ``unattributed`` holds the in-window records that named no reachable
-    Target. Both are reported — the project moved either way, and which Target
-    moved is a separate question from whether anything shipped.
-    """
     per_target: dict = {}
     unattributed: list = []
     undated: dict = {}
@@ -284,12 +123,6 @@ def _walk_shipping(project: dict, from_date: str, to_date: str,
             if not isinstance(rec, dict):
                 continue
             rid = rec.get("id") or ""
-            # ``deployments`` / ``deploys`` are two spellings of one collection;
-            # a project carrying both must not count a record twice. Keying the
-            # de-dup on the id ALONE silently gave up on records that have no
-            # id — legacy data does — and an independent review reproduced the
-            # double count with exactly that shape (PR#810). The fallback key
-            # is the record's own content, so an id-less record de-dups too.
             dedup = (spec["kind"], rid) if rid else (
                 spec["kind"], tuple(sorted(
                     (k, json.dumps(v, ensure_ascii=False, sort_keys=True)
@@ -315,7 +148,7 @@ def _walk_shipping(project: dict, from_date: str, to_date: str,
             }
             tids = _shipping_targets(project, rec, spec, known_targets)
             if tids:
-                for tid in dict.fromkeys(tids):   # de-dup, keep order
+                for tid in dict.fromkeys(tids):
                     per_target.setdefault(tid, []).append(dict(row))
             else:
                 unattributed.append(row)
@@ -332,17 +165,6 @@ def derive(
     decisions: Optional[list] = None,
     evidence_limit: int = 5,
 ) -> dict:
-    """Return the Targets of ``project`` that progressed within the window.
-
-    ``documents`` / ``decisions`` are optional because not every caller can
-    reach them (the decision stream is cloud-only). Whichever is ``None`` is
-    reported in ``sources_unavailable`` rather than treated as empty, so a
-    zero result is never mistaken for a complete one.
-
-    ``evidence_limit`` caps the evidence rows carried per Target (0 = all);
-    ``evidence_count`` is always the full count, so a capped list never
-    understates how much moved.
-    """
     window = {"from": (from_date or "").strip(), "to": (to_date or "").strip()}
 
     consulted = ["entry", "shipping"]
@@ -350,7 +172,6 @@ def derive(
     for name, value in (("document", documents), ("decision", decisions)):
         (consulted if value is not None else unavailable).append(name)
 
-    # ---- index every Target's entries once -------------------------------
     task_index: dict = {}
     per_target: dict = {}
     order: list = []
@@ -384,7 +205,6 @@ def derive(
             "summary": summary[:160],
         })
 
-    # ---- evidence source 1: child records on the Target's declared arms --
     for tid, row in per_target.items():
         for e in row["_entries"]:
             etype = (e.get("type") or "").strip() or "entry"
@@ -401,7 +221,6 @@ def derive(
                  _dw.latest_in_window(stamps, window["from"], window["to"]),
                  _summary(e))
 
-    # ---- evidence source 2: documents linked to the Target --------------
     for doc in documents or []:
         if not isinstance(doc, dict):
             continue
@@ -419,7 +238,6 @@ def derive(
              _dw.latest_in_window(stamps, window["from"], window["to"]),
              doc.get("title", ""))
 
-    # ---- evidence source 3: recorded decisions --------------------------
     for dec in decisions or []:
         if not isinstance(dec, dict):
             continue
@@ -440,10 +258,6 @@ def derive(
              _dw.latest_in_window(stamps, window["from"], window["to"]),
              dec.get("what") or dec.get("decision") or dec.get("rationale", ""))
 
-    # ---- evidence source 4: project-level shipping records ---------------
-    # Attributed rows join the Target that carried them; unattributed ones are
-    # kept separately (e-7055). A deploy naming several Targets is attached to
-    # each — folding it into one would misreport which work shipped.
     ship_per_target, unattributed, ship_undated = _walk_shipping(
         project, window["from"], window["to"], set(per_target))
     for kind, count in ship_undated.items():
@@ -454,12 +268,11 @@ def derive(
         for row in rows:
             _add(tid, row["kind"], row["id"], row["at"], row["summary"])
 
-    # ---- assemble --------------------------------------------------------
     targets = []
     evidence_total = 0
     for tid in order:
         row = per_target[tid]
-        row.pop("_entries", None)   # working index, not part of the answer
+        row.pop("_entries", None)
         evidence = sorted(row["evidence"], key=lambda r: r["at"], reverse=True)
         if not evidence:
             continue
@@ -486,11 +299,6 @@ def derive(
         unattributed_by_kind[row["kind"]] = \
             unattributed_by_kind.get(row["kind"], 0) + 1
 
-    # A day whose whole story is "we put it in production" moved, even when no
-    # Target claims the deploy. Keying ``moved`` off the Target list alone was
-    # how such a day came back as 0 件 (e-7055 受入条件 1). The two halves stay
-    # separately countable, because "which Target moved" and "did anything
-    # ship" are different questions.
     last_at = max(
         [t["last_evidence_at"] for t in targets]
         + [r["at"] for r in unattributed]
@@ -501,17 +309,9 @@ def derive(
         "moved": bool(targets) or bool(unattributed),
         "targets": targets,
         "target_count": len(targets),
-        # 期間内と**判定できた**証跡の総数 = 対象に紐づいた分 + 対象不明の出荷。
-        # ``undated`` は含めない — あれは「期間で判定できなかった」ものなので、
-        # 証跡として数えると「判定できた量」が嘘になる。この非対称は意図的で、
-        # 名前から読めないという指摘 (AX review PR#810) に対し、分けて数えられる
-        # ように attributed_evidence_count を併記する。
         "evidence_count": evidence_total + len(unattributed),
         "attributed_evidence_count": evidence_total,
         "last_evidence_at": last_at,
-        # Shipping records that named no reachable Target. Neither dropped nor
-        # assigned to an arbitrary Target — the project moved, and WHICH target
-        # is simply unknown (受入条件 3).
         "unattributed": {
             "count": len(unattributed),
             "by_kind": dict(sorted(unattributed_by_kind.items())),
@@ -528,16 +328,6 @@ def derive(
 
 
 def aggregate(rows, *, from_date: str = "", to_date: str = "") -> dict:
-    """Fold per-project :func:`derive` results into the cross-project answer.
-
-    ``rows`` is an iterable of ``{"project_id", "name", "result"}`` for
-    projects that were read, and/or ``{"project_id", "name", "error"}`` for
-    projects that could NOT be read. Projects that did not move are dropped
-    (ms-184 SPEC 方針 2 — a list where every project looks the same is the
-    problem this replaces), but projects we **failed to read** are kept in
-    ``unavailable``: "nothing happened" and "we could not tell" must stay
-    distinguishable (受入条件 8).
-    """
     moved = []
     unavailable = []
     undated_total = 0
@@ -552,12 +342,6 @@ def aggregate(rows, *, from_date: str = "", to_date: str = "") -> dict:
             })
             continue
         result = row.get("result") or {}
-        # Accumulate the caveats BEFORE the mover filter. A project that looks
-        # still may only look that way because a whole evidence source was
-        # unreadable for it — dropping its caveat with the project is how
-        # "could not tell" turns into "did not move" (受入条件 8). This is the
-        # second consumer of the signal derive() emits; wiring only the first
-        # one is the exact gap this MS is about.
         undated_total += int((result.get("undated") or {}).get("count") or 0)
         unattributed_total += int(
             (result.get("unattributed") or {}).get("count") or 0)
@@ -572,9 +356,6 @@ def aggregate(rows, *, from_date: str = "", to_date: str = "") -> dict:
             "target_count": result.get("target_count", 0),
             "evidence_count": result.get("evidence_count", 0),
             "last_evidence_at": result.get("last_evidence_at", ""),
-            # How much of this project's movement names no Target. A project
-            # that moved ONLY by shipping is listed with target_count 0 and a
-            # non-zero count here, rather than dropped for having no Targets.
             "unattributed_count": int(
                 (result.get("unattributed") or {}).get("count") or 0),
             "targets": [
@@ -595,8 +376,6 @@ def aggregate(rows, *, from_date: str = "", to_date: str = "") -> dict:
         "projects": moved,
         "project_count": len(moved),
         "unavailable": unavailable,
-        # Same two caveats derive() reports, folded across every project that
-        # was read — including the ones omitted as non-movers.
         "undated": {"count": undated_total},
         "unattributed": {"count": unattributed_total},
         "sources_unavailable": [s for s in EVIDENCE_SOURCES if s in missing_sources],

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# bcodex — Codex launcher with Beacon DM wake wiring.
-#
-# Starts a local Codex app-server in the background, launches Codex TUI with
-# --remote, then watches Codex's state DB for the TUI thread id and points the
-# Beacon Codex bridge at that thread. This mirrors bclaude's "one launcher makes
-# the session DM-ready" UX for Codex.
 
 set -euo pipefail
 
@@ -89,10 +83,6 @@ if [ -z "$CODEX_BIN" ]; then
     exit 127
 fi
 
-# ms-93 / e-2559: declare the runtime AI-client identity explicitly so beacon
-# actor names resolve to "<machine>-codex" without relying on undocumented
-# CODEX_* markers. Durable contract (env > agent.json kind > marker), inherited
-# by every child `beacon` call. An explicit caller override is honoured.
 export BEACON_AGENT_KIND="${BEACON_AGENT_KIND:-codex}"
 
 if [ -n "${BEACON_NO_BUS:-}" ] && \
@@ -139,15 +129,6 @@ if [ ! -x "$BRIDGE" ]; then
 fi
 
 if [ "$ARMED" = "1" ]; then
-    # 穴① (ms-93 e-2992): make `--armed` self-sufficient. The bridge daemon
-    # deliberately does NOT auto-grant budget from inside (see the
-    # beacon-codex-bridge `--armed` help) — a headless daemon must not
-    # self-authorize its own outbound sends. The launcher is the
-    # human-initiated entry point, so it grants the reply budget here.
-    # Without this, `bcodex --armed` replies were silently refused until the
-    # user ran `beacon bus budget grant` by hand (the manual step this
-    # closes). Grant from $ROOT so the budget file lands in the same
-    # .beacon the bridge (started with --cwd "$ROOT") reads from.
     if (cd "$ROOT" && "$BEACON_BIN_SELECTED" bus budget grant --turns "$ARMED_TURNS" >/dev/null 2>&1); then
         echo "[bcodex] armed: granted $ARMED_TURNS autonomous-reply budget" >&2
     else
@@ -205,29 +186,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# e-2536 (B-2): the DM-wake url transport (codex-receive-loop --app-server-url
-# ws://...) needs the Python `websockets` package under the SAME python3 that
-# runs the receive daemon. Beacon declares it only as the `codex` extra and the
-# daemon runs under system python3, so a fresh install can lack it — in which
-# case DMs are received but wake silently degrades to pull-only (never woken
-# live). Pre-flight-check the daemon's python here and surface it loudly at
-# launch instead of leaving it buried in the daemon log.
-# The probe interpreter is overridable (default python3, = what the daemon uses)
-# so tests can force both branches deterministically.
 WS_PROBE_PY="${BEACON_CODEX_WS_PROBE_PY:-python3}"
 if ! "$WS_PROBE_PY" -c "import websockets" >/dev/null 2>&1; then
     echo "[bcodex] ⚠ websockets が見つかりません ($WS_PROBE_PY)。DM は届きますが、Codex を起こす wake は pull-only に降格します（次の入力までキュー）。" >&2
     echo "[bcodex]   有効化: $WS_PROBE_PY -m pip install --user websockets" >&2
 fi
 
-# e-3121: version / environment skew. If PATH carries multiple `beacon` versions
-# (or a running daemon is on a different version), the user can end up "動いて
-# いるようで別物を見ている" — commands and daemon disagree. Surface it at launch;
-# best-effort and fail-open (never blocks). Detection logic lives in
-# lib/version_skew.py so it stays unit-testable.
 if [ -f "$INSTALL_ROOT/lib/version_skew.py" ]; then
-    # --cwd lets the detector compare a still-running receive daemon's stamped
-    # beacon version against this CLI (e-3135), on top of the PATH-binary check.
     "$WS_PROBE_PY" "$INSTALL_ROOT/lib/version_skew.py" \
         --current-version "$("$BEACON_BIN_SELECTED" --version 2>/dev/null | tail -1)" \
         --cwd "$ROOT" \
@@ -236,12 +201,6 @@ if [ -f "$INSTALL_ROOT/lib/version_skew.py" ]; then
     done
 fi
 
-# DM-wake watcher (ms-93 / e-2534 + e-2535). Extracted to a standalone,
-# unit-testable script (= scripts/bcodex-watcher.py). It brings the receive
-# daemon up pull-only at t0 (DMs delivered before the first Codex thread
-# exists), then upgrades to app-server dispatch once the thread appears —
-# with logging, retry, and a post-start liveness check so a transient bridge
-# failure can no longer kill DM receive silently (memo Odd5UclF3fXXJTNMSjnB).
 WATCHER="$INSTALL_ROOT/scripts/bcodex-watcher.py"
 WATCHER_ARGS=(
     --cwd "$ROOT"
@@ -265,23 +224,14 @@ else
     echo "  Set BEACON_INSTALL_ROOT to your beacon checkout." >&2
 fi
 
-# ms-160: wait for the app-server to be READY, not merely "listening", before
-# launching the TUI. codex 0.14x prints "listening on" the instant the WS socket
-# binds, but its /readyz endpoint only goes green ~1-2s later; bcodex's
-# foreground setup (websockets probe + version-skew check) can finish inside that
-# gap, so `codex --remote` connected too early and died with
-# "failed to connect to remote app server". Poll /readyz until green. Fail-open:
-# after the cap (or if the app-server has already died, or curl is unavailable)
-# we launch anyway and let the TUI surface the real error. Skip when
-# BEACON_BCODEX_READYZ_TIMEOUT=0 (tests / opt-out).
 READYZ_TIMEOUT="${BEACON_BCODEX_READYZ_TIMEOUT:-15}"
 if [ "$READYZ_TIMEOUT" != "0" ] && command -v curl >/dev/null 2>&1; then
     READYZ_URL="http://127.0.0.1:$PORT/readyz"
-    __max_iters=$(( READYZ_TIMEOUT * 5 ))   # 0.2s per iteration
+    __max_iters=$(( READYZ_TIMEOUT * 5 ))
     __i=0
     while [ "$__i" -lt "$__max_iters" ]; do
         curl -fs -m 1 -o /dev/null "$READYZ_URL" 2>/dev/null && break
-        kill -0 "$APP_PID" >/dev/null 2>&1 || break   # app-server died
+        kill -0 "$APP_PID" >/dev/null 2>&1 || break
         sleep 0.2
         __i=$(( __i + 1 ))
     done

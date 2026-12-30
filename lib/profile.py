@@ -1,26 +1,3 @@
-"""Beacon profile resolution.
-
-A profile is the unit of "which Beacon backend am I talking to right now"
-(modeled after AWS CLI profiles and gcloud configurations).
-
-Resolution order for profile name:
-  1. --profile CLI arg
-  2. BEACON_PROFILE env var
-  3. cwd .beacon/cloud.json `profile` field
-  4. "default" (reserved name)
-
-Resolution order for api_url (within the selected profile):
-  1. BEACON_API_URL env var       (developer debug override)
-  2. cwd .beacon/cloud.json.api_url (per-project override, e.g. staging swap)
-  3. ~/.beacon/profiles/<name>/profile.json.api_url (profile default)
-  4. "https://beacon-ai.dev"      (final fallback)
-
-Silent migration: when loading the "default" profile for the first time and
-~/.beacon/credentials.json exists (legacy singleton layout), it is moved into
-~/.beacon/profiles/default/credentials.json and the original is preserved as
-~/.beacon/credentials.json.pre-profile-backup for manual rollback.
-"""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +11,6 @@ from typing import Optional
 
 
 def _beacon_home() -> Path:
-    """Resolve BEACON_HOME (respects env var, like channel/bus.mjs)."""
     return Path(os.environ.get("BEACON_HOME") or (Path.home() / ".beacon"))
 
 
@@ -43,30 +19,15 @@ DEFAULT_API_URL = "https://beacon-ai.dev"
 LEGACY_BACKUP_SUFFIX = ".pre-profile-backup"
 MIGRATION_MARKER_NAME = ".migrated_from_legacy"
 
-# Profile names: lowercase alphanumeric + hyphens, 1-63 chars, must start
-# with alphanumeric. Matches DNS label conventions, so profiles can later
-# map to subdomains / k8s namespaces without surprises.
 _PROFILE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
 class ProfileError(Exception):
-    """Raised when a profile cannot be resolved or its name is invalid."""
+    pass
 
 
 @dataclass
 class Profile:
-    """Resolved Beacon backend identity.
-
-    name: profile identifier (e.g. "default", "internal", "ga-aws")
-    api_url: HTTPS endpoint the CLI/Skill/bus should talk to
-    credentials_path: where OAuth refresh token lives for this profile
-    firebase_config_path: OAuth Client ID file for the rare local-flow login;
-                         None means "use Web Sign-In only"
-    backend_type: reserved for future store-abstraction work (β). For now
-                  "gcp" is assumed; readers should treat unknown values as gcp.
-    extra: any other fields read from profile.json that resolver did not consume
-    """
-
     name: str
     api_url: str
     credentials_path: Path
@@ -83,7 +44,6 @@ class Profile:
 
 
 def validate_profile_name(name: str) -> None:
-    """Raise ProfileError if name does not conform to the profile name grammar."""
     if not isinstance(name, str) or not _PROFILE_NAME_RE.match(name):
         raise ProfileError(
             f"Invalid profile name {name!r}: must be 1-63 chars, lowercase "
@@ -92,7 +52,6 @@ def validate_profile_name(name: str) -> None:
 
 
 def _read_cwd_cloud_json(cwd: Path) -> dict:
-    """Return parsed .beacon/cloud.json under cwd, or {} if missing/unreadable."""
     cloud_json = cwd / ".beacon" / "cloud.json"
     if not cloud_json.exists():
         return {}
@@ -108,13 +67,6 @@ def resolve_profile_name(
     cli_arg: Optional[str] = None,
     cwd: Optional[Path] = None,
 ) -> str:
-    """Resolve which profile name to use, in priority order.
-
-    1. cli_arg (--profile <name>)
-    2. BEACON_PROFILE env var
-    3. cwd .beacon/cloud.json `profile` field
-    4. DEFAULT_PROFILE
-    """
     if cli_arg:
         validate_profile_name(cli_arg)
         return cli_arg
@@ -143,29 +95,13 @@ def _legacy_credentials_path() -> Path:
 
 
 def _maybe_silent_migrate_default() -> None:
-    """Move legacy ~/.beacon/credentials.json into the default profile.
-
-    Trigger conditions (all must hold):
-      - we are about to load the `default` profile
-      - ~/.beacon/profiles/default/ does NOT exist yet (= first time)
-      - ~/.beacon/credentials.json exists (= legacy layout)
-
-    Outcome:
-      - profiles/default/credentials.json receives a copy
-      - original is renamed to credentials.json.pre-profile-backup (rollback)
-      - profiles/default/.migrated_from_legacy marks "do not re-run"
-
-    All file ops are best-effort: any failure leaves the user able to
-    re-run beacon auth login manually. We do NOT raise here, because the
-    caller would still resolve to a valid (possibly empty) profile dir.
-    """
     legacy = _legacy_credentials_path()
     if not legacy.exists():
         return
 
     target_dir = _profile_dir(DEFAULT_PROFILE)
     if target_dir.exists():
-        return  # profile already initialized — do not touch legacy file
+        return
 
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -182,23 +118,10 @@ def _maybe_silent_migrate_default() -> None:
             encoding="utf-8",
         )
     except OSError:
-        # Best-effort: leave whatever partial state on disk, do not crash CLI.
-        # User can re-run `beacon auth login --profile default` to recover.
         pass
 
 
 def _resolve_api_url(profile_config: dict, cwd: Path) -> str:
-    """Apply the api_url precedence chain. See module docstring for order.
-
-    ms-64 e-1627: cwd cloud.json.profile が **default 以外** を指定している
-    とき、その profile が「このディレクトリの帰属先」と宣言したとみなして
-    profile.json.api_url を必ず採用する。cwd cloud.json.api_url の override
-    は無視する (= profile と URL の組合せズレで認証経路が混乱するのを防ぐ
-    構造防御)。
-
-    profile == "default" のとき (= 旧 single-profile 時代の cloud.json
-    フォーマット互換) は従来通り cwd cloud.json.api_url を尊重する。
-    """
     env_url = os.environ.get("BEACON_API_URL")
     if env_url:
         return env_url.rstrip("/")
@@ -206,9 +129,6 @@ def _resolve_api_url(profile_config: dict, cwd: Path) -> str:
     cloud = _read_cwd_cloud_json(cwd)
     cloud_profile = cloud.get("profile")
 
-    # profile を明示宣言した cloud.json で、profile == default 以外の場合は
-    # profile.json.api_url を強制採用する (= cloud.json.api_url の override を
-    # スキップ)。これで cd だけで自動切替が確実に動く。
     profile_is_explicit_non_default = (
         isinstance(cloud_profile, str)
         and cloud_profile
@@ -225,12 +145,6 @@ def _resolve_api_url(profile_config: dict, cwd: Path) -> str:
 
 
 def load_profile(name: str, cwd: Optional[Path] = None) -> Profile:
-    """Load a profile by name.
-
-    Triggers silent migration when loading `default` for the first time.
-    Does NOT require credentials.json to exist — a freshly-resolved profile
-    can have no credentials yet (the caller will surface an auth error).
-    """
     validate_profile_name(name)
     cwd = cwd if cwd is not None else Path.cwd()
 
@@ -239,7 +153,6 @@ def load_profile(name: str, cwd: Optional[Path] = None) -> Profile:
 
     pdir = _profile_dir(name)
 
-    # Read profile.json (per-profile metadata: api_url, backend_type, extras).
     profile_config: dict = {}
     profile_json = pdir / "profile.json"
     if profile_json.exists():
@@ -278,14 +191,12 @@ def resolve_active_profile(
     cli_arg: Optional[str] = None,
     cwd: Optional[Path] = None,
 ) -> Profile:
-    """Top-level entry: resolve name, then load the corresponding Profile."""
     cwd = cwd if cwd is not None else Path.cwd()
     name = resolve_profile_name(cli_arg=cli_arg, cwd=cwd)
     return load_profile(name, cwd=cwd)
 
 
 def list_profiles() -> list[str]:
-    """Return profile names that have a directory on disk, sorted."""
     profiles_root = _beacon_home() / "profiles"
     if not profiles_root.exists():
         return []
@@ -293,16 +204,6 @@ def list_profiles() -> list[str]:
 
 
 def list_logged_in_profiles() -> list[str]:
-    """Return profile names that have a usable credentials.json on disk, sorted.
-
-    A profile counts as "logged in" if either:
-      - ~/.beacon/profiles/<name>/credentials.json exists, OR
-      - name == DEFAULT_PROFILE and the legacy ~/.beacon/credentials.json
-        exists (silent migration has not run yet but the user IS logged in)
-
-    Used by cmd_init / first-cloud-push to decide whether to ask the user
-    "which backend should this project use?". Single result = no prompt.
-    """
     out: list[str] = []
     profiles_root = _beacon_home() / "profiles"
     if profiles_root.exists():
@@ -321,18 +222,6 @@ def prompt_choose_profile(
     output_fn=print,
     default: Optional[str] = None,
 ) -> str:
-    """Interactively pick a profile from candidates.
-
-    Returns one of:
-      - candidates[0] if len(candidates) == 1
-      - DEFAULT_PROFILE if candidates is empty
-      - the user-selected name otherwise (validated against candidates)
-
-    Empty input picks `default` (or candidates[0] if default not given).
-    Numeric input picks by 1-based index. Invalid input falls back to default.
-
-    input_fn / output_fn are injectable for tests; default uses real stdin / print.
-    """
     if not candidates:
         return DEFAULT_PROFILE
     if len(candidates) == 1:

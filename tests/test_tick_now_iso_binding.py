@@ -1,29 +1,3 @@
-"""定期発火の ``now_iso`` が無条件に束縛され、Trek 側の再束縛が漏れないことを固定する。
-
-**守っている実障害 (ms-66、2026-07-25 に文脈ゼロの調査で発見)**: ``now_iso`` は
-以前 trek-quiesce の条件分岐の中だけで代入されていた。Python はこれで関数全体の
-ローカル変数にするので、その分岐が走らない tick (= 普段) では
-``_fire_due_scheduled(now_iso)`` が ``UnboundLocalError`` を上げ、それが bare
-``except`` に飲まれて、**ms-107 (804dfa16) 以降サーバ定期発火の Operation 発火経路が
-毎 tick 無音で死んでいた**。Trek の集約は影響を受けなかった (``trek_mod.utcnow_iso()``
-を直接呼ぶため)。症状: due で envelope 承認済みの server_tick Operation が一度も
-発火しない (``meta.last_fired_at`` が null のまま) のに、tick 自体は生きている。
-
-**ms-185 e-7065 で足した 2 つ目の固定**: 上の穴は「Trek の集約」と「ターゲットに
-依存しない定期発火」が 1 つの関数本体に同居していたことに由来する。同居している限り、
-Trek 側が ``now_iso`` を再束縛すると (``server/app.py`` の quiesce 分岐が実際に
-``now_iso = trek_mod.utcnow_iso()`` をやっている) その値が ``_fire_due_scheduled`` に
-漏れる — つまり quiesce が走った tick だけ、注入された時計ではなく実時計が渡る
-(ms-128 AC12 の意図が破れる)。e-7065 で ``_run_trek_tick`` を別関数に出して構造的に
-閉じたので、**その構造そのもの**を固定する: ``_fire_due_scheduled`` は
-``_run_system_tick`` から呼ばれ、``_run_trek_tick`` からは呼ばれない
-(``_run_trek_tick`` はその後 ms-185 e-7070 で削除された。下の e-7070 の注記も参照)。
-
-実行時テストでなく AST (構文木) テストなのは、この欠陥が DB の種類に依らない
-変数スコープの問題だから — 束縛が無条件で呼び出しより前にあることを見るのが、
-一番正確で一番安い。
-"""
-
 from __future__ import annotations
 
 import ast
@@ -31,9 +5,7 @@ import os
 
 APP = os.path.join(os.path.dirname(__file__), "..", "server", "app.py")
 
-# 定期発火の入口の本体 (= Trek 非依存の正本)。``_fire_due_scheduled`` を呼ぶ側。
 SYSTEM_TICK_FN = "_run_system_tick"
-# Trek の集約。``now_iso`` を再束縛するが、それがここから漏れてはいけない側。
 TREK_TICK_FN = "_run_trek_tick"
 
 
@@ -50,8 +22,6 @@ def _fn(name: str) -> ast.FunctionDef:
 
 
 def _toplevel_now_iso_lineno(fn: ast.AST):
-    """``now_iso = ...`` の代入のうち、**関数本体の直下** (= if/for/try に入れ子に
-    なっていない) のものの行番号。"""
     for stmt in fn.body:
         if isinstance(stmt, ast.Assign):
             for tgt in stmt.targets:
@@ -94,14 +64,8 @@ def test_now_iso_bound_unconditionally_before_fire_due_scheduled():
 
 
 def test_scheduled_fire_error_is_not_silently_swallowed():
-    """The bare except around _fire_due_scheduled must log the error (to stderr /
-    server logger), so this class of silent-death never hides again (ms-66)."""
     src = open(APP, encoding="utf-8").read()
-    # locate the except block guarding _fire_due_scheduled and assert it logs.
     assert "_fire_due_scheduled(now_iso)" in src
-    # the handler references the server logger with the op-exc, right after the
-    # call. Use rindex so a doc-comment mention of the call doesn't shadow the
-    # real call site (the actual `try: scheduled_fires = _fire_due_scheduled...`).
     idx = src.rindex("_fire_due_scheduled(now_iso)")
     window = src[idx: idx + 600]
     assert "_server_logger.error" in window, (
@@ -111,11 +75,6 @@ def test_scheduled_fire_error_is_not_silently_swallowed():
 
 
 def test_scheduled_firing_entrypoint_is_trek_neutral():
-    """ms-185 e-7065 — 定期発火の正本の入口が Trek 由来の名前でない。
-
-    Trek を畳む (ms-185) ときに、本番の自律 (Operation の発火 / 締切リマインド) を
-    一緒に落とさないための住所の固定。旧入口は転送として残るので、両方在ることを見る。
-    """
     src = open(APP, encoding="utf-8").read()
     assert '@app.post("/api/system/tick")' in src, (
         "Trek 非依存の定期発火の入口 POST /api/system/tick が無い。Trek を消すと "
@@ -129,12 +88,3 @@ def test_scheduled_firing_entrypoint_is_trek_neutral():
     )
 
 
-# ms-185 e-7070: 2 つのテストが ``_run_trek_tick`` を主題にしていたので落とした
-# (漏れない / 自前で束縛する)。その関数ごと消えたので、漏れる余地も無い。
-#
-# **残した 3 つがこのファイルの本体**であり、守っている実障害は消えていない:
-# ``now_iso`` は ``_fire_due_scheduled`` の呼び出しより前に**無条件で**束縛されて
-# いなければならない (= test_now_iso_bound_unconditionally_before_fire_due_scheduled)。
-# 条件分岐の中だけで代入すると、その分岐が走らない tick で UnboundLocalError に
-# なり、bare except に飲まれて Operation 発火が無音で死ぬ (ms-66 / 804dfa16)。
-# 漏れの原因だった同居は構造的に無くなったが、無条件束縛そのものは今も必要。

@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
-"""AX レビューの計器を守るピンが「壊したとき実際に赤くなるか」を測る反転ハーネス (ms-119)。
-
-緑のガードは信頼されるので、**偽の安全は無ガードより悪い**。独立レビューが実測した
-とおり、この計器 (原典 + harness) は長らく **何も固定されていなかった** —— 原則を
-1 つ丸ごと消しても、必須の出力キーを消しても、どのテストも赤くならなかった。
-``tests/test_ax_review_instrument_e7340.py`` でそれを固定したので、その固定自身が
-効いていることをここで測る。
-
-**初版のピンは 1 件 false-pass した。** 重さの語彙を定義表から 1 行消しても、同じ語が
-原典の別の節にも現れるため ``name in src`` が満たされ、緑のままだった。定義の在りかを
-構造で特定して集合比較する形に直してある —— その違いをこのハーネスが捕まえた。
-
-使い方: python3 scripts/invert-ax-instrument-pins.py
-終了コード: 全ケースで期待どおり赤くなれば 0、1 件でも「壊したのに緑」か SKIP なら 1
-(SKIP は緑と同じ害なので失敗として数える)。対象ファイルは毎ケース必ず元に戻す。
-"""
 from __future__ import annotations
 
 import pathlib, sys
 W = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih
+
+USAGE = "AX レビューの計器を守るピンが「壊したとき実際に赤くなるか」を測る反転ハーネス。"
 
 ORIGIN = W / "skills/ax-review/principles.md"
 HARNESS = W / "skills/ax-review/SKILL.md"
@@ -102,4 +88,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, W))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, W))

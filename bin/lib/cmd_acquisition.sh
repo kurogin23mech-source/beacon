@@ -1,16 +1,5 @@
-# shellcheck shell=bash
-# beacon CLI — acquisition family (12 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag _guard_positional _require_audit_reason
 # requires-var: COMMANDS_PY BEACON_ACK_SENTINEL
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_acquisition_add() {
     ensure_project
@@ -50,9 +39,6 @@ cmd_acquisition_status() {
     local acq_id="" status="" reason="" acknowledge="" audit_given=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            # ms-166 e-6893: done は終端遷移なので監査エントリが要る (非終端の
-            # 前進 todo / in_progress では不要)。旗が無いと done に倒せないので
-            # 両フロントに足す。
             --reason) reason="${2:-}"; audit_given=1; shift 2 ;;
             --acknowledge) acknowledge="1"; audit_given=1; shift ;;
             -?*) _guard_positional "$1" "Usage: beacon acquisition status <acq-id> <todo|in_progress|done> [(--reason <text> | --acknowledge)  ※done のときのみ]" ;;
@@ -69,18 +55,12 @@ cmd_acquisition_status() {
         python3 "$COMMANDS_PY" acquisition_status
 }
 
-# ms-166 e-6893: `beacon acquisition start|done` は bin/beacon の 1 行 inline で
-# 直接 python を呼んでいたため、旗を一切解釈せず `--reason` を黙って捨てていた
-# (= 終端に倒す動詞が監査エントリを受け取れない)。意図動詞を旗の解釈ごと
-# cmd_acquisition_status に寄せる。status は呼び出し側が固定する。
 cmd_acquisition_status_intent() {
     local fixed="${1:-}"; shift || true
     cmd_acquisition_status "$@" "$fixed"
 }
 
 cmd_acquisition_attach_list() {
-    # ms-132 e-4501 — 施策(acq-)にアタックリスト(ms-131 table-doc)を紐づけ作成。
-    # 列は正準スキーマ(対象顧客=acc参照 / 打診フェーズ / 最終接触日 / メモ)。
     ensure_project
     local acq_id="" title="" phases="" json=""
     while [[ $# -gt 0 ]]; do
@@ -102,7 +82,6 @@ cmd_acquisition_attach_list() {
 }
 
 cmd_acquisition_lists() {
-    # ms-132 e-4501 — 施策配下のアタックリスト一覧 (read-only)。
     ensure_project
     local acq_id="" json=""
     while [[ $# -gt 0 ]]; do
@@ -121,7 +100,6 @@ cmd_acquisition_lists() {
 }
 
 cmd_acquisition_attack_list_fill() {
-    # ms-132 e-4503 — 条件一致の未接触 Account をアタックリストへ一括行追記 (dedup + dry-run)。
     ensure_project
     local doc_id="" phase="" assignee="" name="" limit="" dry="" json=""
     while [[ $# -gt 0 ]]; do
@@ -147,8 +125,6 @@ cmd_acquisition_attack_list_fill() {
 }
 
 cmd_acquisition_attack_list_send() {
-    # ms-132 e-4504 — 一括連絡の計画(dry-run 既定) / 人間の1confirm=承認(--confirm)。
-    # 承認境界 方針4: confirm 前は 1 通も送信/記録されない。承認は bus-refused で人間限定。
     ensure_project
     local doc_id="" subject="" message="" msgfile="" fromphase="" limit="" confirm="" json=""
     while [[ $# -gt 0 ]]; do
@@ -182,8 +158,6 @@ cmd_acquisition_attack_list_send() {
 }
 
 cmd_acquisition_attack_list_send_record() {
-    # ms-132 e-4504 — 承認済バッチ内の1送信を記録(証跡+行 未接触→連絡済)。authorized 必須。
-    # --message/--message-file は送信した文面で、承認時の文面と digest 照合する。
     ensure_project
     local doc_id="" acc_id="" msgid="" url="" subject="" message="" msgfile="" json=""
     while [[ $# -gt 0 ]]; do
@@ -214,7 +188,6 @@ cmd_acquisition_attack_list_send_record() {
 }
 
 cmd_acquisition_attack_list_awaiting_reply() {
-    # ms-132 e-4505 — 返信待ち(連絡済)の宛先一覧 (reply-watch の worklist、read-only)。
     ensure_project
     local doc_id="" json=""
     while [[ $# -gt 0 ]]; do
@@ -233,7 +206,6 @@ cmd_acquisition_attack_list_awaiting_reply() {
 }
 
 cmd_acquisition_attack_list_reply_record() {
-    # ms-132 e-4505 — 検知した返信を記録(inbound証跡 + 行 連絡済→返信あり + 通知)。検知のみ。
     ensure_project
     local doc_id="" acc_id="" msgid="" url="" summary="" json=""
     while [[ $# -gt 0 ]]; do
@@ -256,9 +228,6 @@ cmd_acquisition_attack_list_reply_record() {
 }
 
 cmd_acquisition_delete() {
-    # ms-132 e-4507 — 打ち切り (soft-cancel)。status でなく削除で中止を表す。
-    # account/opportunity delete と同じ監査ゲート: --reason か --acknowledge を要求
-    # (destructive verb はどれも同じ形で reason を強制する — AX 原則1 の一貫性)。
     ensure_project
     local acq_id="" reason="" acknowledge=""
     while [[ $# -gt 0 ]]; do
@@ -273,18 +242,12 @@ cmd_acquisition_delete() {
         echo "Usage: beacon acquisition delete <acq-id> (--reason <text> | --acknowledge)"
         exit 1
     fi
-    # ms-166 e-6893/e-6895: 旧実装はここで bash が「理由が空なら sentinel」と
-    # 代替していた (= sentinel 値が bash と python に 2 つ在り、--reason と
-    # --acknowledge を両方渡したとき bash だけが黙って理由を優先していた)。
-    # 判断は python の 1 箇所 (terminal_gate.require_audit) に寄せ、bash は
-    # 両方の合図を転送するだけにする。
     BEACON_ACQ_ID="$acq_id" BEACON_REASON="$reason" \
         BEACON_ACKNOWLEDGE="$acknowledge" \
         python3 "$COMMANDS_PY" acquisition_delete
 }
 
 cmd_acquisition_attack_list_promote() {
-    # ms-132 e-4506 — 返信あり/アポの行を商談へ引き上げ + Account phase 未接触→リード連動。
     ensure_project
     local doc_id="" acc_id="" title="" json=""
     while [[ $# -gt 0 ]]; do

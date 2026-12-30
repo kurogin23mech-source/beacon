@@ -10,9 +10,6 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <style>
-/* ================================================================
-   BEACON — Terminal Noir Milestones v3
-   ================================================================ */
 
 :root {
   --bg-void: #0a0a0c;
@@ -57,7 +54,6 @@ body {
   overflow-x: hidden;
 }
 
-/* Scanline overlay */
 body::after {
   content: '';
   position: fixed;
@@ -73,15 +69,11 @@ body::after {
   z-index: 9999;
 }
 
-/* ---- Layout ---- */
-
 .container {
   max-width: 960px;
   margin: 0 auto;
   padding: 0 24px;
 }
-
-/* ---- Header ---- */
 
 .header {
   padding: 40px 0 32px;
@@ -122,8 +114,6 @@ body::after {
   text-transform: uppercase;
 }
 
-/* e-587: project version badge in the header. Shown only when the project
-   has at least one push record with a semver. Format: "v0.4.0  +N" */
 .version-badge {
   display: inline-flex;
   align-items: center;
@@ -171,8 +161,6 @@ body::after {
   50% { opacity: 0.4; }
 }
 
-/* ---- Search (inline in milestones header) ---- */
-
 .ms-search-inline {
   flex: 1;
   min-width: 0;
@@ -209,11 +197,9 @@ body::after {
 .search-result-date { font-size: 0.65rem; color: var(--text-dim); text-align: right; }
 .search-empty { padding: 16px 0; color: var(--text-dim); font-size: 0.8rem; text-align: center; }
 
-/* ---- Releases subtabs ---- */
 .releases-subtabs { display: flex; gap: 0; margin-bottom: 14px; border-bottom: 1px solid var(--border-subtle); }
 .releases-subtab-btn { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 16px; font-size: 0.78rem; font-family: var(--font-mono); color: var(--text-dim); cursor: pointer; margin-bottom: -1px; }
 .releases-subtab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
-/* Push cards */
 .push-card { padding: 10px 0 6px 10px; border-bottom: 1px solid var(--border-subtle); border-left: 3px solid #2a5080; }
 .push-card:last-child { border-bottom: none; }
 .push-card-header { display: flex; align-items: center; gap: 8px; cursor: pointer; flex-wrap: wrap; }
@@ -230,8 +216,6 @@ body::after {
 .push-commit-row { display: flex; align-items: baseline; gap: 8px; font-size: 0.72rem; }
 .push-commit-hash { font-family: var(--font-mono); font-size: 0.68rem; color: var(--text-dim); }
 .push-commit-msg { color: var(--text-secondary); }
-
-/* ---- Releases / Deploy Timeline ---- */
 
 .release-group-header { display: flex; align-items: center; gap: 10px; padding: 10px 0 8px; border-bottom: 1px solid var(--accent-dim); margin-bottom: 2px; font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent); }
 .release-group-semver { background: var(--accent-glow); padding: 1px 6px; border-radius: 3px; font-size: 0.72rem; }
@@ -280,7 +264,6 @@ body::after {
 .release-ms-badge-patch { font-family: var(--font-mono); font-size: 0.65rem; padding: 1px 6px; border: 1px solid #9a7000; border-radius: 2px; color: #c89000; background: rgba(180,120,0,0.07); }
 .deploy-minor-group { margin-left: 20px; padding-left: 12px; border-left: 2px solid var(--border-subtle); }
 
-/* Deploy expanded detail */
 .deploy-detail { margin: 8px 0 4px 18px; display: flex; flex-direction: column; gap: 6px; }
 .deploy-ms-block { border-radius: 3px; overflow: hidden; }
 .deploy-ms-block-header { display: flex; align-items: center; gap: 8px; padding: 5px 10px; flex-wrap: wrap; }
@@ -299,8 +282,6 @@ body::after {
 .deploy-commit-eid { font-family: var(--font-mono); font-size: 0.65rem; color: var(--text-dim); min-width: 36px; }
 .deploy-commit-desc { flex: 1; min-width: 120px; color: var(--text-secondary); font-size: 0.72rem; }
 .deploy-commit-hash { font-family: var(--font-mono); font-size: 0.62rem; color: var(--text-dim); background: var(--bg-raised); padding: 0 4px; border-radius: 2px; }
-
-/* ---- Hamburger Menu ---- */
 
 .hamburger-btn {
   background: none;
@@ -445,9 +426,6 @@ body::after {
   word-break: break-all;
 }
 
-/* ---- Header chrome (mock parity v3): Settings button + Avatar + account
-   menu) ---- */
-
 .header-spacer { flex: 1; }
 
 .header-settings-btn {
@@ -484,9 +462,6 @@ body::after {
 }
 .header-avatar:hover { filter: brightness(1.1); }
 
-/* Backdrop covers the page while the dropdown is open — closes the menu
-   on click (= modal-style dismiss), and lifts the menu's z-index above
-   project content (the Objective block was painting over the popup). */
 .account-menu-backdrop {
   position: fixed;
   inset: 0;
@@ -524,8 +499,6 @@ body::after {
   word-break: break-all;
   font-size: 0.78rem;
 }
-/* ---- Profile modal section (ms-82 e-1972) ----
-   Avatar-opened Profile editor consolidating display_name + email + Sign out. */
 .account-menu-profile-row {
   padding: 8px 14px 10px;
   border-bottom: 1px solid var(--border-subtle);
@@ -584,8 +557,6 @@ body::after {
 .account-menu-item:hover { background: var(--bg-hover); }
 .account-menu-item.danger { color: var(--danger, #ef4444); }
 
-/* Sidebar mock-parity additions: online-agent rows mirror the mock's
-   ONLINE AGENTS section. */
 .sidebar-agent-row {
   display: flex;
   align-items: flex-start;
@@ -614,8 +585,6 @@ body::after {
   color: var(--text-dim);
   font-size: 0.6rem;
 }
-
-/* ---- Settings overlay (mock parity v3): two-tab full-page panel ---- */
 
 .settings-overlay {
   position: fixed;
@@ -788,8 +757,6 @@ body::after {
   justify-content: flex-end;
 }
 
-/* ---- Project Info Block ---- */
-
 .project-info {
   padding: 16px 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -825,8 +792,6 @@ body::after {
   font-weight: 500;
 }
 
-/* ---- Summary Block ---- */
-
 .summary-block {
   padding: 20px 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -845,8 +810,6 @@ body::after {
   font-size: 0.9rem;
   line-height: 1.7;
 }
-
-/* ---- Filter Bar ---- */
 
 .filter-bar {
   display: flex;
@@ -867,7 +830,6 @@ body::after {
   transition: border-color 0.2s, color 0.2s, background 0.2s, opacity 0.2s;
 }
 
-/* Active (visible) state — colored per status */
 .filter-btn.on {
   border-color: var(--accent-dim);
   color: var(--accent);
@@ -881,7 +843,6 @@ body::after {
 .filter-btn.on.f-waiting { color: var(--waiting); border-color: rgba(249,115,22,0.4); background: rgba(249,115,22,0.08); }
 .filter-btn.on.f-cancelled { color: var(--cancelled); border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.08); }
 
-/* Off (hidden) state */
 .filter-btn.off {
   color: var(--text-dim);
   opacity: 0.4;
@@ -903,8 +864,6 @@ body::after {
   border-color: var(--border);
 }
 
-/* ---- Sort Toggle ---- */
-
 .sort-toggle {
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -922,8 +881,6 @@ body::after {
   border-color: var(--border);
   color: var(--text-secondary);
 }
-
-/* ---- Milestone List ---- */
 
 .milestones {
   padding: 24px 0;
@@ -947,8 +904,6 @@ body::after {
   font-size: 0.8rem;
   color: var(--text-dim);
 }
-
-/* ---- Milestone Card ---- */
 
 .ms-card {
   border: 1px solid var(--border-subtle);
@@ -1100,24 +1055,12 @@ body::after {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Milestone Expanded ---- */
-
 .ms-body {
   max-height: 0;
   overflow: hidden;
   transition: max-height 0.3s ease;
 }
 
-/* ms-43 / e-2304: drop the 8000px max-height clamp on the expanded body.
- * Previously `max-height: 8000px` + inherited `overflow: hidden` silently
- * truncated MS cards that grew taller than 8000px (= ms-43 with 160 entries
- * easily exceeded the cap; bottom rows were in the DOM but unreachable).
- * Using `max-height: none` lets the body grow to fit all entries and lets
- * the outer page scroll handle navigation. The collapse animation still
- * runs on close (max-height transitions from a computed pixel value down
- * to 0). Open transition is instant — acceptable trade-off for guaranteed
- * full visibility of all entries. Same rule lives in desktop/dist/index.html
- * (separate update path via e-2253 pattern). */
 .ms-card.expanded .ms-body {
   max-height: none;
   overflow: visible;
@@ -1164,8 +1107,6 @@ body::after {
   font-size: 0.85rem;
   font-style: italic;
 }
-
-/* ---- Entry Row ---- */
 
 .entry {
   display: grid;
@@ -1225,7 +1166,6 @@ body::after {
   border: 1px solid rgba(167, 139, 250, 0.18);
 }
 
-/* Operation status badge in header */
 .op-status-badge {
   font-size: 10px;
   font-weight: 600;
@@ -1314,7 +1254,6 @@ body::after {
 .entry-pr-rationale-block .entry-pr-decision-label { color: #a3e635; }
 .entry-pr-rationale-block { border-left-color: rgba(163,230,53,0.4); }
 
-/* Priority badge */
 .priority-badge {
   display: inline-block;
   font-size: 10px;
@@ -1332,7 +1271,6 @@ body::after {
 .priority-low     { background: rgba(148,163,184,0.2); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
 .priority-lowest  { background: rgba(100,116,139,0.15); color: #64748b; border: 1px solid rgba(100,116,139,0.2); }
 
-/* ms-162 — task 締切バッジ (task 行に出す。超過は赤で強調) */
 .entry-deadline {
   display: inline-block;
   font-size: 10px;
@@ -1350,7 +1288,6 @@ body::after {
   font-weight: 600;
 }
 
-/* ms-162 — target 詳細のサブタブ (work-item / evidence / decision) */
 .tgt-detail-tabs {
   display: flex;
   gap: 4px;
@@ -1394,10 +1331,6 @@ body::after {
   padding: 10px 4px;
 }
 
-/* e-976: reason auto-link + missing-reason marker styling.
- * Goal: stay subtle in the entry row (no layout jolt) and slightly more
- * legible inside the modal where the reason text actually shows.
- */
 .entry-reason-missing {
   display: inline-block;
   font-size: 10px;
@@ -1427,7 +1360,6 @@ body::after {
   cursor: pointer;
 }
 
-/* Member badges on milestone cards (ms-43 e-767). */
 .member-badge {
   display: inline-block;
   font-size: 10px;
@@ -1443,7 +1375,6 @@ body::after {
 .member-badge .mb-label { color: #64748b; margin-right: 4px; text-transform: uppercase; font-size: 9px; }
 .member-badge.is-self { color: var(--accent); background: var(--accent-glow); border-color: var(--accent-dim); }
 
-/* Entry info blocks (motivation / acceptance_criteria / behavior) */
 .entry-info-block {
   margin-top: 6px;
   padding: 5px 10px;
@@ -1466,7 +1397,6 @@ body::after {
 .entry-info-ac    { border-left-color: rgba(163,230,53,0.4); }
 .entry-info-behavior { border-left-color: rgba(192,132,252,0.4); }
 
-/* MS objective / acceptance_criteria */
 .ms-objective {
   font-size: 12px;
   color: #94a3b8;
@@ -1489,7 +1419,6 @@ body::after {
   margin-bottom: 2px;
 }
 
-/* ms-162 e-5833 — decision-log panel (ms-154 decision-arm stream) */
 .dec-log {
   margin-top: 10px;
   padding-top: 8px;
@@ -1514,14 +1443,12 @@ body::after {
   font-size: 10px;
   text-align: center;
 }
-/* ms-162 e-5956 — decision stream lazy-load placeholder (AX advisory b) */
 .dec-log-loading {
   font-size: 11px;
   color: var(--text-dim);
   font-style: italic;
   padding: 2px 0;
 }
-/* ms-162 e-5837 — deliverable (produced-value) panel */
 .dlv-panel {
   margin: 12px 0;
   padding: 12px 14px;
@@ -1589,7 +1516,6 @@ body::after {
 .dlv-doc-title { font-size: 12px; color: var(--text); }
 .dlv-doc-len { color: var(--text-dim); font-size: 10px; }
 .dlv-unresolved { font-size: 12px; color: #f59e0b; padding-left: 8px; }
-/* PR#727 AX advisory: unresolved 行を左枠でも視覚区別する (旧: class 付与済だが CSS 未定義の dead class) */
 .dlv-item-unresolved { border-left: 2px solid #f59e0b; padding-left: 8px; }
 .dec-event {
   padding: 6px 8px;
@@ -1619,7 +1545,6 @@ body::after {
   background: rgba(148,163,184,0.15);
   color: #94a3b8;
 }
-/* autonomous-AI = 人間未確認の単独判断 = 最も監査価値が高い。目立たせる。 */
 .dec-by-autonomous-AI {
   background: rgba(251,191,36,0.16);
   color: #fbbf24;
@@ -1655,7 +1580,6 @@ body::after {
   font-size: 10px;
 }
 
-/* ms-162 e-5834 — generic targets[] cross-class overview (read-only) */
 .targets-section { margin-top: 4px; }
 .tgt-synth-note {
   font-size: 11px;
@@ -1700,7 +1624,6 @@ body::after {
 .tgt-bar { height: 5px; background: var(--border-subtle); border-radius: 3px; overflow: hidden; }
 .tgt-bar-fill { height: 100%; background: var(--accent); border-radius: 3px; }
 
-/* ms-162 e-5835 — root target 合成の header (objective + summary + arms rollup) */
 .root-header {
   margin-bottom: 12px;
   padding: 12px 14px;
@@ -1749,7 +1672,6 @@ body::after {
   margin-bottom: 2px;
 }
 
-/* Entry detail button */
 .entry-info-btn {
   display: inline-flex;
   align-items: center;
@@ -1770,16 +1692,11 @@ body::after {
 }
 .entry-info-btn:hover { color: var(--text-secondary); border-color: var(--text-dim); }
 
-/* Entry detail modal */
 .entry-modal-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0,0,0,0.72);
   z-index: 10000;
-  /* デフォルトは非表示。JS (renderEntryModal) が open 時に inline style.display='flex' をセット。
-     以前は display:flex デフォルト + HTML 側 inline style="display:none" で隠していたが、
-     Tauri WebKit で inline style が効かないケースが発生 (Web は OK)。CSS デフォルトを none に
-     することで origin に依らず確実に閉じた状態で起動する (ms-46 e-740 follow-up)。 */
   display: none;
   align-items: center;
   justify-content: center;
@@ -1896,7 +1813,6 @@ body::after {
   text-decoration-color: var(--border);
 }
 
-/* Commits are historical records, not to-dos — no strikethrough */
 .entry.entry-type-commit.done .entry-desc {
   text-decoration: none;
 }
@@ -1916,9 +1832,6 @@ body::after {
 .entry-status-text.approved { color: #a3e635; }
 .entry-status-text.cancelled { color: var(--text-dim); }
 
-/* ms-162 e-5836 — cancelled work-item は取消線 + 「取消」タグ + 淡色で行に状態を出す
-   (営業側 .comm-row.cancelled と同じ L2 型)。取消線は説明文 (.entry-desc-text) だけ
-   に掛け、タグ・バッジには掛けない。 */
 .entry.cancelled { opacity: 0.75; }
 .entry.cancelled .entry-desc-text {
   color: var(--text-dim);
@@ -1934,8 +1847,6 @@ body::after {
   padding: 0 4px;
   margin-left: 6px;
 }
-/* ms-162 e-5836 — 基本 evidence: この work-item を閉じた commit のバッジ。
-   done 行の取消線が横切らないよう inline-block で装飾コンテキストを分ける。 */
 .entry-evidence {
   display: inline-block;
   font-size: 0.62rem;
@@ -1957,8 +1868,6 @@ body::after {
   color: var(--accent-dim);
   margin-left: 4px;
 }
-
-/* ---- Entry Toggle (collapsible children) ---- */
 
 .entry-toggle {
   cursor: pointer;
@@ -1992,8 +1901,6 @@ body::after {
   font-weight: 500;
 }
 
-/* ---- Entry Detail ---- */
-
 .entry-detail {
   grid-column: 3 / -1;
   font-size: 0.8rem;
@@ -2004,8 +1911,6 @@ body::after {
   padding-left: 10px;
   margin-top: 2px;
 }
-
-/* ---- Nested entries (under task) ---- */
 
 .entry-children {
   grid-column: 1 / -1;
@@ -2020,8 +1925,6 @@ body::after {
   border-bottom-color: transparent;
   padding: 3px 0;
 }
-
-/* ---- Tabs (Milestones / Reviews) ---- */
 
 .tab-bar {
   display: flex;
@@ -2049,8 +1952,6 @@ body::after {
   color: var(--text-primary);
   border-bottom-color: var(--accent);
 }
-
-/* ---- Retro Viewer ---- */
 
 .retro-section {
   padding: 24px 0;
@@ -2161,8 +2062,6 @@ body::after {
   font-size: 0.85rem;
 }
 
-/* ---- Footer ---- */
-
 .footer {
   padding: 24px 0 40px;
   border-top: 1px solid var(--border-subtle);
@@ -2191,8 +2090,6 @@ body::after {
   color: var(--text-dim);
   flex-shrink: 0;
 }
-
-/* ---- Loading State ---- */
 
 .loading {
   display: flex;
@@ -2233,8 +2130,6 @@ body::after {
   text-transform: uppercase;
 }
 
-/* ---- Error State ---- */
-
 .error-state {
   text-align: center;
   padding: 80px 0;
@@ -2247,8 +2142,6 @@ body::after {
   margin-bottom: 12px;
   color: var(--cancelled);
 }
-
-/* ---- Fade-in animations ---- */
 
 .fade-in {
   animation: fade-in 0.4s ease both;
@@ -2263,8 +2156,6 @@ body::after {
 .stagger-2 { animation-delay: 0.1s; }
 .stagger-3 { animation-delay: 0.15s; }
 .stagger-4 { animation-delay: 0.2s; }
-
-/* ---- Project selector ---- */
 
 .project-selector {
   display: flex;
@@ -2306,8 +2197,6 @@ body::after {
   color: var(--text-dim);
   margin-top: 2px;
 }
-
-/* ---- Login Screen ---- */
 
 .login-screen {
   display: flex;
@@ -2418,7 +2307,6 @@ body::after {
   text-decoration: underline;
 }
 
-/* Setup prompt disclosure (empty-state) — copy/paste install prompt block */
 .setup-prompt-block {
   width: 100%;
   max-width: 480px;
@@ -2511,19 +2399,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
   text-align: center;
 }
 
-/* ms-185 e-7325: ここに Trek detail 画面の CSS が在った (約 790 行)。画面本体
-   (openTrek / render 系 / dispatcher) ごと落としたので一緒に落としている。
-
-   e-7325 の時点では、ここに在った `.beacon-toast` を「Trek と一緒に生まれたが
-   clipboard コピーの通知として使われ続けているので残す」と書いて残していた。
-   **その記述は誤りだった** (PR #839 の独立保守性レビュー, medium)。唯一の
-   呼び出し元は削除した `copy-trek-sid` の handler で、残したのは呼び出し元ゼロの
-   死んだ配線だった。CSS / 関数 / DOM 生成をまとめて落としてある。再び通知が要る
-   なら、その時の呼び出し元と一緒に足すこと。 */
-
-/* ---- Tooltip card (ms-82 e-1970) ----
-   Use `.beacon-tooltip` + `data-tooltip="..."` on any inline element to show
-   a hover card. Replaces verbose paragraphs in Settings (ms-82 e-1974). */
 .beacon-tooltip {
   position: relative;
   display: inline-flex;
@@ -2617,19 +2492,15 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
   color: var(--text-primary);
 }
 
-/* --- ms-106 e-3394: 営業 商談ボード (read-only, profession=sales) --- */
-/* view toggle (リスト | カンバン) */
 .opp-view-toggle { display:inline-flex; margin:2px 0 14px; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
 .opp-view-toggle button { background:var(--bg-surface); color:var(--text-dim); border:none; padding:5px 14px; font-family:var(--font-mono); font-size:12px; cursor:pointer; }
 .opp-view-toggle button.active { background:var(--bg-hover); color:var(--accent); }
-/* shared transition-date badge */
 .opp-badge { font-size:11px; padding:2px 6px; border-radius:3px; border:1px solid var(--border); color:var(--text-dim); white-space:nowrap; }
 .opp-badge.td-overdue { color:var(--cancelled); border-color:var(--cancelled); }
 .opp-badge.td-due { color:var(--warning); border-color:var(--warning); }
 .opp-badge.td-sched { color:var(--info); }
 .opp-badge.td-unset { color:var(--warning); border-style:dashed; }
 .opp-acts { font-size:11px; color:var(--text-dim); }
-/* --- kanban (horizontal, scroll) --- */
 .kb-cols { display:flex; gap:12px; overflow-x:auto; padding-bottom:10px; }
 .kb-col { flex:0 0 250px; min-width:250px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px; padding:10px; }
 .kb-col.terminal { opacity:.6; }
@@ -2643,7 +2514,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .kb-card:hover { border-color:var(--text-dim); }
 .kb-card-title { color:var(--text-primary); font-size:13px; margin-bottom:6px; line-height:1.3; }
 .kb-card-meta { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-/* --- list view (mirror ms-card) --- */
 .opp-list { display:flex; flex-direction:column; gap:8px; }
 .opp-lcard { background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px; overflow:hidden; }
 .opp-lcard.expanded { border-color:var(--border); }
@@ -2661,30 +2531,25 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .act-desc.done { color:var(--text-dim); text-decoration:line-through; }
 .act-due { font-size:11px; color:var(--text-dim); }
 .act-empty { color:var(--text-dim); font-size:12px; padding:6px 0; }
-/* e-3587: 取消済 (cancelled) の証跡・活動は取消線 + 小さな「取消」タグで区別する。 */
 .comm-row.cancelled .comm-summary { color:var(--text-dim); text-decoration:line-through; }
 .comm-row.cancelled { opacity:0.75; }
 .act-cancelled-tag, .comm-cancelled-tag {
   font-size:10px; color:var(--cancelled); border:1px solid rgba(239,68,68,0.4);
   border-radius:3px; padding:0 4px; margin-left:4px; white-space:nowrap;
 }
-/* --- account list + modal --- */
 .acc-list { display:flex; flex-direction:column; gap:8px; }
 .acc-lcard { background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px; overflow:hidden; }
 .acc-lcard.expanded { border-color:var(--border); }
 .acc-card { display:flex; align-items:center; gap:10px; padding:11px 13px; cursor:pointer; }
 .acc-card:hover { background:var(--bg-hover); }
 .acc-body { padding:4px 13px 12px; border-top:1px solid var(--border-subtle); }
-/* 明確に押せる見た目 (accent 縁 + hover 塗り、phase タグと差別化) */
 .acc-detail-btn { margin-left:auto; background:transparent; color:var(--accent); border:1px solid var(--accent-dim); border-radius:5px; padding:4px 12px; font-family:var(--font-mono); font-size:11px; cursor:pointer; }
 .acc-detail-btn:hover { background:var(--accent-glow); }
 .acc-name { color:var(--text-primary); font-size:14px; flex:1; }
-.acc-phase { font-size:11px; color:var(--text-dim); background:var(--bg-raised); border-radius:10px; padding:2px 9px; }  /* 受動ラベル (押せない見た目) */
+.acc-phase { font-size:11px; color:var(--text-dim); background:var(--bg-raised); border-radius:10px; padding:2px 9px; }
 .acc-sub { font-size:11px; color:var(--text-dim); }
 .sales-modal-bg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; z-index:400; animation:fade-overlay .15s ease; }
 .sales-modal { background:var(--bg-surface); border:1px solid var(--border); border-radius:8px; width:min(520px,92vw); max-height:85vh; overflow:auto; padding:20px 22px; }
-/* e-4381: 商談(opportunity)モーダルは面談まとめ・要約など横幅を要する内容が入る。
-   520px だと折り返しが増えて縦長・読みづらくなるため、専用に広げる (entry-modal-wide と同型)。 */
 .sales-modal.sales-modal-wide { width:min(880px,94vw); }
 .sm-head { display:flex; align-items:baseline; gap:10px; margin-bottom:4px; }
 .sm-name { font-size:17px; color:var(--accent); font-weight:600; }
@@ -2698,7 +2563,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .sm-close:hover { color:var(--text-primary); }
 .sales-empty { color:var(--text-dim); padding:20px; text-align:center; }
 .sales-empty code { color:var(--text-secondary); background:var(--bg-raised); padding:1px 5px; border-radius:3px; }
-/* --- ms-132 e-4562: read-only Acquisition (施策) view --- */
 .acq-card { border:1px solid var(--border); border-radius:6px; padding:12px 14px; margin:8px 0; background:var(--bg-raised); }
 .acq-head { display:flex; align-items:center; gap:8px; }
 .acq-id { color:var(--text-dim); font-size:11px; font-family:monospace; }
@@ -2725,21 +2589,17 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .acq-phase-seg.p2,.acq-phase-chip.p2 b { color:var(--done); } .acq-phase-seg.p2 { background:var(--done); }
 .acq-phase-seg.p3 { background:var(--text-secondary); } .acq-phase-seg.p4 { background:var(--text-dim); } .acq-phase-seg.p5 { background:var(--border); }
 .acq-list-table { margin-top:8px; }
-/* --- ms-106 fb1: phase color-coding (target-class generic: 準備/active/決着) --- */
 .pp { border:1px solid currentColor; border-radius:4px; padding:2px 7px; font-size:11px; white-space:nowrap; }
-.pp-prep     { color:var(--todo); }         /* 準備 (funnel entry) = todo */
-.pp-active   { color:var(--in-progress); }  /* 進行中 (それ以降) = active */
-.pp-won      { color:var(--done); }         /* 成約 = done */
-.pp-lost     { color:var(--observing); }    /* 失注 = observing */
-.pp-abandoned{ color:var(--cancelled); }    /* 不成立 = cancelled */
-/* --- ms-106 fb1: account name chip on opp card --- */
+.pp-prep     { color:var(--todo); }
+.pp-active   { color:var(--in-progress); }
+.pp-won      { color:var(--done); }
+.pp-lost     { color:var(--observing); }
+.pp-abandoned{ color:var(--cancelled); }
 .opp-acct { font-size:11px; color:var(--info); }
 .opp-acct::before { content:"🏢 "; }
-/* --- ms-106 fb2: 期日超過 (overdue activity) の赤ハイライト --- */
 .opp-acts.overdue { color:var(--cancelled); }
 .act-due.overdue { color:var(--cancelled); font-weight:600; }
 .act-dot.overdue { background:var(--cancelled); }
-/* --- ms-106 fb3: 担当ユーザー — owner chip + assignee 絞り込み --- */
 .opp-owner { font-size:11px; color:var(--text-secondary); }
 .opp-owner::before { content:"👤 "; }
 .assignee-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:10px 0 0; }
@@ -2747,9 +2607,7 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .assignee-chip { font-family:var(--font-mono); font-size:0.75rem; padding:4px 12px; border:1px solid var(--border-subtle); border-radius:14px; background:transparent; color:var(--text-dim); cursor:pointer; }
 .assignee-chip:hover { color:var(--text-secondary); }
 .assignee-chip.active { color:var(--accent); border-color:var(--accent-dim); background:var(--accent-glow); }
-/* --- ms-106 fb3: Nurturing (継続関係の業務) — 見た目は activity と同じ --- */
 .sm-nurturing { margin-top:4px; }
-/* --- ms-107 e-3432: Communication (証跡・事後記録型 = 営業の Commit) --- */
 .comm-row { display:flex; align-items:baseline; gap:9px; padding:5px 0; border-bottom:1px solid var(--border-subtle); font-size:12px; }
 .comm-row:last-child { border-bottom:none; }
 .comm-dir { flex:0 0 14px; text-align:center; font-weight:700; }
@@ -2765,7 +2623,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .comm-ball.self { color:var(--accent); background:var(--accent-glow); }
 .comm-ball.counterpart { color:var(--text-secondary); background:var(--bg-raised); }
 .comm-link { margin-left:8px; font-size:10px; color:var(--text-dim); white-space:nowrap; }
-/* --- e-3540/e-3541: activity/comm の型バッジ・ID・comm を活動配下にネスト --- */
 .work-item { padding:1px 0; }
 .comm-nested { margin-left:22px; padding-left:10px; border-left:2px solid var(--border-subtle); }
 .ent-type { flex:0 0 auto; font-size:9px; letter-spacing:.03em; padding:1px 6px; border-radius:9px; font-weight:600; white-space:nowrap; }
@@ -2773,15 +2630,13 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .ent-type.comm { color:var(--accent); background:var(--accent-glow); }
 .ent-id { flex:0 0 auto; font-size:10px; font-family:var(--font-mono, monospace); color:var(--text-dim); user-select:all; cursor:text; }
 .acts-sub { margin-left:8px; font-size:10px; color:var(--text-dim); font-weight:400; }
-/* --- e-3544: Communication 行の詳細トグル + 詳細パネル --- */
 .comm-detail-btn { flex:0 0 auto; font-size:10px; color:var(--text-dim); background:none; border:1px solid var(--border-subtle); border-radius:9px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
 .comm-detail-btn:hover { color:var(--text-primary); border-color:var(--border); }
 .comm-detail { margin:2px 0 8px 24px; padding:8px 10px; background:var(--bg-raised); border-radius:8px; border:1px solid var(--border-subtle); }
 .cd-row { display:flex; gap:10px; padding:2px 0; font-size:12px; }
 .cd-key { flex:0 0 84px; color:var(--text-dim); }
-.cd-val { flex:1; color:var(--text-primary); overflow-wrap:anywhere; }  /* e-4381: break-all は単語途中でも切って読みづらい。長トークン(URL等)だけ折る overflow-wrap:anywhere に。 */
+.cd-val { flex:1; color:var(--text-primary); overflow-wrap:anywhere; }
 .cd-body { font-size:12px; color:var(--text-primary); white-space:pre-wrap; margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--border-subtle); }
-/* --- e-3547: 面談 (Meeting) 行 --- */
 .mtg-row { display:flex; align-items:baseline; gap:9px; padding:5px 0; border-bottom:1px solid var(--border-subtle); font-size:12px; }
 .mtg-row:last-child { border-bottom:none; }
 .ent-type.mtg { color:#c084fc; background:rgba(192,132,252,0.13); }
@@ -2789,7 +2644,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .mtg-status.sched { color:var(--accent); background:var(--accent-glow); }
 .mtg-status.ended { color:var(--text-secondary); background:var(--bg-raised); }
 .mtg-status.cancd { color:var(--text-dim); background:var(--bg-raised); text-decoration:line-through; }
-/* ms-174: 契約 (Contract) — 締結の有無を activity と区別して見せる。 */
 .ent-type.ctr { color:#fbbf24; background:rgba(251,191,36,0.13); }
 .ctr-row { display:flex; align-items:baseline; gap:9px; padding:5px 0; border-bottom:1px solid var(--border-subtle); font-size:12px; }
 .ctr-row:last-child { border-bottom:none; }
@@ -2803,7 +2657,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .mtg-when { flex:0 0 auto; font-size:11px; color:var(--text-primary); font-family:var(--font-mono, monospace); }
 .mtg-when.warn { color:#fbbf24; }
 .mtg-loc { flex:1; color:var(--text-dim); }
-/* --- 前進ゲート (advance gate): 状態 + 通過フェーズ履歴 --- */
 .gate-row { display:flex; align-items:baseline; gap:9px; padding:4px 0; border-bottom:1px solid var(--border-subtle); font-size:12px; }
 .gate-row:last-child { border-bottom:none; }
 .gate-row.open .gate-phase { color:var(--accent); font-weight:600; }
@@ -2821,24 +2674,20 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 .gate-chip { flex:0 0 auto; font-size:10px; padding:1px 7px; border-radius:9px; white-space:nowrap; }
 .gate-chip.empty { color:#fbbf24; background:rgba(251,191,36,0.13); }
 .gate-chip.confirmed { color:var(--accent); background:var(--accent-glow); }
-/* --- FB: 完了を隠すフィルタ + 活動配下 comm 折りたたみ --- */
 .acts-filter { margin-left:10px; font-size:10px; color:var(--text-dim); background:none; border:1px solid var(--border-subtle); border-radius:9px; padding:1px 8px; cursor:pointer; }
 .acts-filter:hover { color:var(--text-primary); border-color:var(--border); }
 .acts-filter.on { color:var(--accent); border-color:var(--accent); }
 .act-comm-toggle { flex:0 0 auto; font-size:10px; color:var(--text-dim); background:none; border:1px solid var(--border-subtle); border-radius:9px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
 .act-comm-toggle:hover { color:var(--text-primary); border-color:var(--border); }
-/* --- ms-106 fb4: 見込み売上 / 目標進捗バー --- */
 .pipeline-sub { color:var(--text-dim); font-size:0.85em; }
 .pipeline-bar { height:5px; background:var(--bg-raised); border-radius:3px; margin-top:5px; overflow:hidden; max-width:240px; }
 .pipeline-bar-fill { height:100%; background:var(--accent); border-radius:3px; transition:width .3s; }
-.project-info-item.pipeline-row { flex-basis:100%; }   /* Objective の下に改行して配置 */
+.project-info-item.pipeline-row { flex-basis:100%; }
 .opp-weighted { font-size:11px; color:var(--accent); }
-/* --- ms-106 fb1: opportunity detail modal --- */
 .sm-detail { display:flex; flex-direction:column; gap:7px; margin:4px 0 6px; }
 .sm-drow { display:flex; gap:10px; font-size:12px; }
 .sm-dkey { color:var(--text-dim); flex:0 0 92px; }
 .sm-dval { color:var(--text-primary); }
-/* --- ms-106 fb1: account modal → 商談 list (現在/過去) --- */
 .sm-opp { display:flex; align-items:center; gap:9px; padding:7px 0; border-bottom:1px solid var(--border-subtle); }
 .sm-opp:last-child { border-bottom:none; }
 .sm-opp-title { color:var(--text-primary); font-size:13px; flex:1; }
@@ -2848,7 +2697,6 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
 <body>
 
 <div class="container" id="app">
-  <!-- Static content for crawlers / pre-JS state (overwritten by renderLogin) -->
   <div class="login-screen">
     <h1 class="login-logo">Beacon</h1>
     <p class="login-tagline">Where humans and AI are bound together.</p>
@@ -2859,19 +2707,13 @@ details[open] > .setup-prompt-summary::after { transform: rotate(90deg); }
   </div>
 </div>
 
-<!-- Menu overlay (rendered outside container) -->
 <div id="menu-root"></div>
 
-<!-- Settings overlay (ms-69 / e-1659 v3 — mock-faithful chrome) -->
 <div id="settings-root" class="settings-overlay"></div>
 
-<!-- ms-78 / e-1909 — Retroactive display_name prompt (1-shot per browser) -->
 <div id="display-name-prompt"></div>
 
 <script>
-// ================================================================
-// Beacon Milestones v3
-// ================================================================
 
 const API_BASE = window.location.origin;
 
@@ -2880,150 +2722,71 @@ let state = {
   projectId: null,
   project: null,
   expanded: new Set(),
-  expandedComms: new Set(), // e-3544: 詳細を展開している Communication の comm-id
-  collapsedComms: new Set(), // FB: 配下 comm を畳んでいる activity の act-id
-  salesHideDone: false,      // FB: 完了活動を隠す (todo だけ表示)
-  oppView: 'kanban',       // ms-106: sales 商談タブの view — 'kanban' | 'list'
-  openAccountId: null,     // ms-106: sales Account モーダルで開いている acc-id
-  openOppId: null,         // ms-106 fb1: 商談モーダルで開いている opp-id (カンバン click)
-  hiddenPhases: new Set(), // ms-106 fb2: 商談フィルタで隠している phase (dev の hiddenStatuses と同型)
-  hiddenAccountPhases: new Set(), // ms-115 e-3789: Account タブで隠している顧客フェーズ (未接触/リード/…)
-  hiddenAcqStatuses: new Set(),   // ms-132 e-4562: Acquisition タブで隠している施策ステータス (todo/in_progress/done)
-  openAttackLists: new Set(),     // ms-132 e-4562: 表を展開しているアタックリストの doc-id
-  attackListContent: {},          // ms-132 e-4562: attack-list 本文キャッシュ (doc-id → content 文字列)
-  oppFilterInit: false,    // ms-106 fb2: 初回 render で terminal phase を default 非表示に seed したか
-  oppAssignee: '',         // ms-106 fb3: 担当ユーザーでの絞り込み ('' = 全員)
-  salesMembers: null,      // ms-106 fb7: /members payload (project payload に無いので別取得)
+  expandedComms: new Set(),
+  collapsedComms: new Set(),
+  salesHideDone: false,
+  oppView: 'kanban',
+  openAccountId: null,
+  openOppId: null,
+  hiddenPhases: new Set(),
+  hiddenAccountPhases: new Set(),
+  hiddenAcqStatuses: new Set(),
+  openAttackLists: new Set(),
+  attackListContent: {},
+  oppFilterInit: false,
+  oppAssignee: '',
+  salesMembers: null,
   lastUpdate: null,
-  // e-1273: Beacon server version (from /health). Shown in footer so the
-  // running release can be cross-referenced to screen state. "" until fetched.
   serverVersion: '',
   connected: false,
   error: null,
-  activeTab: 'dashboard', // 'dashboard' | 'documents' | 'releases' | 'operations' | 'notes'
-  // ms-57 e-1041: Notes tab is rebranded "Session" with a sub-view toggle.
-  // We keep activeTab = 'notes' as the legacy key (no migration needed for
-  // deep-links / hash routing); the visible label and sub-view come from
-  // sessionView.
-  sessionView: 'notes', // 'notes' | 'logs'
+  activeTab: 'dashboard',
+  sessionView: 'notes',
   sessionNotes: [],
   sessionLogs: [],
   retros: [],
   retroContent: null,
   documents: [],
-  documentContent: null,  // { doc_id, title, content }
-  documentOverlay: null,  // { doc_id, title, content, scope } — overlay for search hits (ms-43 e-796)
-  // ms-185 e-7325: ここに Trek の画面状態 8 フィールド (treks / openTrekId /
-  // openTrekDocs / openTrekScope / openTrekExpanded / openTrekShowDone /
-  // openTrekActivityExpanded / relatedTreks) が在った。画面本体ごと落としたので
-  // 一緒に落としている。過去の Trek 記録は CLI と GET /api/treks/{id} から読める
-  // (SPEC 方針5)。
-  // ms-69 / e-1659 v3 — header chrome state.
-  // accountMenuOpen: avatar dropdown.
-  // settingsOpen / settingsTab: full Settings overlay (= mock has two tabs).
-  // onlineSessions: cross-project live sessions for sidebar ONLINE AGENTS
-  // section + Settings>Agents table.
-  // myProjects: the caller's project memberships (= /api/me/projects).
-  //   Settings>Projects pulldown lists these so the user can jump between
-  //   projects they belong to. Distinct from state.projects which historically
-  //   listed admin-visible projects.
-  // myRole / myIsOwner: settings members-tab decides what controls to render
-  //   (invite / role-change / remove are owner-only).
+  documentContent: null,
+  documentOverlay: null,
   accountMenuOpen: false,
   settingsOpen: false,
-  settingsTab: 'members',  // 'members' | 'agents' | 'audit' (Profile moved to avatar modal, e-1972/e-1973)
-  // settingsViewProjectId: which project's members are currently visible in
-  // the Settings > Members tab. Defaults to the project the user is on,
-  // but the pulldown can switch to any other project they belong to —
-  // **without** navigating away from the currently-opened project. The
-  // intent is "peek at another project's members from here", not "switch
-  // active project".
+  settingsTab: 'members',
   settingsViewProjectId: '',
   onlineSessions: [],
   myProjects: [],
   myRole: '',
   myIsOwner: false,
-  // ms-78 / e-1909 — caller's own user record (display_name + email).
-  // Fetched once at startup via /api/me/profile and refreshed after
-  // the Profile tab saves. Drives the retroactive display_name prompt
-  // and the renderName fallback in author columns.
   myProfile: null,
-  // Filter: hidden statuses (cancelled is hidden by default)
   hiddenStatuses: new Set(['cancelled']),
-  // Entry done filter (per milestone)
   hideEntryDone: new Set(),
-  // Entry cancelled filter (per milestone). Cancelled is hidden by default;
-  // Set contains MS IDs where the user toggled "show cancelled" ON.
   showCancelled: new Set(),
-  // Collapsed nested entries
   collapsedEntries: new Set(),
-  // ms-162 — target 詳細のサブタブ (work-item / evidence / decision)。key=ms.id、
-  // value='workitem'|'evidence'|'decision'。未設定は 'workitem' 既定。展開した
-  // target の中を次元ごとに切り替えて見るための状態 (縦積みで見づらいのを解消)。
   targetTab: {},
-  // ms-84 / e-2326 — entries lazy-load cache. WS broadcasts a slim payload
-  // (no milestones[].entries[]) so the 1 MiB frame limit can't be tripped;
-  // entries are fetched per-MS via GET /api/projects/{id}/milestones/{ms_id}/entries
-  // when the user expands a card or on background refresh after a slim WS update.
-  // Key: ms.id. Value: array of entry objects (same shape core.entries_to_json returns).
   milestoneEntries: {},
   entriesLoading: new Set(),
-  // ms-162 e-5833 — decision-arm stream cache (ms-154 decision_events).
-  // The project-wide append-only decision stream fetched once (lazily, on the
-  // first MS expand) via GET /api/projects/{id}/decisions. Filtered per-target
-  // client-side (decisionsForTarget) because the read口 has no target filter.
-  // null = not yet loaded; [] = loaded-but-empty or endpoint unavailable (the
-  // read口 may 404 on servers where the decision routes aren't deployed yet —
-  // treated as "no decisions" so the panel just stays hidden, never errors).
   decisions: null,
   decisionsLoading: false,
-  // ms-162 e-5837 — deliverable (produced-value) projection cache. The project's
-  // adopted-class deliverables, RESOLVED to their content (count_active +
-  // categories etc.), fetched once (lazily, on project load) via
-  // GET /api/projects/{id}/deliverables. Same null / [] contract as decisions:
-  // null = not yet loaded; [] = loaded-but-empty or endpoint unavailable (older
-  // servers 404 → treated as "no deliverables" so the panel stays hidden).
   deliverables: null,
   deliverablesLoading: false,
-  // ms-84 / e-2326 follow-up — tab-scoped extras cache. The slim WS broadcast
-  // also drops top-level arrays that the dashboard doesn't need (pushes /
-  // deployments / worktree_sessions) so the frame fits. They are fetched
-  // lazily on switchTab('releases') and reattached to state.project so the
-  // existing Releases tab render code keeps working unchanged.
   projectExtras: { pushes: null, deployments: null, worktree_sessions: null },
   projectExtrasLoading: new Set(),
-  // Sort
   sortAsc: true,
-  // Menu
   menuOpen: false,
-  // Search (always active; '' = no query)
   searchQuery: '',
-  // ms-43 e-631: unified server-side search results (replaces local milestone-only walk).
-  //   - searchResults: array from /api/projects/{id}/search.results (or null = local fallback only)
-  //   - searchFacets: facet counts {type:{}, status:{}, ...}
-  //   - searchTotal: total count from API
-  //   - searchTypeFilter: Set of active entity_type filters (empty = no filter)
-  //   - searchLoading: true while a search query is in flight
-  //   - searchToken: monotonic int to discard out-of-order responses
   searchResults: null,
   searchFacets: { type: {}, status: {}, priority: {}, scope: {} },
   searchTotal: 0,
   searchTypeFilter: new Set(),
   searchLoading: false,
   searchToken: 0,
-  // Documents tab: scope chip filter (single-select; '' = all scopes).
-  // Fulltext title/body search is handled by the global searchQuery instead.
   documentsScopeFilter: '',
-  // Release graph
   showReleaseGraph: false,
-  // Expanded deploy card id
   expandedDeployId: null,
-  releasesSubTab: 'service', // 'service' | 'code'
+  releasesSubTab: 'service',
   expandedPushId: null,
-  selectedDeployEnv: null, // null = all environments
+  selectedDeployEnv: null,
   openEntryId: null,
-  // Per-project version info (e-587) — {latest_pushed_semver, commits_since_release, ...}
-  // null until first fetch; {} if no push records exist (silently hides badge)
   projectVersion: null,
   auth: {
     token: localStorage.getItem('beacon_token'),
@@ -3036,17 +2799,12 @@ let ws = null;
 let wsReconnectTimer = null;
 let lastProjectJson = null;
 
-// ---- Auth ----
-
 async function loadAuthConfig() {
   try {
     const res = await fetch(`${API_BASE}/api/auth/config`);
     if (res.ok) {
       const config = await res.json();
       state.auth.clientId = config.client_id;
-      // e-1628: cognito provider なら hosted UI redirect flow を組み立てる
-      // ための追加メタ (= cognito_domain) を受け取る。firebase 経路では
-      // 値が無い (undefined) ので分岐ロジックがそのまま既存挙動になる。
       state.auth.provider = config.provider || 'firebase';
       state.auth.cognitoDomain = config.cognito_domain || '';
       state.auth.region = config.region || '';
@@ -3054,11 +2812,6 @@ async function loadAuthConfig() {
   } catch (e) {}
 }
 
-// e-1628: Cognito Hosted UI からのコールバックで ?code= がついた状態で
-// SPA がロードされたとき、code を Cognito /oauth2/token に交換して
-// id_token を取り出し localStorage に保存する。
-// SPA は redirect_uri に PKCE なしの code flow (= Cognito SPA Client が
-// generate_secret=false で立っている前提) を使う。
 async function handleCognitoCallback() {
   if (state.auth.provider !== 'cognito') return false;
   const params = new URLSearchParams(window.location.search);
@@ -3068,8 +2821,6 @@ async function handleCognitoCallback() {
     console.error('[beacon] cognito callback but config missing', state.auth);
     return false;
   }
-  // redirect_uri は code 発行時と完全一致でなければ Cognito が拒否するので、
-  // 現在の origin + path を埋め直す (query string は除去)。
   const redirectUri = window.location.origin + window.location.pathname;
   try {
     const body = new URLSearchParams({
@@ -3100,14 +2851,11 @@ async function handleCognitoCallback() {
     state.auth.email = payload.email || '';
     localStorage.setItem('beacon_token', idToken);
     localStorage.setItem('beacon_email', state.auth.email);
-    // ms-43 e-2298: short-lived id_token を bcli token (30 day TTL) に即交換。
-    // 成功時は state / localStorage を上書き、 失敗時は短命 token を据え置く。
     const cli = await exchangeForCliToken(idToken);
     if (cli) {
       state.auth.token = cli;
       localStorage.setItem('beacon_token', cli);
     }
-    // URL から ?code= を消す (= リロードで重複交換を避ける + 履歴汚染防止)
     window.history.replaceState({}, '', redirectUri);
     return true;
   } catch (e) {
@@ -3116,15 +2864,9 @@ async function handleCognitoCallback() {
   }
 }
 
-// ms-43 e-2298: Web UI session を 30 日有効化するための exchange helper。
-// Firebase / Cognito id_token は固定 1 時間 TTL で、 console / terraform から
-// 延長できない。 server に exchange endpoint があり、 短命 id_token を
-// HMAC bcli token (= 30 日 TTL、 CLI と同じ機構) に交換できる。 ログイン直後 /
-// localStorage load 直後にこの関数を一度呼ぶと、 以降のセッションは bcli token
-// で持続する。 失敗時は元の id_token を据え置く (= backward compatible)。
 async function exchangeForCliToken(idToken) {
   if (!idToken) return null;
-  if (idToken.startsWith('bcli.')) return idToken; // 既に bcli token、 そのまま
+  if (idToken.startsWith('bcli.')) return idToken;
   try {
     const res = await fetch('/api/auth/exchange-cli-token', {
       method: 'POST',
@@ -3150,12 +2892,6 @@ async function exchangeForCliToken(idToken) {
   }
 }
 
-// ms-44 e-1247: Google ID tokens are base64url-encoded (RFC 7515), which uses
-// `-` and `_` in place of `+` and `/` and omits padding. Native `atob()` only
-// accepts standard base64 and throws InvalidCharacterError on either, so the
-// JWT payload must be normalized before decoding. Without this, the very first
-// web sign-in via GIS popup silently fails — kurogin23mech happened to skip
-// this code path because a CLI-issued token was already cached in localStorage.
 function decodeJwtPayload(token) {
   let s = (token || '').split('.')[1] || '';
   s = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -3164,10 +2900,6 @@ function decodeJwtPayload(token) {
 }
 
 function handleCredentialResponse(response) {
-  // ms-44 e-1246: GIS popup → parent postMessage can be blocked by COOP / FedCM
-  // edge cases, in which case the callback fires but `response.credential` is
-  // empty. Guard the JWT decode so the user gets a visible error instead of a
-  // silent atob() exception that leaves them stuck on the login screen.
   const token = (response && response.credential) || '';
   if (!token || token.split('.').length < 2) {
     console.error('[beacon] sign-in callback fired without a credential', response);
@@ -3189,8 +2921,6 @@ function handleCredentialResponse(response) {
   state.auth.email = payload.email || '';
   localStorage.setItem('beacon_token', token);
   localStorage.setItem('beacon_email', state.auth.email);
-  // ms-43 e-2298: short-lived id_token を bcli token (30 day TTL) に即交換。
-  // 成功時は state / localStorage を上書き、 失敗時は短命 token を据え置く。
   exchangeForCliToken(token).then((cli) => {
     if (cli) {
       state.auth.token = cli;
@@ -3202,8 +2932,6 @@ function handleCredentialResponse(response) {
 
 function renderLogin() {
   const app = document.getElementById('app');
-  // e-1628: provider が cognito のときはサインインボタンを Cognito Hosted UI
-  // へのリダイレクトに置き換える。
   const cognitoLoginUrl = (state.auth.provider === 'cognito'
                            && state.auth.cognitoDomain
                            && state.auth.clientId)
@@ -3232,7 +2960,6 @@ function renderLogin() {
       <div class="login-note"><a href="https://beacon-ai.dev/privacy">Privacy Policy</a> · <a href="https://beacon-ai.dev/terms">Terms of Service</a></div>
     </div>
   `;
-  // Cognito 経路では GIS の初期化はせず、上記 <a> リンクから直接 redirect する
   if (state.auth.provider === 'cognito') return;
   if (state.auth.clientId && window.google?.accounts) {
     google.accounts.id.initialize({
@@ -3260,9 +2987,6 @@ function logout() {
 function isTokenExpired(token) {
   if (!token) return true;
   try {
-    // ms-44 e-1248 follow-up: must use the base64url-aware decoder so a freshly
-    // signed-in Google ID token isn't immediately classified as expired and
-    // bouncing the user back to the login screen.
     const payload = decodeJwtPayload(token);
     return payload.exp * 1000 <= Date.now();
   } catch { return true; }
@@ -3272,10 +2996,7 @@ function isAuthenticated() {
   return !!state.auth.token && !isTokenExpired(state.auth.token);
 }
 
-// ---- API ----
-
 async function api(path, opts = {}) {
-  // Proactively check token expiry before each request
   if (state.auth.token && isTokenExpired(state.auth.token)) {
     logout();
     throw new Error('Session expired');
@@ -3304,8 +3025,6 @@ async function loadProjects() {
   }
 }
 
-// ---- WebSocket ----
-
 function connectWebSocket(projectId) {
   closeWebSocket();
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -3317,39 +3036,15 @@ function connectWebSocket(projectId) {
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.type === 'project_changed' || msg.type === 'ws_ready') {
-      // ms-84 / e-2326 — signal-only WS. Refetch slim project via REST
-      // (no frame size limit) whenever the server signals a change. Same
-      // path works for the initial ws_ready notification and for ongoing
-      // change broadcasts. Debounced via fetchSlimProjectIfChanged so
-      // back-to-back signals collapse into a single refetch.
       state.connected = true;
       fetchSlimProjectIfChanged();
     } else if (msg.type === 'document_change') {
-      // ms-43 e-809: Documents live in a Firestore subcollection that the
-      // project on_snapshot watcher doesn't see, so add/update/delete events
-      // ride this dedicated frame. We apply the delta to state.documents
-      // regardless of whether the Documents tab is currently active — that
-      // way a non-Documents-tab user who switches in sees the latest list
-      // immediately (no network round trip), and an active Documents-tab
-      // user sees the change rendered in-place within ~one WS roundtrip.
       applyDocumentChange(msg.data);
     }
   };
   ws.onclose = (ev) => {
     state.connected = false;
-    // Server-side close codes (server/app.py @ ws_project):
-    //   4401: token missing (we never sent one or it was stripped)
-    //   4403: either token expired/invalid OR the user has no role on
-    //         this project (e-1252 forbidden). Distinguish via ev.reason:
-    //         "forbidden" = no role; everything else = token state.
-    //   4404: project_id doesn't exist (e-1252 — was previously masked
-    //         as a silent reconnect loop)
-    // For token-state 4403 we used to attempt a silent refresh; we still
-    // surface the same "please sign in again" message. For "forbidden"
-    // and 4404 we MUST NOT retry — the user either lacks access or the
-    // project is gone, and reconnecting just hammers the server.
     if (ev && (ev.code === 4401 || ev.code === 4403 || ev.code === 4404)) {
-      // Stop any pending reconnect — we won't retry until state changes.
       if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
       let msg;
       let label_text;
@@ -3363,13 +3058,10 @@ function connectWebSocket(projectId) {
         msg = 'You do not have access to this project. Ask the owner to invite you.';
         label_text = 'no access';
       } else {
-        // 4403 token_expired_or_invalid (or any other 4403 we didn't recognise)
         msg = 'Session expired. Please sign in again.';
         label_text = 'session expired';
       }
       state.error = msg;
-      // Surface the message in the connection label so the user sees it
-      // without needing to open devtools.
       const label = document.querySelector('.connection-label');
       if (label) label.textContent = label_text;
       const dot = document.querySelector('.status-dot');
@@ -3403,20 +3095,7 @@ function updateConnectionStatus() {
 }
 
 // @BUILD:SHARED-START
-// ---- Render Helpers ----
 
-// ms-43 e-809: apply a single document-change delta emitted by the server's
-// WS broadcast so the Documents tab stays reactive instead of being a
-// "fetch-on-open" snapshot.
-//
-// Two reasons this is its own function (not inlined into ws.onmessage):
-//  1) Tauri (desktop/layer.js) maintains a separate WS connection; both
-//     sides should mutate state identically, so the logic lives in SHARED.
-//  2) The "re-render only when active" check is non-obvious — keeping it
-//     in one place means a future bug fix touches one site, not two.
-//
-// payload schema: { op: "add"|"update"|"delete", doc_id, scope, title,
-//                   updated_at, milestone? }
 function applyDocumentChange(payload) {
   if (!payload || !payload.doc_id) return;
   const docs = Array.isArray(state.documents) ? state.documents : [];
@@ -3424,9 +3103,6 @@ function applyDocumentChange(payload) {
   if (payload.op === 'delete') {
     if (idx >= 0) docs.splice(idx, 1);
   } else {
-    // The list endpoint returns only the lightweight summary shape
-    // {doc_id, title, scope, updated_at, milestone?}. Mirror that here so
-    // a later loadDocuments() round trip won't reshape entries differently.
     const entry = {
       doc_id: payload.doc_id,
       title: payload.title || '',
@@ -3437,17 +3113,11 @@ function applyDocumentChange(payload) {
     if (idx >= 0) {
       docs[idx] = entry;
     } else {
-      // Newest-first ordering matches list_documents (order_by updated_at
-      // DESC); a freshly-saved doc has the latest updated_at so it goes
-      // at the head.
       docs.unshift(entry);
     }
   }
   state.documents = docs;
   state.lastUpdate = new Date();
-  // Re-render only when the user is actually looking at the Documents
-  // tab — for any other tab the state mutation is enough; the next
-  // switchTab('documents') will see the fresh list without a fetch.
   if (state.activeTab === 'documents' && !state.documentContent) {
     renderOnDataChange();
   }
@@ -3462,7 +3132,6 @@ const STATUS_LABELS = {
 const FILTER_ORDER = ['todo', 'in_progress', 'observing', 'waiting', 'done', 'cancelled'];
 const FILTER_CSS_CLASS = { todo: 'f-todo', in_progress: 'f-active', observing: 'f-observing', waiting: 'f-waiting', done: 'f-done', cancelled: 'f-cancelled' };
 
-// UTC ISO ('...Z' / '...+09:00') → viewer's local YYYY-MM-DD. Empty/invalid passes through.
 function localDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -3486,23 +3155,18 @@ function entryStatusText(entry) {
   return `<span class="entry-status-text ${entry.status}">${label}</span>`;
 }
 
-let _currentMsId = null; // set during milestone card render
+let _currentMsId = null;
 
 function renderEntry(entry) {
   if (_currentMsId) {
-    // Hide done if user toggled "hide done" ON
     if (state.hideEntryDone.has(_currentMsId) && entry.status === 'done') return '';
-    // Hide cancelled by default; show if user toggled "show cancelled" ON
     if (entry.status === 'cancelled' && !state.showCancelled.has(_currentMsId)) return '';
   }
 
-  // ms-162 e-5836 — done は既存の淡色化、cancelled は取消線 + 「取消」タグで
-  // work-item 行そのものに状態を出す (営業側 .comm-row.cancelled と同じ L2 型)。
   const statusClass = entry.status === 'done' ? ' done'
     : entry.status === 'cancelled' ? ' cancelled' : '';
   const cancelledTag = entry.status === 'cancelled'
     ? `<span class="entry-cancelled-tag">取消</span>` : '';
-  // ms-162 e-5836 — 基本 evidence: この work-item を閉じた commit を行に出す。
   const evidenceBadge = closingEvidenceBadge(entry);
   const hash = entry.meta?.hash ? `<span class="entry-hash">${entry.meta.hash.slice(0, 7)}</span>` : '';
   const detail = entry.detail ? `<div class="entry-detail">${esc(entry.detail)}</div>` : '';
@@ -3522,14 +3186,10 @@ function renderEntry(entry) {
   }
   const priority = entry.meta?.priority;
   const priorityBadge = priority ? `<span class="priority-badge priority-${priority}">${priority}</span>` : '';
-  // ms-162 (task 締切、user FB 2026-08-29) — task 締切 (ms-139 の canonical
-  // top-level ``deadline``) を task 行に出す。締切は target(milestone/商談)では
-  // なく work-item 粒度で見せる。未完了かつ今日より前なら「⚠」赤字で超過を強調。
   const _dl = entry.deadline || '';
   const deadlineBadge = _dl
     ? `<span class="entry-deadline${_deadlineOverdue(_dl, entry.status, _salesTodayISO()) ? ' overdue' : ''}">${_deadlineOverdue(_dl, entry.status, _salesTodayISO()) ? '⚠ ' : ''}期日 ${esc(_dl)}</span>`
     : '';
-  // e-976: warn-marker for done/cancelled entries with no reason recorded.
   const reasonMissing = reasonMissingBadge(entry);
 
   const hasDetail = !!(entry.motivation || entry.acceptance_criteria || entry.behavior || entry.detail
@@ -3550,8 +3210,6 @@ function renderEntry(entry) {
 
   const childBadge = hasChildren && isCollapsed ? `<span class="entry-child-count">${childCount}</span>` : '';
 
-  // Rows with children: whole-row click = toggle expand; info button opens modal
-  // Rows without children: whole-row click = open modal
   const rowAction = hasChildren
     ? `data-action="toggle-entry" data-entry-id="${entry.id}"`
     : `data-action="open-entry-detail" data-entry-id="${entry.id}" style="cursor:pointer;"`;
@@ -3560,13 +3218,6 @@ function renderEntry(entry) {
     ? `<button class="entry-info-btn" data-action="open-entry-detail" data-entry-id="${entry.id}">···</button>`
     : '';
 
-  // ms-78 / e-1909 — author column. Empty for older entries without
-  // meta.author and no legacy actor either, in which case we omit the
-  // span entirely so the row layout stays clean.
-  // ms-43 / e-2246 — also suppress in single-actor projects to align
-  // with MS / Operation card behavior (AC #4: 1 名 dev の場合は冗長性
-  // 回避で省略してよい). The entry detail modal always shows author
-  // regardless of this heuristic.
   const _entryMultiActor = projectHasMultipleAuthors(state.project);
   const authorLabel = _entryMultiActor ? renderEntryAuthor(entry) : '';
   const authorSpan = authorLabel
@@ -3593,29 +3244,11 @@ function esc(s) {
   return el.innerHTML;
 }
 
-/* ms-109 e-3643 — occupation-agnostic Target display label.
- * Reads canonical `label` first, then legacy `title` (development milestone /
- * sales opportunity) / `name` (sales account). Mirrors
- * lib/work_model.target_label so the UI shows a Target's name without
- * branching on which occupation it is, and keeps working once writes move to
- * the canonical `label` key (expand step; contract = e-3626 drops fallback). */
 function targetLabel(t) {
   if (!t) return '';
   return t.label || t.title || t.name || '';
 }
 
-/* ms-78 / e-1909 — human-friendly label for an author / member row.
- *
- * Returns escaped HTML where display_name is the primary label and email
- * goes in a small dim suffix. When display_name is empty / missing we
- * fall back to email alone — that matches the legacy author column and
- * keeps the column from emitting nothing for un-prompted users.
- *
- * The Settings > Members tab uses an inlined copy of this helper (= it
- * predates the SHARED extraction). New call sites (commit author column,
- * task created-by column, CLI mirror) should use this top-level version
- * so any future tweak lands in one place.
- */
 function renderName(displayName, email) {
   const dn = (displayName || '').trim();
   const em = (email || '').trim();
@@ -3624,21 +3257,11 @@ function renderName(displayName, email) {
   return `${esc(dn)} <span style="color:var(--text-dim);font-size:0.65rem;">${esc(em)}</span>`;
 }
 
-/* ms-78 / e-1909 — author label for a commit / task entry.
- *
- * Pulls from meta.author (= server-rich identity {user_id, email,
- * display_name} stamped by /api/projects/{pid}/log + entry create) and
- * falls back to legacy meta.actor (= machine/agent pair for older
- * commits). Returns empty string when neither is present so the
- * caller can skip rendering entirely.
- */
 function renderEntryAuthor(entry) {
   const author = entry?.meta?.author;
   if (author && (author.display_name || author.email)) {
     return renderName(author.display_name, author.email);
   }
-  // Legacy actor fallback: agent string (e.g. "mac-claude") is the best
-  // human-readable label we have for pre-e-1909 commits.
   const actor = entry?.meta?.actor;
   if (actor && actor.agent) {
     return esc(actor.agent);
@@ -3646,42 +3269,16 @@ function renderEntryAuthor(entry) {
   return '';
 }
 
-/* ms-43 / e-2246 — creator (起票者) label for milestones & operations.
- *
- * Same data shape as renderEntryAuthor (= meta.author), but the helper is
- * named separately because MS / Operation are project-level entities, not
- * sub-entries. Returns escaped HTML or '' when no creator info is present.
- *
- * "Creator" is rendered as 起票者 in the entry-writing-principle 3-tier
- * loanword policy (= 日本語化が望ましい a一般概念). Callers wrap this
- * label with an explanatory prefix like "起票者:".
- */
 function renderCreatorLabel(item) {
   const author = item?.meta?.author;
   if (author && (author.display_name || author.email)) {
     return renderName(author.display_name, author.email);
   }
-  // Legacy fallback (= pre-e-2246 MS / Operations stamped a string-only
-  // ``created_by`` agent ID via core._get_actor). Show it dim so the row
-  // doesn't look "blank" for older entries.
   const createdBy = (item && typeof item.created_by === 'string') ? item.created_by.trim() : '';
   if (createdBy) return esc(createdBy);
   return '';
 }
 
-/* ms-43 / e-2246 — project-level multi-author detection.
- *
- * AC #4: when the project has only one distinct creator (= 1 名 dev) the
- * creator label is redundant and may be omitted. We walk MS, Operations,
- * and entries (one level deep) collecting distinct ``meta.author`` keys
- * (user_id preferred, falling back to email or display_name). If we see
- * 2+ distinct authors anywhere, the creator label is worth showing on
- * every surface for context.
- *
- * Returns true when 2+ distinct authors are present. Cheap walk: the
- * result is recomputed per render but the project tree is small enough
- * that this stays well under a frame even for large projects.
- */
 function projectHasMultipleAuthors(project) {
   if (!project) return false;
   const seen = new Set();
@@ -3696,8 +3293,6 @@ function projectHasMultipleAuthors(project) {
     for (const e of (ms.entries || [])) {
       collect(e);
       if (seen.size >= 2) return true;
-      // One more level (= child tasks / nested entries) is enough; deeper
-      // walk is not needed for the heuristic and costs renders.
       for (const c of (e.entries || [])) {
         collect(c);
         if (seen.size >= 2) return true;
@@ -3716,46 +3311,20 @@ function projectHasMultipleAuthors(project) {
   return seen.size >= 2;
 }
 
-/* e-976: auto-link `PR #N` and `e-XXX` patterns inside reason strings
- * (done_reason / cancel_reason / restore_reason).
- *
- * Contract:
- *   1. The input is treated as untrusted plain text. We HTML-escape FIRST,
- *      then apply link substitutions to the escaped string. The patterns
- *      `PR #N` and `e-XXX` survive HTML escape unchanged (no &/</> in them)
- *      so the substitution is safe; never reverse the order or XSS slips in.
- *   2. `PR #N` → external GitHub pull URL. Repo URL is best-effort: prefers
- *      `window.BEACON_REPO_URL` when the server wires it in (TODO), else
- *      defaults to the Beacon repo. Owner/repo plumbing is a follow-up task.
- *   3. `e-XXX` → in-app entry link. Uses `data-entry-id` so the existing
- *      entry-modal handler can pick it up via delegated click. When the
- *      handler isn't on this page, the anchor degrades gracefully (the
- *      hash navigates but nothing happens — acceptable for now).
- */
 function autoLinkReason(text) {
   if (!text) return '';
-  // 1. HTML-escape (untrusted input → safe HTML).
   let html = esc(text);
-  // 2. PR #N → GitHub PR link.
-  //    TODO(e-976 follow-up): plumb BEACON_REPO_URL through server config so
-  //    per-project repos work correctly; current default is the Beacon repo.
   const repoUrl = (window.BEACON_REPO_URL || 'https://github.com/kurogin23mech-source/beacon')
     .replace(/\/$/, '');
   html = html.replace(/\b(PR\s*#?)(\d+)\b/g, (_m, prefix, num) =>
     `<a href="${repoUrl}/pull/${num}" target="_blank" rel="noopener">${prefix}${num}</a>`
   );
-  // 3. e-XXX → in-app entry link (handled by existing open-entry-detail
-  //    delegation when present; bare anchor otherwise).
   html = html.replace(/\b(e-\d+)\b/g, (_m, id) =>
     `<a href="#entry/${id}" data-action="open-entry-detail" data-entry-id="${id}" class="entry-link">${id}</a>`
   );
   return html;
 }
 
-/* e-976: render a single reason field (done/cancel/restore) on entry modal.
- * Returns empty string when the entry has no matching reason; the caller
- * decides whether to show the "reason missing" badge instead.
- */
 function renderReasonField(entry, key, label) {
   const reason = entry?.meta?.[key];
   if (!reason) return '';
@@ -3767,10 +3336,6 @@ function renderReasonField(entry, key, label) {
   );
 }
 
-/* e-976: small marker for done/cancelled entries whose reason is empty —
- * surfaces historic gaps without breaking layout. Returns empty string
- * when the entry has a reason or isn't in a status that requires one.
- */
 function reasonMissingBadge(entry) {
   if (!entry) return '';
   const status = entry.status;
@@ -3784,23 +3349,10 @@ function reasonMissingBadge(entry) {
   return '';
 }
 
-/* e-587: header version badge.
- *   Shows "v0.4.0  +N commits since release" when the project has any push
- *   record with a semver. Returns empty string when:
- *     - the fetch hasn't completed yet (avoid layout flash)
- *     - the project has no pushed releases yet (silently hidden)
- * The badge is informational only — clicking it does nothing yet (clickable
- * UI is a separate future task to drill into the releases tab).
- */
-// Current viewer's email. Set in Web via OAuth (state.auth.email); Tauri has
-// no per-user concept yet — returns '' so the "is self" highlight just doesn't
-// activate there (graceful degradation; the bare badges still render).
 function currentUserEmail() {
   return (state && state.auth && state.auth.email) || '';
 }
 
-// Trim an email for compact display ("alice@example.com" → "alice").
-// Falls back to the original string when it's not an email-like value.
 function shortName(value) {
   if (!value) return '';
   const s = String(value);
@@ -3834,9 +3386,6 @@ function renderVersionBadge() {
   return `<span class="version-badge" title="Latest released semver per push records">${tag}${diffPart}</span>`;
 }
 
-// Client-side derivation of project version from pushes — mirrors
-// server/app.py:get_project_version. Used by Tauri (which has no API fetch
-// path for /version) and works for any caller that has state.project loaded.
 function computeProjectVersion(project) {
   if (!project) return { tag: '', commits_since_release: 0, total_pushes: 0 };
   const pushes = Array.isArray(project.pushes) ? project.pushes : [];
@@ -3864,8 +3413,6 @@ function formatTime(date) {
   return date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-// ---- Sort milestones by ID number ----
-
 function msIdNum(ms) {
   const m = ms.id.match(/(\d+)/);
   return m ? parseInt(m[1], 10) : 0;
@@ -3877,8 +3424,6 @@ function sortMilestones(milestones) {
     return state.sortAsc ? diff : -diff;
   });
 }
-
-// ---- Filter ----
 
 function toggleStatusFilter(status) {
   if (state.hiddenStatuses.has(status)) {
@@ -3899,8 +3444,6 @@ function filterMilestones(milestones) {
   return milestones.filter(ms => !state.hiddenStatuses.has(ms.status));
 }
 
-// ---- Next retro date ----
-
 function nextRetroDate(retroDay) {
   const days = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 0 };
   const target = days[(retroDay || 'friday').toLowerCase()];
@@ -3915,14 +3458,6 @@ function nextRetroDate(retroDay) {
   return { date: next.toISOString().slice(0, 10), isToday: false };
 }
 
-// ---- Render ----
-
-/**
- * renderMainContent (ms-43 follow-up): swappable inner content.
- * The global search input lives in renderShell, so only this block changes
- * between "search results view" and "tabbed view" — no header/search-box
- * animation restart on every keystroke.
- */
 function renderMainContent() {
   const p = state.project;
   if (!p) return '';
@@ -3933,12 +3468,6 @@ function renderMainContent() {
   const filtered = filterMilestones(sorted);
   const activeCount = (p.milestones || []).filter(m => m.status === 'in_progress').length;
   const doneCount = (p.milestones || []).filter(m => m.status === 'done').length;
-  // ms-106: sales projects lead with the opportunity board instead of Milestones.
-  // 'dashboard' is the default activeTab; for sales we map it to 'opportunities'
-  // so the board is the landing view without touching state init.
-  // ms-106: sales projects mirror the dev shell but swap the tab set + center.
-  // Milestones→商談 (list/kanban), + Account tab; Releases/Operations are hidden
-  // (no sales analogue). effectiveTab maps the default 'dashboard' → 'opportunities'.
   const isSales = p.profession === 'sales';
   const effectiveTab = (isSales && state.activeTab === 'dashboard') ? 'opportunities' : state.activeTab;
   const salesTabBar = `
@@ -3986,12 +3515,6 @@ function renderMainContent() {
   `;
 }
 
-// --- ms-106: sales views (read-only, profession=sales) --------------------
-// Mirrors the dev shell: 商談 tab = target list (like milestones) with a
-// list/kanban view toggle; Account tab = account list → modal (contacts).
-// Mutations stay in CLI/Skill. Transition-date logic mirrors
-// lib/sales_entities.temporal_status (⏰本日 / ⚠超過 / 予定). No who-has-the-ball
-// (under review — subsumed by transition_date + activities).
 function _salesTodayISO() {
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -4014,9 +3537,6 @@ function _salesTransitionBadge(st, td) {
     default:          return '';
   }
 }
-// e-3580 fold: the 遷移日 now lives on the opportunity's *open* advance gate
-// (前進ゲート), not on the deal itself. Read it from there (legacy deals that
-// haven't been touched by the CLI yet may still carry o.transition_date).
 function _salesOppTransitionDate(o) {
   const openGate = (o.gates || []).find(g => g.status === 'open');
   if (openGate) return openGate.transition_date || '';
@@ -4029,7 +3549,6 @@ function _salesOppStatusOf(o, phases, today) {
 function _salesOpenActs(o) {
   return (o.activities || []).filter(a => a.status !== 'done').length;
 }
-// ms-106 fb2: 期日超過 = 未完了 かつ deadline が今日より前。カードや活動行を赤く出す。
 function _salesActOverdue(a, today) {
   return a.status !== 'done' && !!a.deadline && a.deadline < today;
 }
@@ -4037,15 +3556,10 @@ function _salesOverdueActs(o) {
   const today = _salesTodayISO();
   return (o.activities || []).filter(a => _salesActOverdue(a, today)).length;
 }
-// 活動カウントのバッジ。期日超過が 1 件でもあれば赤 + ⚠N を添える。
 function _salesActsBadge(o) {
   const od = _salesOverdueActs(o);
   return `<span class="opp-acts${od ? ' overdue' : ''}">Activity ${_salesOpenActs(o)}${od ? ` ⚠${od}` : ''}</span>`;
 }
-// ms-106 fb1: map a phase → color class. Target-class generic: derives from the
-// phase def's terminal/outcome + funnel position, never hardcoded 語彙.
-//   準備 (funnel entry, non-terminal[0]) → prep(todo) / それ以降 → active
-//   terminal outcome won → won(done) / lost → lost(observing) / else → abandoned(cancel)
 function _salesPhaseClass(phaseName, phases) {
   const def = (phases || []).find(x => x.name === phaseName);
   if (!def) return 'pp-active';
@@ -4071,7 +3585,6 @@ function _salesAcctChip(p, o) {
   const n = _salesAccountName(p, o.account_id);
   return n ? `<span class="opp-acct">${esc(n)}</span>` : '';
 }
-// assignee(email) を member の表示名に解決。member でなければ生値。
 function _salesMemberLabel(p, email) {
   if (!email) return '';
   const m = _salesProjectMembers().find(x => x.email === email);
@@ -4080,13 +3593,9 @@ function _salesMemberLabel(p, email) {
 function _salesOwnerChip(p, o) {
   return o.assignee ? `<span class="opp-owner">${esc(_salesMemberLabel(p, o.assignee))}</span>` : '';
 }
-// ms-106 fb4: 見込み売上 (weighted pipeline) = Σ 金額 × フェーズ成約率 over open
-// 商談。assignee を渡すとその担当分だけ。lib.weighted_pipeline の JS 版。
 function _salesYen(n) {
   return '¥' + Math.round(n || 0).toLocaleString('ja-JP');
 }
-// ms-106 fb4: 商談個別の見込み売上 = 金額 × その商談フェーズの成約率。
-// open (non-terminal) かつ金額ありのときだけ数値、それ以外は null。
 function _salesOppWeighted(p, o) {
   const d = (p.opportunity_phases || []).find(x => x.name === o.phase);
   if (!d || d.terminal) return null;
@@ -4113,8 +3622,6 @@ function _salesWeightedPipeline(p, assignee) {
   });
   return total;
 }
-// 見込み売上を Objective の下に出す (sales project のみ)。担当で絞り込み中なら
-// その担当の 目標売上 / 進捗バーも添える。目標未設定のメンバーは見込みのみ。
 function _renderSalesPipelineInfo(p) {
   if (p.profession !== 'sales') return '';
   const member = state.oppAssignee || '';
@@ -4134,7 +3641,6 @@ function _renderSalesPipelineInfo(p) {
     valueHtml = _salesYen(pipeline);
   }
   const label = member ? `見込み売上 (${esc(_salesMemberLabel(p, member))})` : '見込み売上';
-  // pipeline-row = flex-basis:100% → Objective の次の行に改行して配置。
   return `<div class="project-info-item pipeline-row"><span class="project-info-label">${label}</span><span class="project-info-value">${valueHtml}</span></div>`;
 }
 function renderOpportunitiesSection() {
@@ -4144,8 +3650,6 @@ function renderOpportunitiesSection() {
     return `<section class="sales-board fade-in"><div class="sales-empty">商談がありません。<code>beacon opportunity add "&lt;タイトル&gt;"</code> で追加できます。</div></section>`;
   }
   const phases = p.opportunity_phases || [];
-  // fb2: 初回 render のみ terminal (成約/失注/不成立) を default 非表示に seed。
-  // 以降は user の filter 操作を尊重 (dev の hiddenStatuses=['cancelled'] と同じ default 型)。
   if (!state.oppFilterInit) {
     state.hiddenPhases = new Set(phases.filter(x => x.terminal).map(x => x.name));
     state.oppFilterInit = true;
@@ -4159,18 +3663,9 @@ function renderOpportunitiesSection() {
   return `<section class="sales-board fade-in">${toggle}${_renderOppFilterBar(phases)}${_renderAssigneeBar(opps)}${body}</section>`;
 }
 
-// ms-132 e-4562: read-only 顧客獲得 (Acquisition / 施策) view. Lists 施策 as
-// first-class cards and, under each, its linked アタックリスト (attack-list =
-// table-doc) with 打診フェーズ (outreach-phase) progress. All data comes from the
-// already-loaded project + a document-content cache (switchTab pre-warms it); this
-// view never writes — advancing phases stays a CLI/Skill action.
 function renderAcquisitionsSection() {
   const p = state.project;
   const all = p.acquisitions || [];
-  // 打ち切った (cancelled) 施策は curated なボードから外す — 進行中の作業ではないため。
-  // (opportunity board の _oppVisible が terminal を隠すのと同じ規約。CLI の
-  // `acquisition list` は inventory なので全件見せる、という surface 差は意図的。)
-  // NOTE: 'cancelled' は work_base.CANCELLED_STATUS のリテラル鏡像 (_oppVisible と同値)。
   const acqs = all.filter(a => a.status !== 'cancelled');
   if (!acqs.length) {
     return `<section class="sales-board fade-in"><div class="sales-empty">顧客獲得ターゲット (施策) がありません。<code>beacon acquisition add "&lt;施策名&gt;"</code> で追加できます。</div></section>`;
@@ -4212,23 +3707,17 @@ function _renderAcqCard(a) {
     </div>`;
 }
 
-// Attack-lists linked to a 施策: table-docs (target === acqId) whose content is
-// cached and parses as an attack-list (has the 'phase' column). Table-ness is
-// judged from the loaded content — not the list metadata's `format` field — so it
-// is robust across storage backends.
 function _acqAttackLists(acqId) {
   const cache = state.attackListContent;
   const out = [];
   for (const d of (state.documents || [])) {
     if (d.target !== acqId) continue;
     const content = cache[d.doc_id];
-    if (content === undefined) continue;             // not pre-warmed yet
+    if (content === undefined) continue;
     if (!docFormatIsTable(content)) continue;
     const model = parseTableDocPayload(content);
     if (!model || !Array.isArray(model.columns)) continue;
-    // 'phase' は attack-list スキーマの列キー (Python: attack_list.COL_PHASE) の鏡像。
-    // 変える際は両サイドを合わせること。ここが attack-list とその他 table-doc の識別点。
-    if (!model.columns.some(c => c.key === 'phase')) continue;  // attack-list marker
+    if (!model.columns.some(c => c.key === 'phase')) continue;
     out.push({ doc_id: d.doc_id, title: d.title || d.doc_id, content, model });
   }
   return out;
@@ -4266,9 +3755,6 @@ function _renderAttackList(l) {
       ${table}
     </div>`;
 }
-// ms-106 fb2: 開発 Beacon の Milestones フィルタ (filter-bar) と同じ挙動・レイアウト。
-// phase 別の hide toggle + all クリアで全表示。phase → 色は status filter の
-// f-* class に対応付けて、同じ CSS (.filter-btn.on.f-*) を再利用する。
 function _salesPhaseFilterClass(phaseName, phases) {
   const c = _salesPhaseClass(phaseName, phases);
   return { 'pp-prep': 'f-todo', 'pp-active': 'f-active', 'pp-won': 'f-done',
@@ -4286,21 +3772,14 @@ function _renderOppFilterBar(phases) {
     </div>`;
 }
 function _oppVisible(o) {
-  // e-3586/e-3587: 取消済 (cancelled) 商談はボード既定から外す (エンジンの
-  // live_opportunities と判定を揃える)。dev 側の hiddenStatuses=['cancelled'] と同型。
   if (o.status === 'cancelled') return false;
   if (state.hiddenPhases.has(o.phase)) return false;
   if (state.oppAssignee && (o.assignee || '') !== state.oppAssignee) return false;
   return true;
 }
-// ms-106 fb3: 担当ユーザーでの絞り込みバー (検索とは別。営業が「自分の商談」を見る用)。
-// 商談に登場する assignee の distinct 集合 + すべて。単一選択。
-// ms-106 fb7 (案A): 担当リストは *プロジェクトメンバー* (招待済ユーザー) 由来。
-// owner_email + members[].email を出所にし、無関係な文字列は出さない。
-// assignee 値は member の email。現在ユーザー (state.auth.email) は「(自分)」表示。
 function _salesProjectMembers() {
   const sm = state.salesMembers;
-  if (!sm) return [];  // 未取得 (project payload には無い、/members 到着待ち)
+  if (!sm) return [];
   const seen = new Set(), out = [];
   const push = (email, name) => {
     const e = (email || '').trim();
@@ -4312,7 +3791,7 @@ function _salesProjectMembers() {
 }
 function _renderAssigneeBar(_items) {
   const members = _salesProjectMembers();
-  if (members.length < 2) return '';  // 案Y: メンバー2人未満は絞り込み不要 → 非表示
+  if (members.length < 2) return '';
   const cur = state.oppAssignee || '';
   const meEmail = (state.auth && state.auth.email) || '';
   const chip = (val, label) =>
@@ -4329,9 +3808,6 @@ function _renderOppKanban(p) {
   opps.forEach(o => { if (_oppVisible(o)) (byPhase[o.phase] = byPhase[o.phase] || []).push(o); });
   let cols = '';
   phases.forEach(ph => {
-    // Column visibility mirrors the dev Milestones filter: a phase hidden in the
-    // filter-bar (state.hiddenPhases) drops its whole column (terminal phases are
-    // default-hidden until the user turns them on).
     if (state.hiddenPhases.has(ph.name)) return;
     const list = byPhase[ph.name] || [];
     const goal = ph.terminal ? (ph.outcome ? `決着 → ${esc(ph.outcome)}` : '決着') : (ph.goal ? esc(ph.goal) : '');
@@ -4357,7 +3833,6 @@ function _renderOppList(p) {
   const phases = p.opportunity_phases || [];
   const today = _salesTodayISO();
   const term = new Set(phases.filter(x => x.terminal).map(x => x.name));
-  // active (non-terminal) first, then settled; mirrors the milestone list feel.
   const opps = (p.opportunities || []).slice()
     .filter(_oppVisible)
     .sort((a, b) => {
@@ -4383,26 +3858,19 @@ function _renderOppList(p) {
   }).join('');
   return `<div class="opp-list">${rows}</div>`;
 }
-// ms-106 fb3: shared row renderer for 業務・事前計画型 work items (Opportunity
-// の activity と Account の nurturing は同型)。期日超過は赤く出す。
 function _salesWorkRows(items, kind) {
   const today = _salesTodayISO();
   const typeLabel = kind === 'nurturing' ? 'ナーチャリング' : '活動';
   return items.map(a => {
     const done = a.status === 'done';
-    // e-3587: 取消済 (cancelled) は完了と同じく取消線で見せ、期日超過も出さない。
     const cancelled = a.status === 'cancelled';
     const struck = done || cancelled;
     const overdue = !cancelled && _salesActOverdue(a, today);
     const due = a.deadline
       ? `<span class="act-due${overdue ? ' overdue' : ''}">${overdue ? '⚠ 期日超過 ' : '期日 '}${esc(a.deadline)}</span>`
       : '';
-    // e-3541: a work item (act-/nrt-) shows the communications nested under it,
-    // so 「どの活動を果たした証跡か」 stays visible where it belongs (data model
-    // already nests them; we render to match instead of flattening).
     const comms = _salesCommsOrdered(a);
     const nested = _salesCommRows(comms, { nested: true });
-    // FB: 活動配下の comm を畳めるトグル。noise を減らして「その活動/フェーズの状態」だけ見たい時用。
     const collapsed = a.id && state.collapsedComms.has(a.id);
     const commToggle = (comms.length && a.id)
       ? `<button class="act-comm-toggle" data-action="toggle-act-comms" data-act-id="${esc(a.id)}">やり取り ${comms.length} ${collapsed ? '▸' : '▾'}</button>`
@@ -4424,9 +3892,7 @@ function _salesWorkRows(items, kind) {
 function _renderOppActivities(o) {
   const acts = o.activities || [];
   if (!acts.length) return `<div class="act-empty">Activity はまだありません。</div>`;
-  // FB: 完了を隠すフィルタ。todo だけ表示 = そのフェーズの残アクションが見える。
   const hide = state.salesHideDone;
-  // e-3587: 取消済 (cancelled) は未消化ではない — 「完了を隠す」時は done と同様に隠す。
   const shown = hide ? acts.filter(a => a.status !== 'done' && a.status !== 'cancelled') : acts;
   const doneN = acts.filter(a => a.status === 'done' || a.status === 'cancelled').length;
   const toggle = `<button class="acts-filter${hide ? ' on' : ''}" data-action="sales-toggle-hide-done">${hide ? '完了を表示' : '完了を隠す'}${doneN ? ' (' + doneN + ')' : ''}</button>`;
@@ -4438,16 +3904,11 @@ function _renderNurturings(a) {
   if (!items.length) return `<div class="act-empty">Nurturing はまだありません。</div>`;
   return _salesWorkRows(items, 'nurturing');
 }
-// e-3547: 面談 (Meeting, mtg-) を商談詳細に忠実表示する。UI は証跡を一貫して全部
-// 出す方針なので、重複の是正は skill 側 (e-3536/e-3548) が担い、UI は隠さず出す。
-// meeting は現状 opp 直下 (活動 link 無し) なので opp レベルのセクションで出す。
 function _salesMeetingBadge(status) {
   const map = { scheduled: ['予定', 'sched'], ended: ['実施済', 'ended'], cancelled: ['キャンセル', 'cancd'] };
   const pair = map[status] || [status || '—', 'sched'];
   return `<span class="mtg-status ${pair[1]}">${esc(pair[0])}</span>`;
 }
-// 前進ゲートのコンパクト chip — リスト/カンバン行用。空(発火源 未紐づけ = 要確保)を
-// warning 色で、確定を accent で。決着/未移行/gate 無しは何も出さない (行を汚さない)。
 function _salesGateChip(o, phases) {
   if (!(o.gates || []).length) return '';
   const term = new Set(phases.filter(x => x.terminal).map(x => x.name));
@@ -4458,8 +3919,6 @@ function _salesGateChip(o, phases) {
     ? '<span class="gate-chip confirmed" title="前進ゲート: 確定 (発火源 ' + esc(open.anchor) + ')">● ゲート確定</span>'
     : '<span class="gate-chip empty" title="前進ゲート: 空 (発火源 未紐づけ)">○ ゲート空</span>';
 }
-// 前進ゲート (advance gate) — 商談の判定関門。現在の状態 (空/確定/決着) を1行で、
-// done ゲート列を「通過フェーズ履歴」タイムラインで見せる (advance/retry/terminal)。
 function _salesOpenGate(o) {
   return (o.gates || []).find(g => g.status === 'open') || null;
 }
@@ -4475,8 +3934,6 @@ function _salesGateOutcomeBadge(outcome) {
     default:         return '';
   }
 }
-// 詳細ブロックの「前進ゲート」行 = 現在の状態。遷移日の temporal バッジを内包する
-// (空 = 発火源を確保せよ / 確定 = 完了に向け準備せよ, SPEC 方針5B)。
 function _salesGateStateRow(o, phases) {
   const gates = o.gates || [];
   if (!gates.length) return '';
@@ -4491,8 +3948,6 @@ function _salesGateStateRow(o, phases) {
     ? `<span class="gate-state confirmed">● 確定</span> 発火源: ${esc(anchor)} ${badge}`
     : `<span class="gate-state empty">○ 空</span> 発火源 未紐づけ ${badge}`;
 }
-// 通過フェーズ履歴 = done ゲート列 (古→新) + 進行中の open ゲート。完了を隠す時は
-// done ゲートを畳み、進行中だけ見せる (FB: 完了アイテムを隠す対象に含める)。
 function _renderAdvanceGate(o, phases) {
   const gates = o.gates || [];
   if (!gates.length) return '';
@@ -4524,7 +3979,6 @@ function _renderAdvanceGate(o, phases) {
 }
 function _renderMeetings(o) {
   const all = o.meetings || [];
-  // FB: 完了を隠す時は終了/取消の面談を畳む (進行中の予定だけ見たい)。
   const hideDone = state.salesHideDone;
   const mtgs = hideDone ? all.filter(m => m.status === 'scheduled' || m.status === 'unscheduled') : all;
   if (!mtgs.length) return '';
@@ -4551,9 +4005,6 @@ function _renderMeetings(o) {
   const hidden = hiddenN > 0 ? ` <span class="text-dim">(終了 ${hiddenN} 件を非表示)</span>` : '';
   return `<div class="opp-acts-head">面談 (Meeting) (${mtgs.length})${hidden}</div>${rows}`;
 }
-// ms-174: 契約 (Contract) — 締結の有無を第一級で持つ work-item。activity とは別枠で
-// 出し、締結済み/未締結・締結日・「成約の前提 (gating) か」を見せる。取消済は畳む。
-// gating な締結済み契約が無ければ見出しに ⚠ を出す (= 成約の前提が未達, SPEC 方針1)。
 function _renderOppContracts(o) {
   const all = (o.contracts || []).filter(c => c.status !== 'cancelled');
   if (!all.length) return '';
@@ -4580,17 +4031,10 @@ function _renderOppContracts(o) {
   const warn = gatingSigned ? '' : ` <span class="warn">⚠ 成約の前提 (gating) の締結済み契約なし</span>`;
   return `<div class="opp-acts-head">契約 (Contract) (${signedN}/${all.length} 締結済み)${warn}</div>${rows}`;
 }
-// ms-107 e-3432: Communication (証跡・事後記録型 = 営業の Commit). Activity が
-// 「予定」なのに対し、これは source を辿れる「事実」の追記ログ。oldest→newest
-// で並べ、送受信の向き・媒体・要約・出典リンクを出す。ball は最新の向きから導出。
 function _salesCommTime(c) {
   return c.occurred_at || c.created_at || '';
 }
 function _salesCommsGather(target) {
-  // e-3503 — gather the target's own communications plus those nested under its
-  // work items (activities/nurturings), mirroring the model's
-  // _gather_communications so the log is complete regardless of nesting. Old
-  // flat records (pre-nesting) are still included via the target level.
   const t = target || {};
   const out = ((t.communications) || []).slice();
   (t.activities || []).forEach(a => out.push(...((a.communications) || [])));
@@ -4602,7 +4046,6 @@ function _salesCommsOrdered(target) {
   return comms
     .map((c, i) => [c, i])
     .sort((x, y) => {
-      // Untimed records sort after all dated ones, then keep insertion order.
       const a = _salesCommTime(x[0]), b = _salesCommTime(y[0]);
       const ae = a === '', be = b === '';
       if (ae !== be) return ae ? 1 : -1;
@@ -4612,7 +4055,6 @@ function _salesCommsOrdered(target) {
     .map(pair => pair[0]);
 }
 function _salesDeriveBall(target) {
-  // e-3587: 取消済 (cancelled) の証跡はボール導出に数えない (エンジンと一致)。
   const comms = _salesCommsOrdered(target).filter(c => c.status !== 'cancelled');
   if (!comms.length) return '';
   const dir = comms[comms.length - 1].direction;
@@ -4620,13 +4062,8 @@ function _salesDeriveBall(target) {
   if (dir === 'outbound') return 'counterpart';
   return '';
 }
-// e-3451: a communication may fulfill a specific 予定 (Activity / Nurturing).
-// Resolve its description so the row shows "どの予定を果たしたか" (dev の
-// commit→task resolves の営業版), falling back to the raw id.
 function _salesLinkedLabel(linkedId) {
   if (!linkedId) return '';
-  // Only work-item links (act-/nrt-) are meaningful here; a linked_id pointing
-  // at the deal/account container itself is not a "果たした予定", so show nothing.
   if (linkedId.indexOf('act-') !== 0 && linkedId.indexOf('nrt-') !== 0) return '';
   const p = state.project || {};
   let desc = '';
@@ -4645,13 +4082,6 @@ function _salesLinkedLabel(linkedId) {
   const short = text.length > 20 ? text.slice(0, 20) + '…' : text;
   return `<span class="comm-link" title="${esc('この予定を果たした: ' + text)}">↳ ${esc(short)}</span>`;
 }
-// e-3542: LEGACY ref-only fallback. Records written after PR #495 store a proper
-// permalink in source.url, built by the canonical `build_gmail_permalink`
-// (lib/sales_entities.py) — the single source of truth. This function only runs
-// for older records that have a source.ref but no source.url, so it uses the
-// login-order `u/0` (no send identity is available on those rows). Keep it
-// algorithmically consistent with the canonical builder: strip surrounding `<>`,
-// require an '@' (a bare thread-id 0-hits), and URL-encode the rfc822msgid query.
 function _salesRefToHref(ref, channel) {
   if (!ref) return '';
   const ch = (channel || '').toLowerCase();
@@ -4665,7 +4095,7 @@ function _salesCommRows(comms, opts) {
   const nested = opts && opts.nested;
   return comms.map(c => {
     const inbound = c.direction === 'inbound';
-    const cancelled = c.status === 'cancelled';  // e-3587: 取消済証跡は取消線表示
+    const cancelled = c.status === 'cancelled';
     const arrow = inbound ? '←' : '→';
     const label = inbound ? '受信' : '送信';
     const src = c.source || {};
@@ -4675,8 +4105,6 @@ function _salesCommRows(comms, opts) {
       ? `<a class="comm-src" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(ref || href)}">出典 ↗</a>`
       : (ref ? `<span class="comm-src ref" title="${esc(ref)}">出典 ${esc(ref)}</span>` : '');
     const when = _salesCommTime(c);
-    // e-3544 (UI): 詳細トグル。展開すると本文(あれば)＋全メタ情報を出す。本文欄
-    // (body/detail) は e-3544 skill 側で入る予定で、入れば最上部に自動表示される。
     const expanded = c.id && state.expandedComms.has(c.id);
     const detailBtn = c.id
       ? `<button class="comm-detail-btn" data-action="toggle-comm" data-comm-id="${esc(c.id)}">${expanded ? '詳細 ▲' : '詳細 ▾'}</button>`
@@ -4696,7 +4124,6 @@ function _salesCommRows(comms, opts) {
     </div>`;
   }).join('');
 }
-// e-3544 (UI): 1件の Communication の詳細パネル。行に収まらない全フィールドを出す。
 function _salesCommDetailRow(k, v) {
   return `<div class="cd-row"><span class="cd-key">${esc(k)}</span><span class="cd-val">${v}</span></div>`;
 }
@@ -4729,7 +4156,6 @@ function _salesCommDetail(c) {
   rows.push(_salesCommDetailRow('ID', `<span class="ent-id">${esc(c.id || '')}</span>`));
   return `<div class="comm-detail">${rows.join('')}</div>`;
 }
-// Trim an ISO datetime to a compact date/time for the证跡 log (YYYY-MM-DD HH:MM).
 function _salesShortDate(iso) {
   if (!iso) return '';
   const m = String(iso).match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
@@ -4737,10 +4163,6 @@ function _salesShortDate(iso) {
   return m[2] ? `${m[1]} ${m[2]}` : m[1];
 }
 function _renderCommunications(target) {
-  // e-3541: communications that fulfilled a specific 活動/ナーチャリング now
-  // render nested under that work item (see _salesWorkRows). This section keeps
-  // the deal-level ball + total, and lists only the orphan communications that
-  // are attached to the deal/account directly (no linked work item).
   const all = _salesCommsOrdered(target);
   const orphans = _salesCommsOrdered({ communications: (target.communications || []) });
   const ball = _salesDeriveBall(target);
@@ -4761,10 +4183,7 @@ function renderAccountsSection() {
   if (!accs.length) {
     return `<section class="sales-board fade-in"><div class="sales-empty">顧客 (Account) がありません。<code>beacon account add "&lt;会社名&gt;"</code> で追加できます。</div></section>`;
   }
-  // ms-106 fb7: Account にも担当絞り込み (商談タブと同じ member 由来・state 共有)。
   const filterBar = _renderAssigneeBar(accs);
-  // ms-115 e-3789: 顧客フェーズ (未接触/リード/未成約顧客/成約顧客) で絞り込む。未接触
-  // (生リスト) が増えても一覧を読めるようにする。商談の phase フィルタと同型。
   const phaseFilterBar = _renderAccountPhaseFilterBar(p.account_phases);
   const shown = accs
     .filter(a => !state.oppAssignee || (a.assignee || '') === state.oppAssignee)
@@ -4776,7 +4195,6 @@ function renderAccountsSection() {
     const nc = (a.contacts || []).length;
     const nn = (a.nurturings || []).length;
     const expanded = state.expanded.has(a.id);
-    // クリックで展開 → ナーチャリング一覧。詳細ボタン → モーダル (Contact + 関連商談)。
     const body = expanded ? `<div class="acc-body">
         <div class="opp-acts-head">Nurturing (${nn})</div>${_renderNurturings(a)}
       </div>` : '';
@@ -4792,8 +4210,6 @@ function renderAccountsSection() {
   }).join('');
   return `<section class="sales-board fade-in">${filterBar}${phaseFilterBar}<div class="acc-list">${rows}</div></section>`;
 }
-// ms-115 e-3789: 顧客フェーズ絞り込みバー (商談の _renderOppFilterBar と同型)。
-// account_phases が無い / 1 段以下なら出さない (絞る意味がない)。
 function _renderAccountPhaseFilterBar(phases) {
   const names = (phases || []).map(p => p.name);
   if (names.length < 2) return '';
@@ -4818,7 +4234,6 @@ function renderAccountModal(accId) {
         <div class="sm-contact-sub">${[c.role, c.email, c.phone].filter(Boolean).map(esc).join(' · ') || '—'}</div>
       </div>`).join('')
     : `<div class="act-empty">Contact は登録されていません。</div>`;
-  // ms-106 fb1: this account's opportunities, split 現在(進行中) / 過去(決着済).
   const p = state.project || {};
   const phaseDefs = p.opportunity_phases || [];
   const term = new Set(phaseDefs.filter(x => x.terminal).map(x => x.name));
@@ -4849,9 +4264,6 @@ function renderAccountModal(accId) {
     </div>
   </div>`;
 }
-// ms-106 fb1: opportunity detail modal (opened from a kanban card / account modal).
-// Read-only mirror of the deal: account, colored phase, transition-date, engine
-// fields (goal_amount / probability / deadline / status), then activities.
 function renderOpportunityModal(oppId) {
   const p = state.project || {};
   const o = (p.opportunities || []).find(x => x.id === oppId);
@@ -4895,8 +4307,6 @@ function renderMainContentArea() {
   if (!state.project) return;
   const el = document.getElementById('main-content');
   if (!el) {
-    // Shell not mounted — promote to full render. Skip during IME composition
-    // so we don't blow away the search input mid-stroke.
     if (_isComposing) {
       _pendingDataRender = render;
       return;
@@ -4908,13 +4318,6 @@ function renderMainContentArea() {
   el.querySelectorAll('[data-action]').forEach(node => node.addEventListener('click', handleAction));
 }
 
-/**
- * renderShell (ms-46 e-743): single-source-of-truth shell HTML.
- * Tab-bar, section dispatch, header/footer are defined here once and used
- * by both Web (this file) and Tauri (desktop/dist/index.html via build.py).
- * Platform-specific differences are read from `PLATFORM` declared in the
- * SKIP block (Web) or in desktop/layer.js (Tauri).
- */
 function renderShell(app) {
   const p = state.project;
   const sorted = sortMilestones(p.milestones || []);
@@ -4968,10 +4371,6 @@ function renderShell(app) {
     ${renderRootHeader(p.root)}
 
     ${(() => {
-      // ms-162 e-5835 — root header が objective を出したら project-info の
-      // Objective 行は重複になるので落とす (両者は同一の on-project objective が
-      // 出典)。root/narrative が未投影 (本番デプロイ前) なら root header は
-      // objective を出せないので、従来通り p.objective をここで見せる (= 後退回避)。
       const rootObjectiveShown = !!(p.root && p.root.narrative && p.root.narrative.objective);
       const showObjectiveLine = !rootObjectiveShown && !!p.objective;
       const show = showObjectiveLine || retro || p.profession === 'sales';
@@ -5009,7 +4408,6 @@ function renderShell(app) {
 
 // @BUILD:SKIP-START
 
-// Platform hooks for renderShell (ms-46 e-743). Tauri equivalent in desktop/layer.js.
 const PLATFORM = {
   headerTag: 'beacon',
   getConnectionTitle: () => 'live = WebSocket push from server',
@@ -5019,27 +4417,17 @@ const PLATFORM = {
     ? `<button class="sort-toggle" data-action="archive-project" style="font-size:0.65rem;color:var(--text-dim);">Archive</button>`
     : '',
   footerStaggerClass: 'stagger-4',
-  // ms-72 e-1774 — Account-menu items. Web shows Admin + Sign out (cloud
-  // session, browser auth). Tauri shows a short hint pointing to the CLI
-  // because cloud_logout is not yet wired in the Rust layer (= 意図的差分,
-  // documented in CORE doc K8AhPgjpDG3mEa4eVm37 §Tauri-only differences).
   accountMenuItemsHTML: () => `
     <button class="account-menu-item" data-action="goto-admin">Admin</button>
     <button class="account-menu-item danger" data-action="logout">Sign out</button>
   `,
 };
 
-// DataSource (ms-46 e-728): Web implementation (fetch via api() helper).
-// Tauri equivalent in desktop/layer.js. SHARED switchTab/openDocument/openRetro
-// only see this interface — no api() or invoke() leaks out of the SHARED region.
 const dataSource = {
   loadDocuments: async () => { state.documents = await api(`/api/projects/${state.projectId}/documents`); },
   loadRetros: async () => { state.retros = await api(`/api/projects/${state.projectId}/retros`); },
   loadRetroContent: async (week) => { state.retroContent = await api(`/api/projects/${state.projectId}/retros/${week}`); },
   loadSessionNotes: async () => { state.sessionNotes = await api(`/api/projects/${state.projectId}/notes`); },
-  // ms-57 e-1041: Session Log sub-view feed. Limit defaults to 5 — slightly
-  // more than the SPEC §10 "directly 3" so we can render scroll context
-  // without paginating in this minimal UI.
   loadSessionLogs: async () => {
     try {
       state.sessionLogs = await api(`/api/projects/${state.projectId}/session_logs?limit=5`);
@@ -5047,11 +4435,6 @@ const dataSource = {
       state.sessionLogs = [];
     }
   },
-  // ms-162 e-5833 — fetch the unified decision-arm stream (ms-154 decision_events).
-  // Bounded read (limit=500); the stream is append-only so the newest window is
-  // what a target detail cares about. On any failure (404 where the decision
-  // routes aren't deployed, local mode, 502) we settle to [] so the decision-log
-  // panel simply stays hidden rather than surfacing an error to the user.
   loadDecisions: async () => {
     try {
       const r = await api(`/api/projects/${state.projectId}/decisions?limit=500`);
@@ -5060,10 +4443,6 @@ const dataSource = {
       state.decisions = [];
     }
   },
-  // ms-162 e-5837 — fetch the resolved deliverable (produced-value) projection.
-  // Same fail-soft contract as loadDecisions: on any failure (404 where the
-  // deliverable route isn't deployed, local mode, 502) settle to [] so the
-  // deliverable panel simply stays hidden rather than surfacing an error.
   loadDeliverables: async () => {
     try {
       const r = await api(`/api/projects/${state.projectId}/deliverables`);
@@ -5073,18 +4452,11 @@ const dataSource = {
     }
   },
   loadDocumentContent: async (docId) => { state.documentContent = await api(`/api/projects/${state.projectId}/documents/${docId}`); },
-  // ms-132 e-4562: GET a document's body by id and RETURN it — the `get` prefix
-  // (vs the `load*` methods that mutate state) signals this is a pure fetch that
-  // does NOT touch the single-slot state.documentContent. Used by the read-only
-  // Acquisition view to pre-warm attack-list (table-doc) contents for progress.
   getDocContentById: async (docId) => {
     const d = await api(`/api/projects/${state.projectId}/documents/${docId}`);
     return (d && d.content) || '';
   },
 
-  // ms-69 / e-1659 v3 — cross-project live sessions (= ONLINE AGENTS section
-  // in the sidebar + Settings>Agents table). Falls back to an empty list when
-  // offline / unauthenticated.
   loadOnlineSessions: async () => {
     try {
       state.onlineSessions = await api('/api/me/sessions?live_only=true&since_minutes=10');
@@ -5092,11 +4464,6 @@ const dataSource = {
       state.onlineSessions = [];
     }
   },
-  // ms-69 / e-1659 v3 — caller's project memberships (= /api/me/projects).
-  // Used by the Settings project-pulldown so the user can jump between
-  // projects they belong to.
-  // ms-78 / e-1909 — caller's own profile. Returns
-  // {user_id, email, display_name}.
   loadMyProfile: async () => {
     try {
       state.myProfile = await api('/api/me/profile');
@@ -5116,14 +4483,6 @@ const dataSource = {
       state.myProjects = [];
     }
   },
-  // ms-118 / e-4236 slice2 — org 俯瞰 (read-only) が消費する 2 本の取得。
-  // loadOrgs   : caller が member の org 一覧 (= GET /api/orgs)。
-  // loadOrgOverviews : team org ごとに GET /api/orgs/{id}/overview を並列取得し、
-  //   org_id → {org_id, name, projects:[{project_id, name, members:[{user_id,
-  //   role, external_guest}]}]} を state.orgOverviews に積む。overview endpoint
-  //   は participation-only 準拠 (= caller が参加している project のみ列挙) なので、
-  //   ここでの表示も「org 所属だけでは project は見えない」を自然に反映する。
-  //   個別 org の失敗は null に落として他 org の描画を止めない (= 部分開示に強い)。
   loadOrgs: async () => {
     try {
       state.orgs = await api('/api/orgs');
@@ -5133,8 +4492,6 @@ const dataSource = {
   },
   loadOrgOverviews: async () => {
     state.orgOverviews = state.orgOverviews || {};
-    // 俯瞰の対象は team org (= 明示的に立てた法人 org、org-t-*) のみ。personal org
-    // (org-p-*) は user 個人の器なので俯瞰 UI には出さない (SPEC 受入条件7 の意図)。
     const teamOrgs = (state.orgs || []).filter(
       o => o && typeof (o.org_id || '') === 'string' && (o.org_id || '').startsWith('org-t-'));
     await Promise.all(teamOrgs.map(async (o) => {
@@ -5146,8 +4503,6 @@ const dataSource = {
       }
     }));
   },
-  // ms-43 e-631: unified cross-entity search.
-  // Returns {results, total, facets, limit, offset}. Caller manages state.search* fields.
   searchProject: async (params) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params || {})) {
@@ -5158,17 +4513,9 @@ const dataSource = {
     const query = qs.toString();
     return await api(`/api/projects/${state.projectId}/search${query ? '?' + query : ''}`);
   },
-  // ms-70 e-1718 — DM approval history (Settings > Audit).
-  // Read-only audit feed; per SPEC 設計方針 3 the approve/deny decision lives
-  // in the terminal, so this method has no companion "decide" route — the
-  // Web UI never surfaces decision controls.
   loadDmApprovalHistory: async (pid, limit) => api(
     `/api/projects/${pid}/dm/approval/history?limit=${encodeURIComponent(limit || 50)}`,
   ),
-  // ms-72 e-1774 — Member admin (Settings > Projects & Members).
-  // Web routes through cloud REST; Tauri's mirror in layer.js returns a
-  // "cloud-only / use Web UI" hint until Rust bindings land (= 意図的差分).
-  // Throws on HTTP error so callers can surface the message.
   loadProjectMembers: async (pid) => api(`/api/projects/${pid}/members`),
   inviteMember: async (pid, email, role) => api(
     `/api/projects/${pid}/members`,
@@ -5190,10 +4537,6 @@ const dataSource = {
     `/api/projects/${pid}/members/${encodeURIComponent(email)}`,
     { method: 'DELETE' },
   ),
-  // ms-78 e-1803 — Token-based invitation flow.
-  // Web flow: owner POSTs email+role → server returns plaintext token + URL ONCE,
-  // we show it in a copy-to-clipboard modal. Pending invitations can be listed
-  // and cancelled. The plaintext is never returned again.
   createInvitation: async (pid, email, role) => api(
     `/api/projects/${pid}/invitations`,
     {
@@ -5207,7 +4550,6 @@ const dataSource = {
     `/api/projects/${pid}/invitations/${encodeURIComponent(invitationId)}`,
     { method: 'DELETE' },
   ),
-  // ms-78 e-1804 — Public landing endpoints (no project_id known up front).
   previewInvitation: async (token) => api(
     `/api/invitations/${encodeURIComponent(token)}`,
   ),
@@ -5219,9 +4561,6 @@ const dataSource = {
       body: JSON.stringify({ display_name: displayName || '' }),
     },
   ),
-  // ms-72 e-1774 — Project archive / unarchive. ``action`` ∈ {'archive','unarchive'}.
-  // Web hits the REST endpoint; Tauri's mirror in layer.js calls the cloud-mode
-  // Rust binding (`cloud_archive_project` / `cloud_unarchive_project`).
   setProjectArchived: async (pid, action) => api(
     `/api/projects/${pid}/${action}`,
     { method: 'POST' },
@@ -5241,11 +4580,6 @@ function render() {
     return;
   }
 
-  // Once the user has expressed intent to view a project (state.projectId set),
-  // don't bounce back to the selector while project data is still loading.
-  // Multiple async sources (version fetch, WS open, project fetch) can each
-  // call render() in any order \u2014 we must keep the loading state visible until
-  // state.project is actually populated.
   if (!state.project && state.projectId) {
     if (!app.querySelector('.loading')) {
       app.innerHTML = `<div class="loading"><div class="loading-bar"></div><div class="loading-text">Loading</div></div>`;
@@ -5281,10 +4615,6 @@ function renderProjectSelector(app) {
   bindEvents();
 }
 
-// Install prompt shown in the empty-state view when the signed-in user has no
-// project yet. Mirrors join.html buildSetupPrompt for structure, but omits the
-// invite_token flow (this path is for creating a fresh project) and lands on
-// /beacon-init instead of /beacon-onboard.
 const BEACON_CLI_SETUP_PROMPT = `Beacon プロジェクトを始めます。Beacon は AI / 人間が一緒にプロジェクトの記録を残す道具です。
 
 タスク:
@@ -5370,7 +4700,6 @@ function renderEmptyState(app) {
       <button class="empty-state-btn-link" data-action="logout">Sign in with a different account</button>
     </div>
   `;
-  // Wire the copy button locally (bindEvents doesn't know about this action).
   const copyBtn = app.querySelector('[data-action="copy-setup-prompt"]');
   if (copyBtn) {
     copyBtn.addEventListener('click', async () => {
@@ -5382,7 +4711,6 @@ function renderEmptyState(app) {
           setTimeout(() => { status.textContent = ''; }, 1500);
         }
       } catch (_e) {
-        // Clipboard blocked — fall back to selecting the text so the user can ⌘C.
         const pre = app.querySelector('[data-prompt-body]');
         if (pre) {
           const range = document.createRange();
@@ -5402,11 +4730,6 @@ function renderEmptyState(app) {
 }
 // @BUILD:SKIP-END
 
-// ms-46 e-757: client-side fallback for task counts. Mirrors server-side
-// `count_task_status` (lib/core.py). Cloud WS / REST normally arrive with
-// `total_tasks` / `done_tasks` already populated by `_enrich_project`, but
-// Tauri local mode reads project.json directly via invoke and gets no
-// enrichment. Computing here ensures the count always renders.
 function countTasksRecursive(entries) {
   let total = 0, done = 0;
   for (const e of entries || []) {
@@ -5423,14 +4746,6 @@ function countTasksRecursive(entries) {
   return { total, done };
 }
 
-// ms-162 e-5833 — decision-log (portable render 部品).
-// PURE functions: given the decision stream + a target, they select and render
-// the ms-154 decision-arm events for that target. They read only their
-// arguments — no state, no fetch primitive — so the ms-159 shell can reuse
-// them verbatim (data plumbing stays the shell's job; these only render).
-
-// decided_by 語彙 → 読み手向けラベル (decision_vocab.DECIDED_BY と対応)。
-// autonomous-AI が最も監査価値が高い (= 人間が見ていない AI 単独判断) ので強調する。
 const DECIDED_BY_LABEL = {
   'autonomous-AI': 'AI単独 (人間未確認)',
   'AI-proposed-human-chose': 'AI提案→人間選択',
@@ -5438,16 +4753,6 @@ const DECIDED_BY_LABEL = {
   'programmatic': '機械的',
 };
 
-// Select the decision events that belong to a target — works for ANY target
-// class (milestone / opportunity / account), which is what makes it a shared
-// L1/L2 dimension (ms-162 §方針2b: factor the shared frame out, compose into
-// each per-class detail view, don't fold render paths). A decision links to a
-// target either directly (related.target_id === target.id, the cross-class
-// signal) or through a task that lives under it (related.task_id matches one of
-// its entry ids — the milestone path; opportunity/account carry no entries so
-// they fall back to the target_id match). The task-id path lets task-scoped
-// decisions (e.g. task-done 判定) surface on the owning target even when the
-// writer only stamped related.task_id.
 function decisionsForTarget(allDecisions, target) {
   if (!Array.isArray(allDecisions) || !allDecisions.length || !target) return [];
   const taskIds = new Set();
@@ -5464,12 +4769,10 @@ function decisionsForTarget(allDecisions, target) {
     if (rel.task_id && taskIds.has(rel.task_id)) return true;
     return false;
   });
-  // newest first — a target detail reads "what was just decided" top-down.
   rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   return rows;
 }
 
-// Render one decision-arm event: what / why / 誰が / 根拠 / 関連。
 function renderDecisionEvent(d) {
   if (!d) return '';
   const kind = d.kind ? `<span class="dec-kind">${esc(d.kind)}</span>` : '';
@@ -5506,20 +4809,6 @@ function renderDecisionEvent(d) {
     </div>`;
 }
 
-// Render the decision-log panel for a target. Returns '' when there are no
-// decisions, so a target with none shows nothing extra (produced-but-invisible
-// stays quiet; only real decision streams take up space).
-//
-// ms-162 e-5956 (AX advisory b): the caller may pass {loading:true} while the
-// project-wide decision stream is still being fetched (state.decisions === null).
-// During load the filtered result is legitimately empty, but that is NOT the
-// same as "this target has no decisions" — so render a loading placeholder
-// instead of '' / an empty message, and let the re-render after the fetch settle
-// to the real content or to '' when the target genuinely has none.
-//
-// ms-162 e-5956 (AX advisory c): the heading label is "decision" to match the
-// English sub-tab label (siblings work-item / evidence / decision) — the panel
-// title used to read 決定ログ, which split languages with the tab that opens it.
 function renderDecisionLog(decisions, opts) {
   const loading = !!(opts && opts.loading);
   if (!Array.isArray(decisions) || !decisions.length) {
@@ -5538,23 +4827,10 @@ function renderDecisionLog(decisions, opts) {
     </div>`;
 }
 
-// ms-162 e-5956 — single truth source for "is the decision stream still loading?".
-// The stream is fetched lazily; before it lands, state.decisions is null (an empty
-// array means "loaded, none"). Every decision-log callsite (ms card sub-tab +
-// opportunity / account modals) must ask this ONE getter instead of re-writing the
-// `state.decisions === null` sentinel inline — so a future change to how "pending"
-// is decided (e.g. folding in state.decisionsLoading) lives in one place and can't
-// drift a callsite into a silent not-loading verdict. (PR#722 review consensus:
-// AX + maintainability both flagged the inline sentinel duplication.)
 function isDecisionsPending() {
   return state.decisions === null;
 }
 
-// ms-162 e-5833 — lazy-load the project-wide decision stream once, on the first
-// open of ANY target detail (milestone card / opportunity modal / account
-// modal). Idempotent: guarded by state.decisions === null so repeated opens
-// don't re-fetch. Kept separate from the pure render 部品 above (this one is the
-// impure loader trigger; it routes through dataSource, never the fetch helper).
 function ensureDecisionsLoaded() {
   if (state.decisions === null && !state.decisionsLoading) {
     state.decisionsLoading = true;
@@ -5562,25 +4838,14 @@ function ensureDecisionsLoaded() {
   }
 }
 
-// ms-162 e-5837 — deliverable (produced-value) panel (portable render 部品).
-// PURE functions: given the RESOLVED deliverable rows (from GET
-// /api/projects/{id}/deliverables), render "what value has this project
-// produced" — the gap the 発端 named (deliverables were CLI-readable but the UI
-// showed only the arm's kind label). Each row's `resolved` carries a
-// strategy-specific body; render each strategy in its own readable shape.
-// Reads only its arguments (no state / fetch) so the ms-159 shell can reuse it.
 const _DLV_PREVIEW_CHARS = 240;
 
-// PR#727 AX advisory: `projector` は内部スキーマ名なので raw の「projector=changelog」を
-// そのまま出すと非開発者の読み手に意味が伝わらない。生成戦略を読み手向けの日本語に
-// 変換して出す (未知の値は原文にフォールバック)。
 const _DLV_PROJECTOR_LABEL = {
   changelog: '変更履歴から集計',
   rollup: '達成の積み上げ',
   doc: 'ドキュメント',
 };
 
-// Render ONE deliverable row: its label + projector, then the resolved content.
 function renderDeliverableItem(d) {
   if (!d) return '';
   const label = d.label || d.kind || '(no label)';
@@ -5591,10 +4856,6 @@ function renderDeliverableItem(d) {
   const head = `<div class="dlv-head"><span class="dlv-label">${esc(label)}</span>${tclass}${projector}</div>`;
   const r = (d && d.resolved) || {};
   if (!r.found) {
-    // Unresolved pointer is not hidden — a broken deliverable must be visible, not
-    // silently absent (symmetric with the CLI --resolve non-zero exit). PR#727 AX
-    // advisory: when the resolver gave no error string, still show minimal context
-    // (strategy / ref) so the reader isn't left with a bare "resolve failed".
     let err = r.error ? esc(r.error) : '';
     if (!err) {
       const bits = [];
@@ -5629,8 +4890,6 @@ function renderDeliverableItem(d) {
     body = `<div class="dlv-doc-title">${title} <span class="dlv-doc-len">(${(r.content || '').length} 文字)</span></div>` +
            (shown ? `<div class="dlv-doc-preview">${esc(shown)}${ell}</div>` : '');
   } else {
-    // PR#727 AX advisory: 未知の strategy で「resolved」という語を出すと resolved
-    // フィールド (= 解決済みか) の値と読み違えられる。中立な文言にする。
     body = strategy
       ? `<div class="dlv-total">${esc(strategy)} 形式</div>`
       : `<div class="dlv-total">(内容を表示できません)</div>`;
@@ -5638,10 +4897,6 @@ function renderDeliverableItem(d) {
   return `<div class="dlv-item">${head}${body}</div>`;
 }
 
-// Render the deliverable panel. Returns '' when there are no deliverables so a
-// project that has produced nothing yet shows nothing extra (produced-but-
-// invisible stays quiet). While the stream is still loading, show a placeholder
-// instead of '' so the panel doesn't read as "no value produced" mid-fetch.
 function renderDeliverables(deliverables, opts) {
   const loading = !!(opts && opts.loading);
   if (!Array.isArray(deliverables) || !deliverables.length) {
@@ -5660,14 +4915,6 @@ function renderDeliverables(deliverables, opts) {
     </section>`;
 }
 
-// ms-162 e-6219 — per-target produced value. The deliverable projection is a
-// per-CLASS union (ONE changelog row for dev, one rollup for sales, …); the
-// changelog row carries per-ENTRY producing-target attribution (source_target,
-// threaded server-side in e-6219). This filters those entries down to ONE
-// target so a target detail can show "what THIS target produced" — the
-// deliverable analog of decisionsForTarget. Class-level rows that carry no
-// per-entry attribution (rollup / doc) are project-level only, so they surface
-// on the root/project union, never on an individual target.
 function deliverablesForTarget(deliverables, target) {
   if (!Array.isArray(deliverables) || !deliverables.length || !target) return [];
   const out = [];
@@ -5681,12 +4928,6 @@ function deliverablesForTarget(deliverables, target) {
   return out;
 }
 
-// Render ONE per-target produced-value entry (title / summary / category /
-// status). A retired/superseded entry would not reach here (the resolver's
-// entries are the active set), but a non-active status is still labelled if
-// present. Kept a sibling of renderDeliverableItem (which renders the
-// class-level union rows) rather than reused: a per-target entry is a changelog
-// row, not a resolved deliverable pointer, so the two shapes differ.
 function renderDeliverableTargetEntry(e) {
   if (!e) return '';
   const title = esc(e.title || '(no title)');
@@ -5698,9 +4939,6 @@ function renderDeliverableTargetEntry(e) {
   return `<div class="dlv-item"><div class="dlv-head"><span class="dlv-label">${title}</span>${cat}${status}${ref}</div>${summary}</div>`;
 }
 
-// Render the per-target produced-value list. Returns '' for empty so the caller
-// chooses the empty-state copy (per e-6219 gate: "まだ記録された価値はありません",
-// shown not hidden — a target with no recorded value yet is a valid empty state).
 function renderDeliverablesForTarget(entries) {
   if (!Array.isArray(entries) || !entries.length) return '';
   return `
@@ -5709,15 +4947,10 @@ function renderDeliverablesForTarget(entries) {
     </section>`;
 }
 
-// ms-162 e-5837 — single truth source for "is the deliverable projection still
-// loading?" (mirrors isDecisionsPending — one place reads the null sentinel).
 function isDeliverablesPending() {
   return state.deliverables === null;
 }
 
-// ms-162 e-5837 — lazy-load the resolved deliverable projection once, on project
-// load (the panel is dashboard-level, always visible). Idempotent: guarded by
-// state.deliverables === null so repeated renders don't re-fetch.
 function ensureDeliverablesLoaded() {
   if (state.deliverables === null && !state.deliverablesLoading) {
     state.deliverablesLoading = true;
@@ -5725,21 +4958,6 @@ function ensureDeliverablesLoaded() {
   }
 }
 
-// ms-162 e-5834 — generic targets[] overview (portable render 部品).
-// A READ-ONLY cross-class list: every target (dev milestone / 営業商談 /
-// 記述子クラス) drawn in the SAME shape (id / label / status / kind /
-// work_items). This is a "見せ方" only — it deliberately does NOT enter the
-// board paradigm (正準状態 running/awaiting_human / 受信箱 / work-unit 抽象):
-// that is ms-159 の守備範囲で、踏み込むと Claude Code の内部表現に密結合する
-// (親 §方針2b の念押し)。純関数で status --json 由来の project だけを読む。
-//
-// ⚠ 現在 UI には配線していない (user 判断 2026-08-29): 「Targets」タブは Target
-// (抽象クラス) を Milestone (具象) の兄弟に平置きする category error だったので
-// 撤去した。この portable 部品は ms-159 の board / 将来の複数 target-class 横断
-// ビュー (= sales の Opportunity+Account union 等) で再利用するために温存する。
-// 消さないこと。再配線する時は「抽象を具象の兄弟に並べない」原則を守る。
-
-// True when the server已に投影した targets[] を持っている (ms-157)。
 function hasServerTargets(project) {
   if (!project) return false;
   if (Array.isArray(project.targets) && project.targets.length) return true;
@@ -5747,21 +4965,11 @@ function hasServerTargets(project) {
   return !!(proj && Array.isArray(proj.targets) && proj.targets.length);
 }
 
-// Assemble the cross-class target list. Prefer the server-provided targets[]
-// (ms-157 の職種横断投影)。ms-157 のサーバ変更は本番未デプロイなので、無ければ
-// client 側で milestones + opportunities から同一 shape に暫定合成する (本番
-// デプロイ後は server targets[] がそのまま使われ、この分岐は死ぬ)。
 function collectTargets(project) {
   if (!project) return [];
   if (Array.isArray(project.targets) && project.targets.length) return project.targets;
   const proj = project.root && project.root.projection;
   if (proj && Array.isArray(proj.targets) && proj.targets.length) return proj.targets;
-  // 合成 detail は server targets[] の detail と同じ key で埋める (= 前方互換:
-  // サーバが detail を enrich したら row 側は無変更で自動追随する)。milestone は
-  // target_date、opportunity は deadline を締め切りに使う (row 側は両対応で読む)。
-  // 合成 detail は server targets[] の detail と同じ key で埋める (= 前方互換:
-  // サーバが detail を enrich したら row 側は無変更で自動追随する)。締切は target
-  // レベルでは出さない (task レベルに移した / user FB) ので priority のみ。
   const out = [];
   for (const ms of project.milestones || []) {
     out.push({
@@ -5782,18 +4990,12 @@ function collectTargets(project) {
   return out;
 }
 
-// 締め切りが超過しているか (= 未完了 かつ 締切が today より前)。ms-139 の期日
-// 超過エンジンと同じ規則 (terminal = done/cancelled は超過扱いしない)。today は
-// 呼び出し側が渡す (= render 関数を純粋に保つ / 環境の new Date() を持ち込まない)。
-// 締切は target(milestone/商談) レベルではなく task レベルで見せる (user FB
-// 2026-08-29): 期日は work-item に紐づく粒度の情報なので renderEntry で使う。
 function _deadlineOverdue(deadline, status, today) {
   if (!deadline || !today) return false;
   if (status === 'done' || status === 'cancelled') return false;
   return deadline < today;
 }
 
-// PURE render of one target row — same columns for every kind.
 function renderTargetRow(t) {
   if (!t) return '';
   const total = t.work_items_total || 0;
@@ -5818,7 +5020,6 @@ function renderTargetRow(t) {
     </div>`;
 }
 
-// PURE render of the whole cross-class list. '' の代わりに空メッセージを返す。
 function renderTargetsOverview(targets) {
   if (!Array.isArray(targets) || !targets.length) {
     return '<div class="tgt-empty">target がありません。</div>';
@@ -5826,7 +5027,6 @@ function renderTargetsOverview(targets) {
   return targets.map((t) => renderTargetRow(t)).join('');
 }
 
-// Section wrapper (shell 側の compose 点)。合成 fallback 時は暫定である旨を明示。
 function renderTargetsSection() {
   const targets = collectTargets(state.project);
   const kinds = {};
@@ -5844,43 +5044,13 @@ function renderTargetsSection() {
     </section>`;
 }
 
-// ms-162 e-5835 — root target 合成の header (portable 純関数)。
-//
-// root は「全 target を配下に持つ apex target」(ms-153 の root 合成、
-// root_target.project_as_root_target)。他の target-class 詳細と同じく純関数で、
-// root オブジェクト 1 つを受けて HTML を返す。project root だけでなく将来 Trek の
-// root (goal_state / halt を root_narrative 相当として持つ) にも再利用できる。
-//
-// 3 つの次元を 1 枚に集約する:
-//   - narrative.objective — 大目的 (vision seed)
-//   - narrative.summary   — 経緯 (直近の流れ)
-//   - arms rollup         — この target-class が仕事を回す機構 (work-item 源 /
-//                           decision の承認形 / deliverable の産物) + 配下 target の
-//                           work-item rollup (総数・完遂・進行中)
-//
-// server が root/narrative/arms を未投影でも「空でも壊れない」= 欠けた行を落とすだけ。
-// 全て空なら '' を返し、shell 側で丸ごと省略する (renderDecisionLog と同契約)。
-// ms-162 e-6219: ``deliverables`` / ``deliverablesLoading`` are the project's
-// resolved deliverable union (GET /api/projects/{id}/deliverables). The root IS
-// the project-as-target, so the class-level union (application-map changelog
-// aggregate, sales pipeline rollup, …) is the ROOT's produced value — it renders
-// HERE, below the objective, as part of the root's own surface. This replaces
-// the old free-floating dashboard panel that rendered above the objective when
-// root/narrative was unprojected (the placement bug). Per-target (per-milestone)
-// produced value lives on each target's own deliverable sub-tab instead.
 function renderRootHeader(root) {
-  // ms-162 fix: root header は大目的(objective)・arm chip・直近の流れ だけを出す。
-  // 進捗率 rollup と deliverable 集約 dump (class-level application-map) は user 要望で
-  // 除去 (集約リストがトップを潰す / 進捗%不要)。per-target deliverable は target 詳細タブ側。
   if (!root) return '';
   const nar = root.narrative || {};
   const objective = nar.objective || '';
   const summary = nar.summary || '';
   const arms = root.arms || {};
 
-  // arms rollup を chip 化: 欠けている機構は chip を出さない (前方互換 = server が
-  // arm を enrich したら自動で増える)。work_item_arm.item_type = 配下の仕事単位
-  // (root は 'target')、decision.kind = 完遂の承認形、deliverable.kind = 産物。
   const wiArm = arms.work_item_arm || {};
   const armPairs = [];
   if (wiArm.item_type) armPairs.push(['work-item', wiArm.item_type]);
@@ -5909,10 +5079,6 @@ function renderRootHeader(root) {
     </section>`;
 }
 
-// ms-162 — target 詳細サブタブの次元分類。work-model の 3 概念 (WorkItem /
-// Evidence / Decision) に対応: task/pr/incident/operation_task = 計画された仕事
-// の単位 (WorkItem)、commit/save/run_record/note/transition = 起きたことの
-// append-only 記録 (Evidence)。decision は別ストリームなので entry には無い。
 const _EVIDENCE_ENTRY_TYPES = new Set([
   'commit', 'save', 'run_record', 'note', 'target-transition-approval',
 ]);
@@ -5920,11 +5086,6 @@ function entryDimension(type) {
   return _EVIDENCE_ENTRY_TYPES.has(type) ? 'evidence' : 'workitem';
 }
 
-// ms-162 e-5836 — 基本 evidence: 「どの commit がこの work-item を閉じたか」。
-// 完遂した work-item の下には、それを resolves した commit が子 entry として付く
-// (log --finalize --resolves の構造)。純関数で、entry 自身の子だけを見て閉じた
-// commit の短縮 hash を集める。budget / 構造化 evidence 3 値 (= L3 宣言駆動) は
-// 出さない — 「commit が閉じた」という基本 evidence のみ (L2 built-in 共有)。
 function closingCommits(entry) {
   if (!entry || !Array.isArray(entry.entries)) return [];
   const out = [];
@@ -5939,8 +5100,6 @@ function closingCommits(entry) {
   return out;
 }
 
-// 行レベルの基本 evidence バッジ (portable 純関数)。閉じた commit が無ければ ''。
-// 展開しなくても「何がこの work-item を閉じたか」が一目で分かるようにする。
 function closingEvidenceBadge(entry) {
   const hashes = closingCommits(entry);
   if (!hashes.length) return '';
@@ -5964,21 +5123,11 @@ function renderMilestoneCard(ms, index) {
 
   let bodyHtml = '';
   if (isExpanded && (entries.length > 0 || ms.description)) {
-    // ms-162 — split the target detail into sub-tabs (work-item / evidence /
-    // decision) so each dimension is read on its own instead of one long
-    // vertical dump. Partition entries by dimension, render only the active tab.
     const wiEntries = entries.filter(e => entryDimension(e.type) === 'workitem');
     const evEntries = entries.filter(e => entryDimension(e.type) === 'evidence');
     const decisions = decisionsForTarget(state.decisions, ms);
-    // ms-162 e-5956 (AX advisory b): the decision stream loads lazily on first
-    // target open; while state.decisions === null the per-target result is empty
-    // only because nothing is loaded yet. Distinguish that from "no decisions" so
-    // the tab count shows … (not a misleading 0) and the panel shows a loading
-    // placeholder (not "はありません").
     const decLoading = isDecisionsPending();
     const decCount = decLoading ? '…' : decisions.length;
-    // ms-162 e-6219 — per-target produced value (changelog entries attributed to
-    // this milestone). Same lazy-load / …-count contract as the decision tab.
     const dlvEntries = deliverablesForTarget(state.deliverables, ms);
     const dlvLoading = isDeliverablesPending();
     const dlvCount = dlvLoading ? '…' : dlvEntries.length;
@@ -5998,12 +5147,10 @@ function renderMilestoneCard(ms, index) {
     const msAc = ms.acceptance_criteria
       ? `<div class="ms-ac"><div class="ms-ac-label">done when</div>${esc(ms.acceptance_criteria)}</div>`
       : '';
-    // ms-43 / e-2246 — creator (= 起票者) row in the expanded detail body.
     const _msExpandedCreatorLabel = renderCreatorLabel(ms);
     const msExpandedCreator = _msExpandedCreatorLabel
       ? `<div class="ms-creator-detail" style="font-size:0.7rem;color:var(--text-dim);margin:6px 0;">起票者: ${_msExpandedCreatorLabel}</div>`
       : '';
-    // Sub-tab bar with per-dimension counts.
     const tab = (key, label, count) =>
       `<button class="tgt-detail-tab ${activeTab === key ? 'active' : ''}" data-action="target-tab" data-ms-id="${ms.id}" data-tab="${key}">${label} <span class="tgt-detail-count">${count}</span></button>`;
     const tabBar = `
@@ -6013,7 +5160,6 @@ function renderMilestoneCard(ms, index) {
         ${tab('decision', 'decision', decCount)}
         ${tab('deliverable', '生み出した価値', dlvCount)}
       </div>`;
-    // Active tab content.
     const showToolbar = (hasDoneEntries || hasCancelledEntries);
     const toolbar = showToolbar ? `
         <div class="ms-entries-toolbar">
@@ -6027,9 +5173,6 @@ function renderMilestoneCard(ms, index) {
     } else if (activeTab === 'decision') {
       tabContent = renderDecisionLog(decisions, { loading: decLoading }) || empty('decision (判断の記録)');
     } else if (activeTab === 'deliverable') {
-      // e-6219 gate: empty is shown ("まだ記録された価値はありません"), not hidden —
-      // a target with no recorded value yet is a valid empty state, and while the
-      // projection is still loading say so rather than read as "produced nothing".
       tabContent = dlvLoading
         ? '<div class="dlv-panel-loading">生み出した価値を読み込み中…</div>'
         : (renderDeliverablesForTarget(dlvEntries)
@@ -6051,9 +5194,6 @@ function renderMilestoneCard(ms, index) {
   const msPriorityBadge = ms.priority ? `<span class="priority-badge priority-${ms.priority}">${ms.priority}</span>` : '';
   const msMemberBadges = renderMemberBadges(ms);
 
-  // ms-43 / e-2246 \u2014 show the MS creator (= \u8D77\u7968\u8005) as a sub-text under
-  // the title row when the project has 2+ distinct authors. Suppressed
-  // for single-dev projects to avoid redundancy (AC #4).
   const msMultiActor = projectHasMultipleAuthors(state.project);
   const msCreatorLabel = msMultiActor ? renderCreatorLabel(ms) : '';
   const msCreatorRow = msCreatorLabel
@@ -6082,8 +5222,6 @@ function renderMilestoneCard(ms, index) {
     </div>
   `;
 }
-
-// ---- Retro ----
 
 function renderRetroSection() {
   if (state.retroContent) {
@@ -6121,10 +5259,6 @@ async function switchTab(tab) {
     await Promise.all(loads);
   }
   if (tab === 'acquisition') {
-    // ms-132 e-4562: the read-only Acquisition view needs each attack-list's
-    // rows to show 打診フェーズ progress. Ensure the document list is loaded, then
-    // pre-warm the body of every table-doc linked to a 施策 into a cache keyed by
-    // doc_id (skipping ones already cached). No writes — display only.
     if (state.documents.length === 0) await dataSource.loadDocuments().catch(() => {});
     const acqIds = new Set(((state.project && state.project.acquisitions) || []).map(a => a.id));
     const pending = (state.documents || []).filter(
@@ -6135,16 +5269,10 @@ async function switchTab(tab) {
     }));
   }
   if (tab === 'releases') {
-    // ms-84 / e-2326 follow-up — slim WS broadcast drops the heavy
-    // pushes / deployments arrays. Fetch them lazily when the user
-    // actually opens the Releases tab; the listing repaints once each
-    // arrives (fetchProjectExtra calls render() internally).
     if (state.projectExtras.pushes === null) fetchProjectExtra('pushes');
     if (state.projectExtras.deployments === null) fetchProjectExtra('deployments');
   }
   if (tab === 'notes') {
-    // ms-57 e-1041: Session tab carries two sub-views (notes/logs). Kick
-    // off both loads in parallel so toggling between them is instant.
     Promise.all([
       dataSource.loadSessionNotes(),
       dataSource.loadSessionLogs(),
@@ -6162,18 +5290,15 @@ function _setUrlForProjectView(projectId) {
       + (search ? '?' + search : '')
       + window.location.hash;
     history.replaceState(null, '', newUrl);
-  } catch (_) { /* non-fatal: URL sync is best-effort */ }
+  } catch (_) {  }
 }
 async function openSettings(tab) {
   state.settingsOpen = true;
   if (tab) state.settingsTab = tab;
   state.accountMenuOpen = false;
-  // Default the Settings dropdown to the currently-opened project so the
-  // first paint shows "this project's" members.
   if (!state.settingsViewProjectId) {
     state.settingsViewProjectId = state.projectId || '';
   }
-  // Members tab always needs the caller's project memberships + role.
   if (state.settingsTab === 'members') {
     if (!state.myProjects || state.myProjects.length === 0) {
       dataSource.loadMyProjects().catch(() => {}).then(() => {
@@ -6183,15 +5308,10 @@ async function openSettings(tab) {
     } else {
       _resolveMyRole();
     }
-    // ms-118 / e-4236 slice2 — org 俯瞰 (read-only) のデータも Members タブで
-    // 一緒に読む。orgs 一覧 → team org ごとの overview を順に取り、揃ったら
-    // 再描画する (= 「shell を先に出し、fetch 解決で slot を埋める」既存 Members /
-    // Audit タブと同じ非同期パターン)。失敗は握り潰して俯瞰セクションを空表示に。
     dataSource.loadOrgs().catch(() => {})
       .then(() => dataSource.loadOrgOverviews().catch(() => {}))
       .then(() => renderSettings());
   }
-  // Ensure data is loaded so the two tabs have something to render.
   if (state.settingsTab === 'agents'
       && (!state.onlineSessions || state.onlineSessions.length === 0)) {
     dataSource.loadOnlineSessions().catch(() => {}).then(renderSettings);
@@ -6199,16 +5319,10 @@ async function openSettings(tab) {
   renderSettings();
 }
 function _settingsViewedProjectId() {
-  // Which project's members are being viewed right now in Settings? Defaults
-  // to the currently-opened project; switches when the user picks from the
-  // pulldown.
   return state.settingsViewProjectId || state.projectId || '';
 }
 
 function _resolveMyRole() {
-  // state.myProjects entries carry .role per /api/me/projects. Lookup the
-  // role for the **viewed** project (= what Settings is showing), which
-  // may differ from the project the user is browsing in the main view.
   const pid = _settingsViewedProjectId();
   const me = (state.myProjects || []).find(p => (p.id || p.project_id) === pid);
   state.myRole = (me && me.role) || '';
@@ -6224,13 +5338,6 @@ function setSettingsTab(tab) {
 }
 
 function _renderSettingsMembersTab() {
-  // Real project selector (= /api/me/projects = caller's memberships) +
-  // member list + Archive / Export buttons. Owner-only controls (invite /
-  // role-change / remove / archive) are hidden for editor / viewer roles.
-  //
-  // The dropdown is **view-only**: switching it lets the user peek at
-  // another project's members from here without leaving the project they
-  // are working on. Closing Settings returns to whatever was open before.
   const projects = state.myProjects || [];
   const viewedPid = _settingsViewedProjectId();
   const role = state.myRole || '';
@@ -6329,17 +5436,6 @@ function _renderSettingsMembersTab() {
     ${_renderSettingsOrgsSection()}`;
 }
 
-// ms-118 / e-4236 slice2 — 組織 (org) の俯瞰 (read-only)。
-//
-// 「どの org に どの project と member があり、誰がどの project に参加しているか」
-// (SPEC 受入条件7) を 1 望する read-only セクション。書き込み操作 (作成 / 招待 /
-// 付け替え) は当面 CLI / AI 代行に委ね (SPEC 方針5 + CORE doc ux-principle-no-terminal)、
-// ここは俯瞰に徹する — 従って data-action は 1 つも持たない (= handler parity 不要)。
-//
-// 表示は team org (= 明示的に立てた法人 org、org-t-*) のみ。各 project の member は
-// role と external_guest (= org 非所属の外部ゲスト、e-4235) 付き。overview endpoint
-// が participation-only で絞る (= caller が参加している project のみ) ため、この俯瞰も
-// 「org 所属だけでは何も見えない」を素直に映す。
 function _renderSettingsOrgsSection() {
   const orgs = (state.orgs || []).filter(
     o => o && typeof (o.org_id || '') === 'string' && (o.org_id || '').startsWith('org-t-'));
@@ -6408,19 +5504,6 @@ function _renderSettingsOrgsSection() {
     </div>`;
 }
 
-// ms-70 / e-1718 — Settings > Audit tab.
-//
-// Surfaces the project's DM approval history (= bus_event_approvals rows
-// where approval_status ∈ {approved, denied}). Read-only by design —
-// SPEC 設計方針 3 keeps every decision inside the terminal Claude Code
-// that received the action via `beacon dm respond`. This tab is the
-// *after the fact* audit window; never wire approve / deny here.
-//
-// We render the row-rendering helper (renderDmApprovalHistoryRows, which
-// lives in the SHARED region) into a slot the loader paints in place
-// after the GET completes. Same "render shell now, fill slot on fetch
-// resolve" pattern as the Members tab — avoids re-rendering the whole
-// settings panel just to swap the list contents.
 function _renderSettingsAuditTab() {
   return `
     <div class="settings-section">
@@ -6436,12 +5519,6 @@ function _renderSettingsAuditTab() {
     </div>`;
 }
 
-// Settings > Audit: fetch + render into #settings-dm-approval-history.
-//
-// Errors (= 401 / 403 / 5xx) surface as a one-line dim string in the slot
-// rather than a popup — audit is read-only so a failed read is a "look
-// later" situation, not a blocker. The Members tab uses the same
-// "swallow error → render placeholder" strategy.
 async function _settingsLoadDmApprovalHistory() {
   const dst = document.getElementById('settings-dm-approval-history');
   if (!dst) return;
@@ -6458,10 +5535,6 @@ async function _settingsLoadDmApprovalHistory() {
   }
 }
 
-// ms-82 / e-1972 — save handler for avatar Profile modal.
-// Same endpoint as Settings > Profile, but rendered inside the avatar popup.
-// Once e-1973 deletes the Settings > Profile tab, this becomes the sole UI
-// path for editing display_name from the Web UI.
 async function _accountProfileSave() {
   const input = document.getElementById('account-profile-display-name');
   const msg = document.getElementById('account-profile-msg');
@@ -6479,29 +5552,19 @@ async function _accountProfileSave() {
         'beacon_display_name_prompt_dismissed_at',
         new Date().toISOString()
       );
-    } catch (_) { /* private mode — ignore */ }
+    } catch (_) {  }
   } catch (e) {
     if (msg) msg.textContent = `Error: ${e && e.message ? e.message : 'unknown'}`;
   }
 }
 
-// ms-78 / e-1909 — retroactive "set your display name" prompt.
-//
-// Shown once per browser when:
-//   - the user is signed in (= state.auth.email present), AND
-//   - the server-side profile has no display_name yet, AND
-//   - the user has not dismissed the prompt before (= localStorage key
-//     `beacon_display_name_prompt_dismissed_at` absent).
-//
-// The dismiss is durable so closing the banner counts as "I'll do it
-// later from Settings", matching AC 3's "1 回だけ" requirement.
 function _shouldShowDisplayNamePrompt() {
   if (!state.auth || !state.auth.email) return false;
   if (!state.myProfile) return false;
   if ((state.myProfile.display_name || '').trim()) return false;
   try {
     if (localStorage.getItem('beacon_display_name_prompt_dismissed_at')) return false;
-  } catch (_) { /* private mode → show it once per page load */ }
+  } catch (_) {  }
   return true;
 }
 
@@ -6539,8 +5602,6 @@ function renderDisplayNamePrompt() {
         </div>
       </div>
     </div>`;
-  // Wire actions (data-action handler is global; direct binding here ensures
-  // the bus fires even when the prompt sits outside the main #app subtree).
   const saveBtn = root.querySelector('[data-action="display-name-prompt-save"]');
   const dismissBtn = root.querySelector('[data-action="display-name-prompt-dismiss"]');
   if (saveBtn) saveBtn.addEventListener('click', _displayNamePromptSave);
@@ -6551,7 +5612,6 @@ async function _displayNamePromptSave() {
   const input = document.getElementById('display-name-prompt-input');
   const value = ((input && input.value) || '').trim();
   if (!value) {
-    // Empty value → treat as dismiss (= user opted to skip).
     _displayNamePromptDismiss();
     return;
   }
@@ -6561,7 +5621,6 @@ async function _displayNamePromptSave() {
     state.myProfile.display_name = (res && typeof res.display_name === 'string')
       ? res.display_name : value;
   } catch (_) {
-    // Best-effort — even on error, mark dismissed so we don't spam.
   }
   _displayNamePromptDismiss();
 }
@@ -6572,23 +5631,17 @@ function _displayNamePromptDismiss() {
       'beacon_display_name_prompt_dismissed_at',
       new Date().toISOString()
     );
-  } catch (_) { /* private mode — prompt will return on reload, acceptable */ }
+  } catch (_) {  }
   renderDisplayNamePrompt();
 }
 
 function _renderSettingsAgentsTab() {
   const allSessions = state.onlineSessions || [];
-  // Only show the caller's own sessions (= the "My Agents" tab).
-  // We filter by the auth email rather than trusting the server-side
-  // endpoint to be strict — defense in depth.
   const myEmail = (state.auth && state.auth.email) || '';
   const mySessions = allSessions.filter(s => {
     const email = (s.actor && s.actor.email) || '';
     return !myEmail || email === myEmail;
   });
-  // ms-185 e-7325: ここに Trek 在籍による絞り込みが在った。Trek への参加経路
-  // (join) ごと畳んだので、オンラインのセッションが Trek に在籍することは構造的に
-  // 起こらない (= 絞り込みは常に全件か空になる)。列と pulldown ごと落としている。
   const filtered = mySessions;
   const rowHtml = (s) => {
     const sid = s.session_id || '';
@@ -6596,10 +5649,6 @@ function _renderSettingsAgentsTab() {
     const email = (s.actor && s.actor.email) || '';
     const proj = s.project_name || s.project_id || '';
     const ts = (s.last_active || s.created_at || '').slice(0, 16).replace('T', ' ');
-    // e-2516: surface the working directory so a user running several
-    // sessions (esp. multiple Codex daemons in different cwds) can tell them
-    // apart. Generic across agent kinds — sv- (Claude Code) and codex- rows
-    // both carry a top-level `cwd` now.
     const cwd = s.cwd || '';
     const muted = !!s.shutdown;
     return `
@@ -6659,7 +5708,6 @@ function renderSettings() {
         : _renderSettingsAgentsTab()}
     </div>
   `;
-  // Close on overlay click (= outside panel)
   root.addEventListener('click', (ev) => {
     if (ev.target === root) closeSettings();
   }, { once: true });
@@ -6670,27 +5718,15 @@ function renderSettings() {
       el.addEventListener('click', handleAction);
     }
   });
-  // Members tab: load the project members directly into our slot.
   if (tab === 'members' && state.projectId) {
     _settingsLoadMemberList();
-    // ms-78 e-1803 — Owner-only pending invitations list. Non-owner calls
-    // return 403 and silently render nothing (see _settingsLoadInvitationList).
     if (state.myIsOwner) _settingsLoadInvitationList();
   }
-  // Audit tab (ms-70 / e-1718): load DM approval history into its slot.
-  // Same "load directly into target slot" pattern as the Members tab — the
-  // initial renderSettings() shows a "Loading…" placeholder; the fetch
-  // completes and we paint rows in place without re-rendering the whole
-  // settings panel.
   if (tab === 'audit' && state.projectId) {
     _settingsLoadDmApprovalHistory();
   }
 }
 
-// Settings > Members: fetch + render into #settings-member-list.
-// Only owner sees role-change / remove controls; editor / viewer see the
-// member list as read-only. The list reflects the **viewed** project
-// (= settings dropdown selection), not necessarily the currently-opened one.
 async function _settingsLoadMemberList() {
   const dst = document.getElementById('settings-member-list');
   if (!dst) return;
@@ -6702,13 +5738,8 @@ async function _settingsLoadMemberList() {
   try {
     const data = await dataSource.loadProjectMembers(pid);
     const myEmail = (state.auth && state.auth.email) || '';
-    // Confirm owner-grant via both myRole resolution AND server-reported
-    // owner email — defense in depth.
     const isOwner = (state.myIsOwner === true)
       && !!myEmail && data.owner_email === myEmail;
-    // ms-78 e-1807 — render a human-friendly label: display_name (large)
-    // + email (small dim). When display_name is empty we fall back to email
-    // alone, matching the legacy view.
     const renderName = (displayName, email) => {
       const dn = (displayName || '').trim();
       if (!dn) return esc(email || '');
@@ -6757,13 +5788,6 @@ async function _settingsLoadMemberList() {
   }
 }
 
-// ms-78 e-1803 — Token-based invitation. Owner submits email + role; server
-// returns a one-shot plaintext token + URL. We surface the URL with a copy
-// button so the inviter can paste it into Slack / email / DM.
-//
-// The legacy "directly add an existing Beacon user as member" path is
-// deliberately replaced — invitations now go through the /join/<token>
-// landing flow so the invitee gets the Claude Code setup prompt (UC11-F6).
 async function _settingsInviteMember() {
   const emailEl = document.getElementById('settings-invite-email');
   const roleEl = document.getElementById('settings-invite-role');
@@ -6796,7 +5820,6 @@ async function _settingsInviteMember() {
           The link is shown only once. If you lose it, cancel and regenerate.
         </div>
       `;
-      // Hook the copy button (innerHTML resets data-action wires).
       const copyBtn = urlBox.querySelector('[data-action="settings-copy-invite-url"]');
       if (copyBtn) {
         copyBtn.addEventListener('click', async () => {
@@ -6816,8 +5839,6 @@ async function _settingsInviteMember() {
   }
 }
 
-// ms-78 e-1803 — Pending invitations list. Owner-only. Each row shows email,
-// role, who issued it, and an x button to cancel.
 async function _settingsLoadInvitationList() {
   const dst = document.getElementById('settings-invitation-list');
   if (!dst) return;
@@ -6853,7 +5874,6 @@ async function _settingsLoadInvitationList() {
       el.addEventListener('click', _settingsCancelInvitation);
     });
   } catch (e) {
-    // Non-owner callers get 403 — silently render nothing (handled by isOwner gate).
     dst.innerHTML = '';
   }
 }
@@ -6892,22 +5912,17 @@ async function _settingsRemoveMember(e) {
 }
 
 async function _settingsArchiveProject() {
-  // Archive acts on the project currently visible in Settings (= dropdown
-  // selection), which may be the active project or one the user is peeking at.
   const pid = _settingsViewedProjectId();
   if (!pid) return;
   const isViewingActive = (pid === state.projectId);
   const targetArchived = isViewingActive
     ? !!(state.project && state.project.archived)
-    : false;  // Without loading the target project's archived flag here we
-              // assume not-archived; the server enforces correctness.
+    : false;
   const action = targetArchived ? 'unarchive' : 'archive';
   if (!window.confirm(`${action === 'archive' ? 'Archive' : 'Unarchive'} project "${pid}"?`)) return;
   try {
     await dataSource.setProjectArchived(pid, action);
     if (isViewingActive) {
-      // Active project changed archived state — refresh project list, reload
-      // current project, close settings so the user sees the result.
       if (typeof dataSource.loadProjects === 'function') {
         try { await dataSource.loadProjects(); } catch (_e) {}
       }
@@ -6917,8 +5932,6 @@ async function _settingsArchiveProject() {
       closeSettings();
       render();
     } else {
-      // Peeked project: refresh own project list so archived flag updates,
-      // then repaint settings (still viewing peeked project).
       if (typeof dataSource.loadProjects === 'function') {
         try { await dataSource.loadProjects(); } catch (_e) {}
       }
@@ -6929,7 +5942,6 @@ async function _settingsArchiveProject() {
   }
 }
 
-// ---- Account-menu dropdown (avatar) — modal style ----
 function _syncAccountMenuClasses() {
   const menu = document.getElementById('account-menu');
   const bd = document.getElementById('account-menu-backdrop');
@@ -6948,9 +5960,6 @@ function gotoAdmin() {
   closeAccountMenu();
   window.location.assign('/admin');
 }
-// ms-185 e-7325: ``_trekShortSessionId`` から改名した。Trek 画面と一緒に生まれた
-// helper だが、やっていることは session id の短縮で Trek に依らない。Settings の
-// My Agents 表が実際に使っているので、画面本体を落とす側には入れていない。
 function _shortSessionId(sid) {
   if (!sid) return '';
   const s = String(sid);
@@ -6958,8 +5967,6 @@ function _shortSessionId(sid) {
   return s.slice(0, 10) + '…' + s.slice(-8);
 }
 function closeRetro() { state.retroContent = null; render(); }
-
-// ---- Documents ----
 
 function scopeBadge(scope) {
   const styles = {
@@ -6970,10 +5977,6 @@ function scopeBadge(scope) {
   return `<span style="display:inline-block; font-size:0.65rem; padding:1px 6px; border-radius:3px; margin-right:6px; ${styles[scope] || styles.memo}">${(scope || 'memo').toUpperCase()}</span>`;
 }
 
-// ms-43 e-631: cross-entity search rendering.
-// When state.searchResults is populated (server response), render the unified
-// list with facet chips. Otherwise fall back to a local milestones-only walk
-// so the UI is never blank during the first request or offline.
 const SEARCH_TYPE_ICON = {
   task: '□', commit: '○', pr: 'PR', save: '→',
   milestone: 'MS', operation: 'OP', operation_task: 'OT',
@@ -6988,7 +5991,6 @@ const SEARCH_TYPE_LABEL = {
   document: 'Documents', push: 'Pushes', deploy: 'Deploys',
 };
 
-// Order used to group results (most "primary" first).
 const SEARCH_TYPE_ORDER = [
   'milestone', 'task', 'pr', 'commit', 'save',
   'document', 'operation', 'incident', 'operation_task', 'run',
@@ -6996,18 +5998,8 @@ const SEARCH_TYPE_ORDER = [
 ];
 
 function _localSearchFallback(q) {
-  // ms-46 e-1228: walk milestones + nested entries (incl. Operations) and match
-  // against entry id / ms id / op id alongside description/detail, mirroring
-  // the server-side `lib/search.search_project` "id is also matched by `q` as a
-  // substring" contract. Web UI receives the server response over REST and
-  // rarely hits this path; Tauri (no `dataSource.searchProject`) relies on this
-  // walk for every search, so id-based queries like "e-1228" must resolve here
-  // too, otherwise Task entries silently fall out of Tauri search results.
   const results = [];
   function walk(entries, parentScope) {
-    // parentScope: { ms_id, ms_title } or { op_id, op_title } depending on
-    // which container we descended from. Either may be undefined when the
-    // entity has no parent (top-level).
     for (const e of entries) {
       const desc = (e.description || '').toLowerCase();
       const detail = (e.detail || '').toLowerCase();
@@ -7038,10 +6030,6 @@ function _localSearchFallback(q) {
     }
     walk(ms.entries || [], { ms_id: ms.id, ms_title: targetLabel(ms) || '' });
   }
-  // ms-46 e-1228: Operations live in a sibling collection but the server search
-  // walks them too (lib/search.search_project line 129+). Mirror that so id-
-  // based lookups for Operation entries (operation_task / run_record /
-  // incident) also resolve in the Tauri local fallback.
   for (const op of (state.project?.operations || [])) {
     const t = (targetLabel(op) || '').toLowerCase();
     const opId = (op.id || '').toLowerCase();
@@ -7080,7 +6068,6 @@ function renderSearchResults() {
   const q = state.searchQuery.trim();
   if (!q) return '';
 
-  // Prefer server response; fall back to local walk while loading.
   let results = state.searchResults;
   let fallback = false;
   if (!Array.isArray(results)) {
@@ -7088,8 +6075,6 @@ function renderSearchResults() {
     fallback = true;
   }
 
-  // Apply client-side type filter on top of the server response so toggling
-  // chips doesn't require a round-trip.
   if (state.searchTypeFilter.size > 0) {
     results = results.filter(r => state.searchTypeFilter.has(r.entity_type));
   }
@@ -7109,7 +6094,6 @@ function renderSearchResults() {
     </div>`;
   }
 
-  // Group by entity_type so the user can scan by category.
   const grouped = {};
   for (const r of results) {
     const t = r.entity_type || 'task';
@@ -7155,14 +6139,6 @@ function renderSearchResults() {
   </div>`;
 }
 
-// ms-131 e-4498 — table-doc rendering (read-only).
-// A table-doc (frontmatter ``format: table``) carries a fenced
-// ```beacon-table``` JSON block ({columns, rows}) in its body instead of prose.
-// The Documents tab renders it as an HTML table (column headers + active rows)
-// rather than markdown, so a human can audit the structured data. It is
-// view-only by design: rows are operated via the CLI (`beacon doc table ...`),
-// never edited from the UI (ux-principle-no-terminal / SPEC 方針5). Malformed
-// payloads fall back to markdown so nothing is silently lost.
 function docFormatIsTable(content) {
   const m = /^---\n([\s\S]*?)\n---/.exec(content || '');
   if (!m) return false;
@@ -7178,8 +6154,6 @@ function parseTableDocPayload(content) {
   } catch (e) { return null; }
 }
 
-// Resolve a ref-typed cell (e.g. "opp-3") to the referenced entity's label when
-// it is loaded in the current project state; otherwise show the raw id.
 function resolveRefLabel(id) {
   const p = state.project || {};
   const cols = [p.milestones, p.opportunities, p.accounts, p.acquisitions, p.operations];
@@ -7193,7 +6167,7 @@ function resolveRefLabel(id) {
 
 function renderTableDocHtml(content) {
   const t = parseTableDocPayload(content);
-  if (!t) return marked.parse(content || '');  // malformed → markdown fallback
+  if (!t) return marked.parse(content || '');
   const cols = t.columns;
   const allRows = Array.isArray(t.rows) ? t.rows : [];
   const rows = allRows.filter(r => r && !r.removed_at);
@@ -7216,8 +6190,6 @@ function renderTableDocHtml(content) {
   return parts.join('');
 }
 
-// Shared body renderer used by the Documents detail view and the search-hit
-// overlay: table-docs render as a table, everything else as markdown.
 function renderDocBody(content) {
   return docFormatIsTable(content)
     ? renderTableDocHtml(content)
@@ -7235,15 +6207,6 @@ function renderDocumentsSection() {
         <div class="doc-content">${renderDocBody(state.documentContent.content)}</div>
       </section>`;
   }
-  // ms-46 e-750: pull the retro detail-view early-return up alongside the
-  // document detail-view above so it can never strand a partially built html
-  // string lower in the function. The Documents tab hosts two independent
-  // collections (state.documents and state.retros); the previous code bailed
-  // out with "No documents yet." the moment state.documents was empty, which
-  // silently hid every retro even after loadRetros had populated
-  // state.retros (the W22 symptom in e-750). Both collections are now peers:
-  // each section is built only when its collection has data, and the empty
-  // placeholder is reserved for the case where *both* are empty.
   if (state.retroContent) {
     return `
       <section class="retro-section fade-in">
@@ -7253,9 +6216,6 @@ function renderDocumentsSection() {
       </section>`;
   }
 
-  // Scope chips (exclusive). Body / title search is handled by the global
-  // search bar at the top of the shell; this section just helps users browse
-  // a single scope at a time.
   const scopeFilter = state.documentsScopeFilter || '';
   const order = ['core', 'spec', 'memo', 'retro', 'report'];
   const grouped = {};
@@ -7313,9 +6273,6 @@ function renderDocumentsSection() {
     }
   }
 
-  // Reviews section (retros). Rendered independently of state.documents so a
-  // project with only retros (or one whose loadDocuments race lost to
-  // loadRetros) still surfaces every week.
   if (state.retros.length > 0) {
     html += `
       <section class="retro-section fade-in" style="margin-bottom:12px;">
@@ -7347,7 +6304,6 @@ function closeDocument() {
   render();
 }
 
-// Build hash → beacon entry map from all milestone entries
 function buildHashEntryMap(project) {
   const map = {};
   function scan(entries) {
@@ -7398,22 +6354,18 @@ function renderReleasesSection() {
   const hashMap = buildHashEntryMap(p);
   const msTitle = id => p?.milestones?.find(m => m.id === id)?.title || id;
 
-  // Build deploy-id → release mapping (from release.deploy_ids only, not from deploy.linked_release)
   const deployToRelease = {};
   for (const r of Object.values(releases)) {
     for (const id of (r.deploy_ids || [])) deployToRelease[id] = r;
   }
 
-  // Collect unique environments for filter buttons
   const envSet = new Set(allDeps.map(d => d.environment || 'prod'));
   const envList = [...envSet].sort();
 
-  // Filter by selected environment
   const filtered = state.selectedDeployEnv
     ? allDeps.filter(d => (d.environment || 'prod') === state.selectedDeployEnv)
     : allDeps;
 
-  // Sort newest first
   const sorted = filtered.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   function fmtDate(iso) {
@@ -7431,13 +6383,11 @@ function renderReleasesSection() {
       return badges ? `<div class="deploy-ms-badges">${badges}</div>` : '';
     }
     const newlyDone = new Set(d.newly_completed_ms || []);
-    // completions first, patches after
     const sorted = Object.entries(mcMap).sort(([a],[b]) =>
       (newlyDone.has(b)?1:0) - (newlyDone.has(a)?1:0));
     let h = '<div class="deploy-detail">';
     for (const [msId, hashes] of sorted) {
       const completion = newlyDone.has(msId);
-      // Minor deploys cannot have MS release
       const blockType = (d.type === 'minor') ? 'patch' : (completion ? 'completion' : 'patch');
       h += `<div class="deploy-ms-block ${blockType}">
         <div class="deploy-ms-block-header">
@@ -7477,8 +6427,6 @@ function renderReleasesSection() {
     const isMajor = d.type === 'major';
     const expanded = state.expandedDeployId === d.id;
     const dot = `<span class="deploy-type-dot ${isMajor?'major':'minor'}">${isMajor?'◉':'○'}</span>`;
-    // e-1274: show top-level version tag (e.g. v0.22.0) when present so
-    // reviewers can cross-reference releases without expanding the card.
     const verBadge = d.version ? `<span class="release-group-semver">${esc(d.version)}</span>` : '';
     let h = `<div class="deploy-card ${isMajor?'is-major':'is-minor'}" data-action="expand-deploy" data-deploy-id="${esc(d.id)}" style="cursor:pointer;">
       <div class="deploy-card-header">
@@ -7505,7 +6453,6 @@ function renderReleasesSection() {
     return h + '</div>';
   }
 
-  // Env filter bar (only shown when multiple environments exist)
   const envFilter = envList.length > 1 ? `<div class="deploy-env-filter">
     <button class="deploy-env-btn ${!state.selectedDeployEnv ? 'active' : ''}" data-action="switch-deploy-env" data-env="">All</button>
     ${envList.map(e => `<button class="deploy-env-btn ${state.selectedDeployEnv === e ? 'active' : ''}" data-action="switch-deploy-env" data-env="${esc(e)}">${esc(e)}</button>`).join('')}
@@ -7513,7 +6460,6 @@ function renderReleasesSection() {
 
   let html = `<section class="retro-section fade-in"><div>${subtabs}${envFilter}`;
 
-  // Render purely chronologically; insert release header before the first deploy in that release
   const shownReleases = new Set();
   for (const d of sorted) {
     const rel = deployToRelease[d.id];
@@ -7548,7 +6494,6 @@ function renderCodeReleasesTab(p) {
   return pushes.map(push => {
     const expanded = state.expandedPushId === push.id;
     const commits = push.commits || [];
-    // e-1274: top-level version tag (e.g. v0.22.0) when present.
     const pushVerBadge = push.version ? `<span class="release-group-semver">${esc(push.version)}</span>` : '';
     let h = `<div class="push-card" data-action="expand-push" data-push-id="${esc(push.id)}" style="cursor:pointer;">
       <div class="push-card-header">
@@ -7600,10 +6545,6 @@ function renderOperationsSection() {
     const statusBadge = `<span class="op-status-badge ${status}">${status}</span>`;
     const priorityBadge = op.priority ? `<span class="priority-badge priority-${op.priority}">${op.priority}</span>` : '';
 
-    // ms-43 / e-2246 — surface the Operation creator (= 起票者) when the
-    // project has 2+ distinct authors. Detail surface (creatorBlock) is
-    // shown unconditionally so the "who set this up?" question always
-    // has an answer inside the expanded card.
     const _opMultiActor = projectHasMultipleAuthors(state.project);
     const _opCreatorLabel = renderCreatorLabel(op);
     const opCreatorRow = (_opMultiActor && _opCreatorLabel)
@@ -7710,10 +6651,6 @@ function renderOperationsSection() {
 
 
 function renderSessionSection() {
-  // ms-57 e-1041: the Session tab is a 2-view container — Notes (live
-  // scratch within the current session) and Session Log (per-session
-  // aggregated entries, decision-trail of past sessions). Sharing one
-  // tab makes the "where did that hand-off go?" mental model coherent.
   const view = state.sessionView === 'logs' ? 'logs' : 'notes';
   const toggle = `<div class="op-tabs" style="display:flex;gap:6px;margin-bottom:12px;">
     <button class="tab-btn ${view === 'notes' ? 'active' : ''}"
@@ -7785,20 +6722,10 @@ function renderNotesSection() {
   </section>`;
 }
 
-// ---- Shared search partial-update (both Web and Desktop) ----
-
 function renderMsListArea() {
   if (!state.project) return;
   const container = document.getElementById('ms-list-container');
   if (!container) {
-    // The shell hasn't been mounted yet (e.g. WS pushed project data while
-    // we're still on the loading screen). Promote to a full render so the
-    // UI catches up; partial render alone would silently no-op and leave
-    // the user stranded on "loading".
-    //
-    // Exception: if the user is mid-IME composition, a full render would
-    // destroy the search input and force-confirm what they've typed. Defer
-    // until compositionend.
     if (_isComposing) {
       _pendingDataRender = render;
       return;
@@ -7817,25 +6744,9 @@ function renderMsListArea() {
       <button class="sort-toggle" data-action="toggle-sort">${state.sortAsc ? '↑ ms-1 first' : '↓ latest first'}</button>
     </div>
     ${filtered.map((ms, i) => renderMilestoneCard(ms, i)).join('')}`;
-  // Bind only within this container — avoids stacking duplicate handlers on the rest of the page
   container.querySelectorAll('[data-action]').forEach(el => el.addEventListener('click', handleAction));
 }
 
-// Smart re-render on data updates from WS / file watcher.
-// (1) On the MS tab (non-graph), use renderMsListArea() (partial) so the outer
-//     scroll container is not rebuilt.
-// (2) Even with partial render, WKWebView cancels momentum scrolling if
-//     innerHTML is rebuilt mid-scroll → defer until user stops scrolling.
-//
-// Scroll detection caveats:
-//   - scroll events DON'T bubble by default → window-only listener misses
-//     events from nested scroll containers. Use `capture: true` on document
-//     to catch scroll on any element.
-//   - On trackpads, `wheel` fires before scroll, and momentum continues
-//     after the last scroll event. Cover both.
-//   - touchmove for touch devices.
-// 300ms quiet window — short enough to feel responsive, long enough to
-// outlast trackpad momentum.
 let _userScrolling = false;
 let _scrollEndTimer = null;
 let _pendingDataRender = null;
@@ -7856,27 +6767,8 @@ document.addEventListener('wheel', _markUserScrolling, { passive: true });
 document.addEventListener('touchmove', _markUserScrolling, { passive: true });
 
 function renderOnDataChange() {
-  // ms-43 e-3746 — 文書 / 振り返りの閲覧中は WS 由来の再レンダーを止める。
-  // (ms-185 e-7325 まで、Trek detail を開いている間も同じ理由で止めていた。
-  //  その経緯はコミット a17a2966 / ff5fb606 と判断記録に在る。)
-  // While the user is reading a doc (or a retro),
-  // ``renderDocumentsSection`` replaces #main-content with the viewer, and a
-  // project_changed WS frame carries only milestone / task / entry deltas —
-  // none of which the open viewer shows. The fall-through render() below
-  // rebuilds the shell (fresh ``.doc-content`` via marked.parse), which
-  // resets the reader's scrollTop to the top of the doc. Since the viewer's
-  // content lives in ``state.documentContent`` / ``state.retroContent`` (both
-  // untouched by fetchSlimProjectIfChanged), skipping the re-render loses no
-  // information: state.documents / state.retros are already fresh, so the
-  // next "back to list" shows the updated list without a fetch. Document
-  // *content* edits ride the dedicated document_change frame
-  // (applyDocumentChange), which is likewise gated on !state.documentContent.
   if (state.documentContent || state.retroContent) return;
   const doRender = () => {
-    // Use the partial #main-content swap (no header/search-box re-render)
-    // whenever the project is loaded. When showing the dashboard MS list,
-    // prefer the even narrower renderMsListArea so the outer scroll container
-    // stays intact.
     if (state.searchQuery.trim()) {
       renderMainContentArea();
     } else if (state.activeTab === 'dashboard' && !state.documentContent && !state.retroContent) {
@@ -7885,9 +6777,6 @@ function renderOnDataChange() {
       render();
     }
   };
-  // Defer renders while the user is scrolling (jitter avoidance) or composing
-  // text in the search input (re-rendering the shell would destroy the input
-  // mid-stroke and force-confirm partial IME composition).
   if (_userScrolling || _isComposing) {
     _pendingDataRender = doRender;
     return;
@@ -7895,7 +6784,6 @@ function renderOnDataChange() {
   doRender();
 }
 
-// ms-43 e-631: debounced unified search dispatch.
 let _searchDebounceTimer = null;
 function _runUnifiedSearch() {
   const q = state.searchQuery.trim();
@@ -7932,13 +6820,6 @@ function _runUnifiedSearch() {
     });
 }
 
-// IME composition handling: while the user is mid-composition (Japanese,
-// Chinese, etc.), the `input` event fires for every interim character. If we
-// updated state.searchQuery from those intermediate values and a re-render
-// touched the input.value attribute, the IME's composition state would be
-// destroyed, forcing the user to confirm partial characters.
-//
-// Strategy: ignore `input` while composing; sync state once on `compositionend`.
 let _isComposing = false;
 
 function _kickSearchAfterInput(value) {
@@ -7956,8 +6837,6 @@ document.addEventListener('compositionend', e => {
   if (e.target.id === 'search-input') {
     _isComposing = false;
     _kickSearchAfterInput(e.target.value);
-    // Drain any render that was deferred while composing (e.g. a WS push
-    // that came in during typing).
     if (_pendingDataRender) {
       const fn = _pendingDataRender;
       _pendingDataRender = null;
@@ -7967,8 +6846,8 @@ document.addEventListener('compositionend', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id !== 'search-input') return;
-  if (_isComposing) return;       // ← skip interim IME events
-  if (e.isComposing) return;       // ← belt-and-suspenders for browsers that set this directly
+  if (_isComposing) return;
+  if (e.isComposing) return;
   _kickSearchAfterInput(e.target.value);
 });
 document.addEventListener('keydown', e => {
@@ -7984,15 +6863,6 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// ---- Common action dispatch (ms-46 e-726) ----
-// Handles state-only actions that behave identically on Web and Tauri.
-// Each platform's handleAction calls this first; if it returns true, the action
-// is already handled and the caller short-circuits. Platform-specific cases
-// (data fetching, Tauri/Web-only commands) remain in each handleAction's switch.
-//
-// Adding a new state-only action? Add it here ONCE — both layers get it.
-// Adding a data-source-specific action? Keep it in each handleAction (until
-// e-728 DataSource adapter unifies the data layer).
 function handleCommonAction(action, el) {
   switch (action) {
     case 'toggle-ms': {
@@ -8001,14 +6871,9 @@ function handleCommonAction(action, el) {
       wasExpanded ? state.expanded.delete(msId) : state.expanded.add(msId);
       render();
       if (!wasExpanded) {
-        // ms-95 / e-2406: initial load only pre-fetches entries for in_progress
-        // MSes (selectProject). Without lazy fetch, expanding a
-        // done/observing/waiting/todo MS shows an empty body.
         if (state.milestoneEntries[msId] === undefined) {
           fetchMilestoneEntries(msId);
         }
-        // ms-162 e-5833: lazy-load the (project-wide) decision stream once, on
-        // the first target detail open. Filtered per-target at render time.
         ensureDecisionsLoaded();
       }
       return true;
@@ -8019,8 +6884,6 @@ function handleCommonAction(action, el) {
       render(); return true;
     }
     case 'target-tab': {
-      // ms-162 — switch the expanded target's sub-tab
-      // (work-item / evidence / decision / deliverable).
       state.targetTab[el.dataset.msId] = el.dataset.tab;
       render(); return true;
     }
@@ -8060,10 +6923,6 @@ function handleCommonAction(action, el) {
       render(); return true;
     }
     case 'search-goto': {
-      // Click on a search result: keep the search query/state intact so the
-      // user can come back to it. For tasks/commits/saves, pop the entry
-      // detail modal (no tab switch, no scroll). For milestones, switch to
-      // the dashboard tab and scroll — they don't have a modal.
       const msId = el.dataset.msId;
       const entryId = el.dataset.entryId;
       if (typeof history !== 'undefined' && history.pushState) {
@@ -8089,7 +6948,6 @@ function handleCommonAction(action, el) {
       return true;
     }
     case 'search-filter-type': {
-      // Facet chip: exclusive selection. Clicking the same chip again clears.
       const t = el.dataset.type || '';
       if (!t) {
         state.searchTypeFilter = new Set();
@@ -8102,8 +6960,6 @@ function handleCommonAction(action, el) {
       return true;
     }
     case 'search-open-document': {
-      // Document hit: open in overlay so the search query / filters / scroll
-      // position are preserved when the user closes it (ms-43 e-796).
       const docId = el.dataset.docId;
       if (docId) openDocumentOverlay(docId);
       return true;
@@ -8111,16 +6967,11 @@ function handleCommonAction(action, el) {
     case 'close-document-overlay':
       closeDocumentOverlay(); return true;
     case 'documents-filter-scope': {
-      // Documents-tab scope chip: exclusive (clicking same chip clears).
       const s = el.dataset.scope || '';
       state.documentsScopeFilter = (state.documentsScopeFilter === s) ? '' : s;
       render();
       return true;
     }
-    // close-* / close-menu: each platform supplies its own helper
-    // (history.pushState on Web, menu-root innerHTML on Tauri).
-    // Dispatch by name. open-menu varies more (Web has openMenu wrapper,
-    // Tauri jumps to renderMenu directly) — kept platform-specific.
     case 'close-document':
       closeDocument(); return true;
     case 'close-retro':
@@ -8132,11 +6983,8 @@ function handleCommonAction(action, el) {
       openEntryDetail(el.dataset.entryId); return true;
     case 'close-entry-modal':
       closeEntryModal(); return true;
-    // ms-46 e-728: data-fetching actions now route through SHARED via DataSource.
-    // Each platform supplies `dataSource` (Web SKIP: fetch/api; Tauri layer.js: invoke).
     case 'switch-tab':
       switchTab(el.dataset.tab); return true;
-    // ms-106: sales views (商談 list/kanban toggle, opp expand, account modal)
     case 'opp-view':
       state.oppView = el.dataset.view === 'list' ? 'list' : 'kanban';
       render(); return true;
@@ -8166,7 +7014,6 @@ function handleCommonAction(action, el) {
       state.openAccountId = el.dataset.accId; ensureDecisionsLoaded(); render(); return true;
     case 'close-account':
       state.openAccountId = null; render(); return true;
-    // ms-106 fb1/fb2: opportunity modal + phase filter (dev の filter-bar と同型)
     case 'open-opp':
       state.openOppId = el.dataset.oppId; ensureDecisionsLoaded(); render(); return true;
     case 'close-opp':
@@ -8178,19 +7025,19 @@ function handleCommonAction(action, el) {
     }
     case 'opp-filter-all':
       state.hiddenPhases.clear(); render(); return true;
-    case 'acq-filter-status': {  // ms-132 e-4562: 施策ステータス絞り込み (read-only)
+    case 'acq-filter-status': {
       const s = el.dataset.status || '';
       state.hiddenAcqStatuses.has(s) ? state.hiddenAcqStatuses.delete(s) : state.hiddenAcqStatuses.add(s);
       render(); return true;
     }
     case 'acq-filter-all':
       state.hiddenAcqStatuses = new Set(); render(); return true;
-    case 'toggle-acq-list': {  // ms-132 e-4562: アタックリストの表を開閉
+    case 'toggle-acq-list': {
       const id = el.dataset.docId || '';
       state.openAttackLists.has(id) ? state.openAttackLists.delete(id) : state.openAttackLists.add(id);
       render(); return true;
     }
-    case 'acc-filter-phase': {  // ms-115 e-3789: 顧客フェーズ絞り込み
+    case 'acc-filter-phase': {
       const ph = el.dataset.phase || '';
       state.hiddenAccountPhases.has(ph) ? state.hiddenAccountPhases.delete(ph) : state.hiddenAccountPhases.add(ph);
       render(); return true;
@@ -8200,10 +7047,8 @@ function handleCommonAction(action, el) {
     case 'opp-assignee':
       state.oppAssignee = el.dataset.assignee || ''; render(); return true;
     case 'sales-modal-noop':
-      return true;  // swallow clicks inside the modal (don't close via backdrop)
+      return true;
     case 'set-session-view':
-      // ms-57 e-1041: in-tab toggle between Notes (live scratch) and
-      // Session Log (per-session aggregated entries).
       state.sessionView = el.dataset.view === 'logs' ? 'logs' : 'notes';
       render();
       return true;
@@ -8224,9 +7069,6 @@ function handleCommonAction(action, el) {
     case 'goto-admin':
       gotoAdmin(); return true;
     case 'settings-switch-project': {
-      // Peek at another project's members in Settings — does NOT switch the
-      // currently-opened project. The user can return to the main project
-      // view by closing Settings; their project context is preserved.
       const pid = el.value || el.dataset.projectId;
       if (pid) {
         state.settingsViewProjectId = pid;
@@ -8237,8 +7079,6 @@ function handleCommonAction(action, el) {
     }
     case 'settings-invite-member':
       _settingsInviteMember(); return true;
-    // ms-82 / e-1972 — avatar-opened Profile modal save handler.
-    // (Legacy Settings > Profile tab handler removed in e-1973.)
     case 'account-profile-save':
       _accountProfileSave(); return true;
     case 'display-name-prompt-save':
@@ -8246,22 +7086,13 @@ function handleCommonAction(action, el) {
     case 'display-name-prompt-dismiss':
       _displayNamePromptDismiss(); return true;
     case 'settings-cancel-invitation':
-      // ms-78 e-1803 — Pending invitations row × button. Cancel handlers
-      // attached at render time (= _settingsLoadInvitationList), so this
-      // path is reached only if the row is re-rendered without that hook,
-      // but registering the action keeps frontend-drift check happy and
-      // gives a fallback bind.
       _settingsCancelInvitation({ currentTarget: el });
       return true;
     case 'settings-copy-invite-url':
-      // ms-78 e-1803 — Copy invite URL button. Handler is attached inline
-      // by _settingsInviteMember after the box is built, so this case is
-      // mostly here for frontend-drift coverage. If the inline binding is
-      // missing for any reason, fall back to copying from data-url.
       try {
         const u = el.dataset.url || '';
         if (u) navigator.clipboard.writeText(u);
-      } catch (_) { /* noop */ }
+      } catch (_) {  }
       return true;
     case 'settings-archive-project':
       _settingsArchiveProject(); return true;
@@ -8271,8 +7102,6 @@ function handleCommonAction(action, el) {
   }
   return false;
 }
-
-// ---- Entry detail modal (ms-46 e-740: moved into SHARED so Tauri can use it too) ----
 
 function findEntryById(id, entries) {
   for (const e of entries || []) {
@@ -8320,7 +7149,6 @@ function renderEntryModal(entry, parent) {
     ? `<div class="entry-modal-field modal-field-resolves"><div class="entry-modal-field-label">resolves</div>${esc(entry.meta.resolves)}</div>` : '';
   const detail = entry.detail
     ? `<div class="entry-modal-field modal-field-detail"><div class="entry-modal-field-label">detail</div>${esc(entry.detail)}</div>` : '';
-  // e-976: surface done/cancel/restore reasons in modal with PR #N / e-XXX auto-links.
   const doneReason = renderReasonField(entry, 'done_reason', 'done reason');
   const cancelReason = renderReasonField(entry, 'cancel_reason', 'cancel reason');
   const restoreReason = renderReasonField(entry, 'restore_reason', 'restore reason');
@@ -8329,8 +7157,6 @@ function renderEntryModal(entry, parent) {
   const statusText = entryStatusText(entry);
   const msLabel = parent ? `<span style="color:var(--text-dim);font-size:11px;">${esc(parent.id)}</span>` : '';
 
-  // ms-78 / e-1909 — show the human author in the modal (= clickable rows
-  // surface display_name; the modal pins both display_name and email).
   const authorLabel = renderEntryAuthor(entry);
   const authorField = authorLabel
     ? `<div class="entry-modal-field modal-field-author"><div class="entry-modal-field-label">author</div>${authorLabel}</div>`
@@ -8360,8 +7186,6 @@ function closeEntryModal() {
   if (overlay) overlay.style.display = 'none';
 }
 
-// Document overlay (ms-43 e-796): open Markdown doc on top of current view
-// without disturbing search / Documents list state. Used by search hits.
 async function openDocumentOverlay(docId) {
   try {
     await dataSource.loadDocumentContent(docId);
@@ -8400,26 +7224,6 @@ function closeDocumentOverlay() {
   if (overlay) { overlay.style.display = 'none'; overlay.innerHTML = ''; }
 }
 
-// ms-70 / e-1718 — DM approval history (audit) row rendering.
-//
-// Lives inside the SHARED region so the Web build (server/static/index.html)
-// and the Tauri build (desktop/dist/index.html generated by desktop/build.py)
-// render the same audit table from the same source of truth. If the Tauri
-// side ever wires up a Rust loader, it can reuse this helper unchanged.
-//
-// Read-only by design: per SPEC 設計方針 3 the approve/deny decision is
-// made exclusively in the terminal Claude Code via `beacon dm respond`.
-// The Web UI is the *aftermath* view — who decided what, when. There is
-// no approve / deny button here and there must never be one (= violating
-// the terminal-only invariant would let a curious browser tab smuggle a
-// decision past the receiver's own typing).
-//
-// ``rows`` is the array returned by GET /api/projects/{pid}/dm/approval/history
-// (server-side: db.list_decided_approvals). Each row is the 7-field
-// sidecar shape; we surface 6 of them (sender / receiver / status /
-// decision_at / decision_by / event_id) and omit ``created_at`` to keep
-// the table scannable — created_at differs from decision_at only by the
-// elapsed-pending time, which is rarely useful for human audit.
 function renderDmApprovalHistoryRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) {
     return '<div class="menu-user" style="color:var(--text-dim);padding:12px;font-style:italic;">No approval history yet (= no DM actions have been approved or denied).</div>';
@@ -8442,8 +7246,6 @@ function renderDmApprovalHistoryRows(rows) {
     const decidedAt = r.decision_at || '';
     const decidedBy = r.decision_by || '';
     const eid = r.event_id || '';
-    // Color-tag approved / denied so the eye can sweep the column. Inline
-    // styles only — no new CSS class needed (= minimal blast radius).
     const statusColor = status === 'approved'
       ? 'color:#7fb389;'
       : status === 'denied'
@@ -8467,8 +7269,6 @@ function renderDmApprovalHistoryRows(rows) {
 }
 // @BUILD:SHARED-END
 
-// ---- Hamburger Menu ----
-
 function openMenu() {
   state.menuOpen = true;
   renderMenu();
@@ -8480,28 +7280,6 @@ function closeMenu() {
 }
 
 async function renderMenu() {
-  // ms-69 / e-1659 v3: sidebar = MENU / PROJECTS / ONLINE AGENTS.
-  // (ms-185 e-7325: TREKS がここに並んでいたが、Trek ごと撤去した。)
-  // Per mock, Members + Project actions move to the Settings overlay
-  // (Projects & Members tab); Account info moves to the avatar dropdown.
-
-  // ms-95 / e-2215 \u2014 lazy fill pattern. Previously `renderMenu()` did
-  // `await loadProjects()` + `await loadOnlineSessions()` BEFORE the first
-  // paint, which kept `#menu-root` empty (= visually invisible) until both
-  // network round-trips resolved. On a fresh page load (= cache cold)
-  // the first hamburger click felt like a 300ms\u20131s freeze.
-  //
-  // Fix: paint the panel **immediately** with whatever data is already in
-  // `state.*` (possibly empty, in which case a loading skeleton placeholder
-  // is shown for that section). Then fire the missing fetches in the
-  // background and re-paint each section in-place as data arrives. The
-  // menu open animation now starts within the same frame as the click.
-  //
-  // The CSS slide-in keyframe runs on `.menu-panel` whose DOM identity is
-  // preserved across re-paints (= only the per-section innerHTML is
-  // replaced via paintProjects / paintSessions), so the animation still
-  // plays exactly once (= preserves the e-1659 v3 "animates twice" fix).
-
   const root = document.getElementById('menu-root');
   if (!root) return;
 
@@ -8518,10 +7296,6 @@ async function renderMenu() {
     `).join('');
   };
 
-  // ms-185 e-7322: \u3053\u3053\u306b\u30cf\u30f3\u30d0\u30fc\u30ac\u30fc\u306e
-  // Treks \u30bb\u30af\u30b7\u30e7\u30f3 (= \u81ea\u5206\u304c member \u306e Trek \u4e00\u89a7) \u306e
-  // \u8aac\u660e\u304c\u5728\u3063\u305f\u3002\u753b\u9762\u672c\u4f53\u3092 e-7325 \u3067\u3001
-  // \u5f15\u3044\u3066\u3044\u305f lib/trek_store.list_treks \u3092 e-7322 \u3067\u843d\u3068\u3057\u305f\u3002
   const renderSessionsSection = () => {
     const sessions = state.onlineSessions;
     if (sessions === undefined || sessions === null) {
@@ -8534,8 +7308,6 @@ async function renderMenu() {
       const muted = !!s.shutdown;
       const sid = (s.session_id || s.actor && s.actor.session_id || '');
       const email = (s.actor && s.actor.email) || '';
-      // ms-82 / e-1971 \u2014 apply renderName so display_name (if set)
-      // appears here too, closing the ms-78 / e-1909 propagation gap.
       const displayName = (s.actor && s.actor.display_name) || '';
       const proj = s.project_name || s.project_id || '';
       return `
@@ -8549,8 +7321,6 @@ async function renderMenu() {
     }).join('');
   };
 
-  // First paint: build the full shell with placeholder sections. Runs
-  // synchronously so the slide-in animation starts immediately.
   root.innerHTML = `
     <div class="menu-overlay" data-action="close-menu"></div>
     <div class="menu-panel">
@@ -8576,11 +7346,9 @@ async function renderMenu() {
     el.addEventListener('click', handleAction);
   });
 
-  // Background fetches \u2014 fire-and-forget. Each refills its section in
-  // place once data arrives. Errors silently degrade (placeholder stays).
   const refillSection = (id, html) => {
     const el = document.getElementById(id);
-    if (!el) return; // menu was closed before fetch returned
+    if (!el) return;
     el.innerHTML = html;
     el.querySelectorAll('[data-action]').forEach(node => {
       node.addEventListener('click', handleAction);
@@ -8599,8 +7367,6 @@ async function renderMenu() {
     });
   }
 
-  // ms-185 e-7325: ここに Treks list を hamburger top-level に lazy fill する
-  // 説明が残っていたが、その list も /api/treks を引く配線も Trek ごと撤去済み。
   if (!state.onlineSessions || state.onlineSessions.length === 0) {
     dataSource.loadOnlineSessions().then(() => {
       refillSection('menu-sessions-list', renderSessionsSection());
@@ -8624,9 +7390,7 @@ async function loadProjectActions() {
 function _get_role_client(data) {
   const uid = state.auth.email;
   if (!uid) return false;
-  // Compare by email (owner field stores sub in API but members check is server-side)
-  // We just check if current user is owner via members API
-  return true; // server enforces owner check, show button for all and let server reject
+  return true;
 }
 
 async function loadMembers() {
@@ -8637,11 +7401,9 @@ async function loadMembers() {
     const data = await api(`/api/projects/${state.projectId}/members`);
     const isOwner = state.auth.email && data.owner_email === state.auth.email;
     let html = '';
-    // Owner
     if (data.owner_email) {
       html += `<div class="menu-user">${esc(data.owner_email)} <span style="color:var(--accent);font-size:0.7rem">owner</span></div>`;
     }
-    // Members
     for (const m of data.members || []) {
       html += `<div class="menu-user" style="display:flex;align-items:center;justify-content:space-between;">
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(m.email)}</span>
@@ -8654,7 +7416,6 @@ async function loadMembers() {
         </span>` : `<span style="color:var(--text-dim);font-size:0.7rem">${esc(m.role)}</span>`}
       </div>`;
     }
-    // Invite form (owner only)
     if (isOwner) {
       html += `<div style="margin-top:8px;display:flex;gap:4px;">
         <input id="invite-email" type="email" placeholder="email" style="flex:1;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);padding:4px 8px;border-radius:4px;font-size:0.75rem;font-family:var(--font-mono)">
@@ -8668,7 +7429,6 @@ async function loadMembers() {
     }
     if (!html) html = '<div class="menu-user" style="color:var(--text-dim)">No members</div>';
     el.innerHTML = html;
-    // Bind member action events
     el.querySelectorAll('[data-action]').forEach(btn => {
       const act = btn.dataset.action;
       btn.addEventListener(act === 'change-member-role' ? 'change' : 'click', handleAction);
@@ -8721,7 +7481,6 @@ async function archiveProject(archive) {
     closeMenu();
     state.projects = [];
     if (archive) {
-      // Navigate away from archived project
       state.projectId = null;
       state.project = null;
       await loadProjects();
@@ -8733,9 +7492,6 @@ async function archiveProject(archive) {
 }
 
 async function exportProject(targetProjectId) {
-  // ms-69 / e-1659 v3 follow-up: Export from Settings overlay must respect
-  // the dropdown-selected project (= peek target). Caller may pass the
-  // viewed projectId; falls back to the active project for legacy callers.
   const pid = targetProjectId || state.projectId;
   if (!pid) return;
   try {
@@ -8761,9 +7517,6 @@ async function exportProject(targetProjectId) {
 
 async function menuSelectProject(projectId) {
   closeMenu();
-  // ms-43 / e-2220 — hamburger menu からの project 選択は、 開いている Trek
-  // detail page を必ず閉じる。 修正前は「同 project を再選択」 した時 (= 別
-  // project 切替条件不成立) に何も起きず、 trek detail が main content に
   if (projectId === state.projectId) {
     return;
   }
@@ -8784,13 +7537,9 @@ async function menuSelectProject(projectId) {
   await selectProject(projectId);
 }
 
-// ---- Interactions ----
-
 async function selectProject(projectId) {
   state.projectId = projectId;
   state.activeTab = 'dashboard';
-  // ms-106 fb7: メンバー一覧は project payload に無い (別 endpoint)。担当絞り込みを
-  // メンバー由来にするため並行取得して state にキャッシュ、到着したら再描画。
   state.salesMembers = null;
   dataSource.loadProjectMembers(projectId)
     .then(m => { state.salesMembers = m; if (state.project) render(); })
@@ -8804,9 +7553,6 @@ async function selectProject(projectId) {
   state.hiddenStatuses = new Set(['cancelled']);
   state.projectVersion = null;
   lastProjectJson = null;
-  // ms-43 e-1023: reset search state on project switch so a query typed in
-  // project A doesn't silently filter project B. Mirrors the Escape-key reset
-  // at the global keydown handler and the msId case in handleAction.
   state.searchQuery = '';
   state.searchResults = null;
   state.searchTypeFilter = new Set();
@@ -8816,17 +7562,6 @@ async function selectProject(projectId) {
   const _searchInput = document.getElementById('search-input');
   if (_searchInput) _searchInput.value = '';
 
-  // ms-43 e-1275: keep window.location.search in sync with the active project
-  // so that Copy link / address bar reflect the project the user is actually
-  // viewing. Without this, switching A → B left ?project=A in the URL and any
-  // shared link pointed at the wrong project. replaceState (not pushState)
-  // because the previous project's URL is not a meaningful "back" target — a
-  // browser Back from project B should leave the app, not silently rebind A.
-  // Hash is preserved so deep links (#doc/..., #ms/..., etc.) survive a switch.
-  //
-  // (ms-185 e-7325: Trek detail が ?trek=<id> で URL を所有していた間、
-  //  この書き込みを state.openTrekId で止めていた。画面ごと無くなったので
-  //  分岐も落としてある。)
   try {
     if (typeof history !== 'undefined' && history.replaceState && projectId) {
       const params = new URLSearchParams(window.location.search);
@@ -8836,14 +7571,12 @@ async function selectProject(projectId) {
         history.replaceState(null, '', newUrl);
       }
     }
-  } catch (_) { /* non-fatal: URL sync is best-effort */ }
+  } catch (_) {  }
 
-  // Fire-and-forget: version info is cosmetic, don't block project load on it.
   api(`/api/projects/${projectId}/version`).then(v => {
     state.projectVersion = v || {};
     render();
   }).catch(() => {
-    // 403/404 fine — just hide the badge.
     state.projectVersion = {};
   });
 
@@ -8853,38 +7586,14 @@ async function selectProject(projectId) {
 
   connectWebSocket(projectId);
 
-  // ms-84 / e-2338 — gate WS-driven refetch while the initial REST is in flight.
-  // Without this, a ws_ready arriving during the await below would race against
-  // the initial REST (both fire ?slim=true in parallel) and trigger a duplicate
-  // wave of renders/refetches once both resolve. Reusing _slimRefetchInFlight
-  // routes the racing ws_ready through the existing 250ms coalesce path; by
-  // the time it fires, lastProjectJson is seeded (below) so the JSON compare
-  // short-circuits.
   _slimRefetchInFlight = true;
 
   try {
-    // ms-84 / e-2326 — slim variant on initial REST fetch so a large project
-    // doesn't ship 2+ MB on first paint either; entries are lazy-fetched per
-    // MS below when the in_progress milestones auto-expand.
     const data = await api(`/api/projects/${projectId}?slim=true`);
     if (!state.project) {
       state.project = hydrateProjectEntries(data);
       state.lastUpdate = new Date();
-      // ms-84 / e-2338 — seed lastProjectJson with the same payload that
-      // fetchSlimProjectIfChanged would compare against. The first ws_ready
-      // after WS open arrives ~50ms in and would otherwise refetch + rerender
-      // the identical project (newJson !== null = lastProjectJson). With this
-      // seed the JSON comparison short-circuits and the WS-driven wave of
-      // re-renders (renderOnDataChange + refreshExpandedMilestoneEntries) is
-      // skipped on first paint.
       lastProjectJson = JSON.stringify(data);
-      // ms-84 / e-2338 — batch the in_progress milestone entries fetches and
-      // collapse their post-fetch renders into a single trailing render(). The
-      // previous code called render() inside each fetchMilestoneEntries() in
-      // ``finally``, producing N independent paints for N active MS (visible
-      // flicker on reload). Promise.allSettled keeps the existing fire-and-
-      // forget semantics (no error propagation) while letting us know when
-      // every fetch has settled.
       const pendingEntries = [];
       for (const ms of data.milestones || []) {
         if (ms.status === 'in_progress') {
@@ -8892,14 +7601,7 @@ async function selectProject(projectId) {
           pendingEntries.push(fetchMilestoneEntries(ms.id, { suppressRender: true }));
         }
       }
-      // ms-162 e-5833 — auto-expanded (in_progress) milestones open WITHOUT a
-      // toggle-ms click, so the click-path lazy-load never fires for them and
-      // their decision-log stayed blank. Load the decision stream here too so
-      // any expanded target (auto or click) can render its decision log.
       ensureDecisionsLoaded();
-      // ms-162 e-5837/e-6219 — the resolved produced-value projection feeds both
-      // the root/project union (root header) and every target's deliverable
-      // sub-tab, so load it once on project load (not gated on a click path).
       ensureDeliverablesLoaded();
       render();
       if (pendingEntries.length > 0) {
@@ -8919,8 +7621,6 @@ function toggleMilestone(msId) {
     render();
   } else {
     state.expanded.add(msId);
-    // ms-84 / e-2326 — fetch entries on first expand if not already cached.
-    // Render immediately so the card opens; fetch updates the body when done.
     if (state.milestoneEntries[msId] === undefined) {
       fetchMilestoneEntries(msId);
     }
@@ -8928,20 +7628,6 @@ function toggleMilestone(msId) {
   }
 }
 
-// ms-84 / e-2326 — lazy fetch entries for a single milestone. Stores into
-// state.milestoneEntries[msId] and also mirrors onto state.project.milestones[X].entries
-// so the existing recursive render code (which reads ms.entries) keeps working.
-//
-// opts.suppressRender — skip the trailing render() in finally. selectProject
-// uses this during initial paint to batch N parallel fetches into a single
-// consolidated render once Promise.allSettled resolves (= e-2338 ちらつき修復)。
-// Default false preserves the per-fetch render for user-driven expansions
-// (= toggleMilestone) and WS-driven refreshExpandedMilestoneEntries.
-//
-// ms-185 e-7325: ここには、Trek detail を開いている間は MS が別 project に
-// 居ることがあるため project_id を Trek の scope から解決する、という説明が
-// 残っていた。その解決は Trek ごと撤去されており、いまこの関数は
-// state.projectId をそのまま使う (= 下の 1 行が全て)。
 async function fetchMilestoneEntries(msId, opts = {}) {
   const pid = state.projectId;
   if (!pid) return;
@@ -8956,18 +7642,12 @@ async function fetchMilestoneEntries(msId, opts = {}) {
       if (ms) ms.entries = entries;
     }
   } catch (e) {
-    // Silent on failure — the card still renders with whatever cached entries
-    // exist (possibly stale, possibly empty). User sees counts from the slim
-    // broadcast unchanged.
   } finally {
     state.entriesLoading.delete(msId);
     if (!opts.suppressRender) render();
   }
 }
 
-// Hydrate a slim project payload by reattaching cached entries onto each
-// milestone in-place, plus the top-level tab-scoped arrays from cache so
-// the Releases / Worktree tabs don't go blank when a slim WS update lands.
 function hydrateProjectEntries(project) {
   if (!project || typeof project !== 'object') return project;
   if (Array.isArray(project.milestones)) {
@@ -8977,9 +7657,6 @@ function hydrateProjectEntries(project) {
       }
     }
   }
-  // ms-84 / e-2326 follow-up — restore top-level tab-scoped arrays from the
-  // extras cache so the Releases / Worktree views keep their data across
-  // slim WS broadcasts (the broadcast drops these fields).
   for (const k of ['pushes', 'deployments', 'worktree_sessions']) {
     if (project[k] === undefined && Array.isArray(state.projectExtras[k])) {
       project[k] = state.projectExtras[k];
@@ -8988,25 +7665,17 @@ function hydrateProjectEntries(project) {
   return project;
 }
 
-// Re-fetch entries for any currently-expanded MS after a WS slim update.
-// Counts in the slim payload may indicate entry changes; cached entries
-// could be stale until refetched.
 function refreshExpandedMilestoneEntries() {
   for (const msId of state.expanded) {
     fetchMilestoneEntries(msId);
   }
 }
 
-// ms-84 / e-2326 signal-only — debounced slim REST refetch driven by WS
-// signals. Collapses bursts of project_changed signals (e.g. a script
-// landing 5 task updates back-to-back) into a single REST round-trip.
 let _slimRefetchTimer = null;
 let _slimRefetchInFlight = false;
 async function fetchSlimProjectIfChanged() {
   if (!state.projectId) return;
   if (_slimRefetchInFlight) {
-    // Coalesce: schedule one more refetch after the current one returns
-    // so the very last signal in a burst still triggers an update.
     if (_slimRefetchTimer) clearTimeout(_slimRefetchTimer);
     _slimRefetchTimer = setTimeout(fetchSlimProjectIfChanged, 250);
     return;
@@ -9023,16 +7692,11 @@ async function fetchSlimProjectIfChanged() {
       refreshExpandedMilestoneEntries();
     }
   } catch (e) {
-    // Silent — UI keeps showing the last good state until the next signal
-    // or a manual reload.
   } finally {
     _slimRefetchInFlight = false;
   }
 }
 
-// ms-84 / e-2326 follow-up — lazy fetch a top-level tab-scoped array
-// (pushes / deployments / worktree_sessions) and reattach it to
-// state.project under the same key. Idempotent + dedup'd per key.
 async function fetchProjectExtra(key) {
   if (!state.projectId) return;
   const endpointKey = key === 'worktree_sessions' ? 'worktree-sessions' : key;
@@ -9045,7 +7709,6 @@ async function fetchProjectExtra(key) {
     state.projectExtras[key] = normalized;
     if (state.project) state.project[key] = normalized;
   } catch (e) {
-    // Silent — Releases tab simply shows whatever's cached (possibly empty).
   } finally {
     state.projectExtrasLoading.delete(key);
     render();
@@ -9053,7 +7716,6 @@ async function fetchProjectExtra(key) {
 }
 
 function toggleEntry(entryId, event) {
-  // Don't toggle when clicking on links etc inside entry
   if (event.target.closest('.entry-children')) return;
   event.stopPropagation();
   if (state.collapsedEntries.has(entryId)) state.collapsedEntries.delete(entryId);
@@ -9073,8 +7735,6 @@ function toggleSort() {
   render();
 }
 
-// ---- Event delegation ----
-
 function bindEvents() {
   document.querySelectorAll('[data-action]').forEach(el => {
     const action = el.dataset.action;
@@ -9092,16 +7752,9 @@ async function handleAction(e) {
   if (action === 'toggle-entry' && e.target.closest('.entry-children')) return;
   e.stopPropagation();
 
-  // First try SHARED common-action dispatcher (ms-46 e-726).
-  // Returns true if handled — keeps platform handleAction focused on
-  // data-source-specific cases and Web-only commands.
   if (handleCommonAction(action, el)) return;
 
   switch (action) {
-    // Note: switch-tab / open-document / open-retro are handled by
-    // handleCommonAction (SHARED) via `dataSource`. See ms-46 e-728.
-
-    // ---- Web-specific clipboard URL (window.location 依存) ----
     case 'copy-doc-link': {
       await navigator.clipboard.writeText(window.location.href);
       el.textContent = 'Copied!';
@@ -9109,11 +7762,9 @@ async function handleAction(e) {
       break;
     }
 
-    // ---- Web cloud project actions ----
     case 'archive-project': await archiveProject(true); break;
     case 'unarchive-project': await archiveProject(false); break;
 
-    // ---- Web menu / auth / member management ----
     case 'open-menu': await renderMenu(); break;
     case 'menu-select-project': closeMenu(); await menuSelectProject(el.dataset.projectId); break;
     case 'select-project': await selectProject(el.dataset.projectId); break;
@@ -9124,19 +7775,6 @@ async function handleAction(e) {
     case 'change-member-role': await changeMemberRole(el.dataset.email, el.value); break;
   }
 }
-
-// ---- URL routing (ms-43 e-618: deep links for MS / doc / push / deploy / entry) ----
-//
-// Supported hash schemes:
-//   #doc/<doc_id>         → Documents tab, open that doc
-//   #ms/<ms-id>           → Dashboard, expand+scroll to MS
-//   #entry/<entry-id>     → Dashboard, scroll to entry
-//   #push/<push-id>       → Releases tab, expand push card
-//   #deploy/<deploy-id>   → Releases tab, expand deploy card
-//   #retro/<week>         → Documents tab, open retro
-//
-// search-goto / search-open-document write these via history.pushState so
-// users can share a link to a specific entity from the search results.
 
 function getProjectIdFromUrl() {
   return new URLSearchParams(window.location.search).get('project');
@@ -9154,7 +7792,6 @@ function parseDeepLinkHash() {
   return null;
 }
 
-// Back-compat alias for older callers / tests.
 function getDocIdFromHash() {
   const link = parseDeepLinkHash();
   return link && link.type === 'doc' ? link.id : null;
@@ -9197,11 +7834,8 @@ async function handleHashNav() {
       return;
     }
     case 'entry': {
-      // Locate the entry to find its containing MS, expand, scroll, and
-      // pop the detail modal if the helper is available.
       if (state.activeTab !== 'dashboard') state.activeTab = 'dashboard';
       const entry = typeof findEntryInProject === 'function' ? findEntryInProject(link.id) : null;
-      // Find owning MS so we can expand it.
       for (const ms of state.project?.milestones || []) {
         const found = (function walk(es) {
           for (const e of es || []) {
@@ -9243,9 +7877,6 @@ async function handleHashNav() {
 
 window.addEventListener('hashchange', handleHashNav);
 
-// Reconnect when the tab becomes visible or the window regains focus.
-// Skip when we've already been rejected for auth reasons (e-639) — retrying
-// without a fresh token just produces another 4403 close and the same UX.
 function _isAuthFailureState() {
   const e = (state.error || '').toLowerCase();
   return e.includes('session expired') || e.includes('not signed in');
@@ -9259,18 +7890,10 @@ function _tryReconnect() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !state.projectId) return;
   if (_isAuthFailureState()) return;
-  // Always reconnect on visibility change: onclose may arrive *after* visibilitychange
-  // when the browser throttles the tab, leaving ws.readyState stale (OPEN but dead).
   connectWebSocket(state.projectId);
 });
 window.addEventListener('focus', _tryReconnect);
 
-// ---- Init ----
-
-// e-1273: fire-and-forget — display the running server version in the footer.
-// /health is unauthenticated, so this works on the login screen too. Any failure
-// (offline, network error) silently leaves serverVersion = '' and the footer
-// span just collapses.
 async function loadServerVersion() {
   try {
     const res = await fetch(`${API_BASE}/health`);
@@ -9278,26 +7901,19 @@ async function loadServerVersion() {
     const data = await res.json();
     if (data && typeof data.version === 'string' && data.version !== 'unknown') {
       state.serverVersion = data.version;
-      // Re-render only if app shell is already mounted (login screen has its own DOM).
       if (typeof render === 'function' && state.projectId) {
-        try { render(); } catch (_) { /* shell not ready yet — first init render() will pick it up */ }
+        try { render(); } catch (_) {  }
       }
     }
-  } catch (_) { /* ignore */ }
+  } catch (_) {  }
 }
 
 async function init() {
-  loadServerVersion();  // non-blocking
+  loadServerVersion();
   await loadAuthConfig();
-  // e-1628: Cognito Hosted UI からの戻り (?code=) を最初に処理する。
-  // 成功すれば state.auth.token がセットされて以降の isAuthenticated() が true。
   if (state.auth.provider === 'cognito') {
     await handleCognitoCallback();
   }
-  // ms-43 e-2298: localStorage から復元した token が bcli token でなければ
-  // exchange を 1 回試す (= 旧 Firebase id_token のまま session を持っていた
-  // ユーザーが reload した瞬間に 30 日 token へ移行する経路)。 失敗時は
-  // 短命 id_token を据え置く (= backward compatible、 reload 後の動きは旧来通り)。
   if (state.auth.token && !state.auth.token.startsWith('bcli.')) {
     const cli = await exchangeForCliToken(state.auth.token);
     if (cli) {
@@ -9306,7 +7922,6 @@ async function init() {
     }
   }
   if (!isAuthenticated()) {
-    // Cognito 経路では GIS を待つ必要なし、直接 renderLogin する
     if (state.auth.provider === 'cognito') {
       renderLogin();
       return;
@@ -9328,9 +7943,6 @@ async function init() {
   }
   await handleHashNav();
 
-  // ms-78 / e-1909 — fetch the caller's own profile (= display_name) and
-  // surface the retroactive prompt if it's empty. Non-blocking so a slow
-  // /api/me/profile never holds up the project view.
   dataSource.loadMyProfile().finally(() => {
     renderDisplayNamePrompt();
   });
@@ -9345,14 +7957,10 @@ document.addEventListener('keydown', e => {
 init();
 </script>
 
-<!-- Entry detail modal (outside #app to prevent re-render wipe) -->
 <div id="entry-detail-modal" class="entry-modal-overlay" style="display:none;" onclick="closeEntryModal()"></div>
 
-<!-- Document overlay modal (ms-43 e-796): keeps search/list context intact -->
 <div id="document-overlay-modal" class="entry-modal-overlay" style="display:none;" onclick="closeDocumentOverlay()"></div>
 
-<!-- Persistent footer: outside #app so JS never overwrites it. -->
-<!-- Provides semantic signals for Google OAuth branding verification. -->
 <footer style="padding:24px;text-align:center;color:#666;font-size:0.75rem;border-top:1px solid #222;">
   <h1 style="font-size:1rem;margin:0 0 8px;color:#999;font-weight:500;">Beacon</h1>
   <p style="margin:0 0 8px;">Beacon is an AI-driven project monitoring tool. Track milestones, tasks, and commits in real time. Designed for collaboration between humans and AI agents.</p>

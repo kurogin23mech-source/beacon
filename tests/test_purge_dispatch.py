@@ -1,16 +1,3 @@
-"""PowerShell dispatch parity for the *purge recovery commands (e-893).
-
-milestone / entry / operation purge are duplicate-ID recovery paths. They had
-no native PowerShell dispatch — `bin/beacon` (bash) was the only entry, so a
-Windows user with a corrupt project had no way out. These tests verify that
-``beacon_cli/dispatch.py`` now translates each purge to the right commands.py
-subcommand + BEACON_* env, and — crucially — that purge bypasses the
-``_ensure_project`` guard so it runs even when no project is loadable.
-
-We patch ``dispatch.subprocess.call`` and assert what dispatch *would have*
-invoked, mirroring tests/test_powershell_dispatch.py.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -22,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from beacon_cli import dispatch  # noqa: E402  (sys.path mutated)
+from beacon_cli import dispatch
 
 
 @pytest.fixture
@@ -40,22 +27,16 @@ def captured_call(monkeypatch):
 
 @pytest.fixture
 def no_project_cwd(tmp_path, monkeypatch):
-    """chdir into an empty dir with no .beacon anywhere up the tree."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BEACON_PROJECT_FILE", raising=False)
     return tmp_path
-
-
-# ---------------------------------------------------------------------------
-# Happy path — correct subcommand + env, and bypasses ensure_project
-# ---------------------------------------------------------------------------
 
 
 def test_milestone_purge_dispatch(no_project_cwd, captured_call):
     rc = dispatch.dispatch(
         ROOT, ["milestone", "purge", "ms-13", "--reason", "dup", "--index", "2", "--json"]
     )
-    assert rc == 0  # ran even with NO project loadable (bypasses ensure_project)
+    assert rc == 0
     assert captured_call["cmd"] is not None
     assert captured_call["cmd"][-1] == "milestone_purge"
     env = captured_call["env"]
@@ -90,11 +71,6 @@ def test_operation_purge_dispatch(no_project_cwd, captured_call):
     assert env["BEACON_INDEX"] == ""
 
 
-# ---------------------------------------------------------------------------
-# Guards — reason and id required, no commands.py call when missing
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("argv", [
     ["milestone", "purge", "ms-13"],
     ["entry", "purge", "e-5"],
@@ -115,11 +91,6 @@ def test_purge_requires_id(no_project_cwd, captured_call, argv):
     rc = dispatch.dispatch(ROOT, argv)
     assert rc == 1
     assert captured_call["cmd"] is None
-
-
-# ---------------------------------------------------------------------------
-# operation handler usage (no subcommand)
-# ---------------------------------------------------------------------------
 
 
 def test_operation_no_subcommand_shows_usage(no_project_cwd, captured_call, capsys):

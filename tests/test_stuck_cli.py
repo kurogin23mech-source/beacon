@@ -1,5 +1,3 @@
-"""CLI tests for `beacon stuck check` (ms-55 e-1649)."""
-
 from __future__ import annotations
 
 import json
@@ -13,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
+import commands
 
 
 def _iso(dt):

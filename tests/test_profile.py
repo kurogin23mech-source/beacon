@@ -1,9 +1,3 @@
-"""Unit tests for lib/profile.py.
-
-Covers profile name resolution, api_url precedence, silent migration of the
-legacy ~/.beacon/credentials.json layout, and listing.
-"""
-
 from __future__ import annotations
 
 import json
@@ -15,8 +9,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
 
-import profile as profile_mod  # noqa: E402
-from profile import (  # noqa: E402
+import profile as profile_mod
+from profile import (
     DEFAULT_API_URL,
     DEFAULT_PROFILE,
     LEGACY_BACKUP_SUFFIX,
@@ -35,10 +29,6 @@ from profile import (  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _isolated_beacon_home(tmp_path, monkeypatch):
-    """Each test runs against a fresh ~/.beacon under tmp_path.
-
-    Also clears BEACON_PROFILE / BEACON_API_URL so host env cannot leak in.
-    """
     home = tmp_path / "beacon-home"
     home.mkdir()
     monkeypatch.setenv("BEACON_HOME", str(home))
@@ -49,7 +39,6 @@ def _isolated_beacon_home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def _isolated_cwd(tmp_path, monkeypatch):
-    """A cwd that has no .beacon/cloud.json by default."""
     cwd = tmp_path / "proj"
     (cwd / ".beacon").mkdir(parents=True)
     monkeypatch.chdir(cwd)
@@ -63,15 +52,10 @@ def _write_cloud_json(cwd: Path, **fields) -> None:
         json.dump(fields, f)
 
 
-# --------------------------------------------------------------------------
-# validate_profile_name
-# --------------------------------------------------------------------------
-
-
 class TestValidateProfileName:
     @pytest.mark.parametrize("name", ["default", "internal", "ga-aws", "a", "x1", "test-123"])
     def test_valid_names(self, name):
-        validate_profile_name(name)  # must not raise
+        validate_profile_name(name)
 
     @pytest.mark.parametrize(
         "name",
@@ -82,19 +66,14 @@ class TestValidateProfileName:
             "with_underscore",
             "with space",
             "with.dot",
-            "x" * 64,  # 64 chars > 63
+            "x" * 64,
             None,
             123,
         ],
     )
     def test_invalid_names(self, name):
         with pytest.raises(ProfileError):
-            validate_profile_name(name)  # type: ignore[arg-type]
-
-
-# --------------------------------------------------------------------------
-# resolve_profile_name: priority order
-# --------------------------------------------------------------------------
+            validate_profile_name(name)
 
 
 class TestResolveProfileName:
@@ -140,11 +119,6 @@ class TestResolveProfileName:
         assert resolve_profile_name() == DEFAULT_PROFILE
 
 
-# --------------------------------------------------------------------------
-# load_profile + api_url precedence
-# --------------------------------------------------------------------------
-
-
 class TestLoadProfileApiUrl:
     def test_default_api_url_when_nothing_set(self, _isolated_cwd):
         p = load_profile(DEFAULT_PROFILE)
@@ -185,13 +159,7 @@ class TestLoadProfileApiUrl:
         pdir = _isolated_beacon_home / "profiles" / "broken"
         pdir.mkdir(parents=True)
         (pdir / "profile.json").write_text("{ not json")
-        # Should fall through to DEFAULT_API_URL without raising
         assert load_profile("broken").api_url == DEFAULT_API_URL
-
-
-# --------------------------------------------------------------------------
-# load_profile + backend_type + extra + firebase_config
-# --------------------------------------------------------------------------
 
 
 class TestLoadProfileMeta:
@@ -235,11 +203,6 @@ class TestLoadProfileMeta:
         assert p.firebase_config_path == pdir / "firebase_config.json"
 
 
-# --------------------------------------------------------------------------
-# Silent migration of legacy ~/.beacon/credentials.json
-# --------------------------------------------------------------------------
-
-
 class TestSilentMigration:
     def test_legacy_moved_into_default_profile(self, _isolated_beacon_home, _isolated_cwd):
         legacy = _isolated_beacon_home / "credentials.json"
@@ -274,23 +237,19 @@ class TestSilentMigration:
     def test_migration_does_not_run_when_default_dir_already_exists(
         self, _isolated_beacon_home, _isolated_cwd
     ):
-        # Pre-existing default profile with its own credentials
         default_dir = _isolated_beacon_home / "profiles" / "default"
         default_dir.mkdir(parents=True)
         (default_dir / "credentials.json").write_text(json.dumps({"token": "new-token"}))
 
-        # Legacy file also exists but should NOT be touched
         legacy = _isolated_beacon_home / "credentials.json"
         legacy.write_text(json.dumps({"token": "legacy-token"}))
 
         load_profile(DEFAULT_PROFILE)
 
-        # default profile credentials must remain the "new" ones
         assert (
             json.loads((default_dir / "credentials.json").read_text())["token"]
             == "new-token"
         )
-        # legacy file untouched
         assert legacy.exists()
         assert json.loads(legacy.read_text())["token"] == "legacy-token"
 
@@ -300,7 +259,6 @@ class TestSilentMigration:
         legacy = _isolated_beacon_home / "credentials.json"
         legacy.write_text(json.dumps({"token": "legacy"}))
 
-        # Loading a non-default profile must not consume the legacy file
         load_profile("internal")
 
         assert legacy.exists(), "non-default profile load should not touch legacy file"
@@ -309,18 +267,10 @@ class TestSilentMigration:
         ).exists(), "default profile dir should not be created when loading 'internal'"
 
     def test_no_migration_when_no_legacy_file(self, _isolated_beacon_home, _isolated_cwd):
-        # Fresh user with no legacy credentials.json
         p = load_profile(DEFAULT_PROFILE)
-        # Profile loads cleanly without credentials yet
         assert not p.credentials_exist()
-        # No backup file created
         backup = _isolated_beacon_home / ("credentials.json" + LEGACY_BACKUP_SUFFIX)
         assert not backup.exists()
-
-
-# --------------------------------------------------------------------------
-# resolve_active_profile (top-level integration)
-# --------------------------------------------------------------------------
 
 
 class TestResolveActiveProfile:
@@ -347,11 +297,6 @@ class TestResolveActiveProfile:
         assert p.name == "from-cloud-json"
 
 
-# --------------------------------------------------------------------------
-# list_profiles
-# --------------------------------------------------------------------------
-
-
 class TestListProfiles:
     def test_empty_when_no_profiles_dir(self, _isolated_beacon_home):
         assert list_profiles() == []
@@ -367,11 +312,6 @@ class TestListProfiles:
         (profiles_root / "default").mkdir()
         (profiles_root / "stray-file.txt").write_text("noise")
         assert list_profiles() == ["default"]
-
-
-# --------------------------------------------------------------------------
-# list_logged_in_profiles (ms-64 e-1633)
-# --------------------------------------------------------------------------
 
 
 def _make_profile_with_creds(home: Path, name: str) -> None:
@@ -391,7 +331,7 @@ class TestListLoggedInProfiles:
     def test_returns_only_profiles_with_credentials(self, _isolated_beacon_home):
         _make_profile_with_creds(_isolated_beacon_home, "aws-ga")
         _make_profile_with_creds(_isolated_beacon_home, "default")
-        _make_profile_dir_only(_isolated_beacon_home, "stale")  # no credentials.json
+        _make_profile_dir_only(_isolated_beacon_home, "stale")
         assert list_logged_in_profiles() == ["aws-ga", "default"]
 
     def test_legacy_credentials_counts_as_default(self, _isolated_beacon_home):
@@ -401,13 +341,7 @@ class TestListLoggedInProfiles:
     def test_legacy_plus_explicit_profile_no_duplicate(self, _isolated_beacon_home):
         _make_profile_with_creds(_isolated_beacon_home, "default")
         (_isolated_beacon_home / "credentials.json").write_text('{"id_token": "legacy"}')
-        # default should appear once even when both layouts coexist
         assert list_logged_in_profiles() == ["default"]
-
-
-# --------------------------------------------------------------------------
-# prompt_choose_profile (ms-64 e-1633)
-# --------------------------------------------------------------------------
 
 
 class TestPromptChooseProfile:
@@ -415,7 +349,6 @@ class TestPromptChooseProfile:
         assert prompt_choose_profile([]) == DEFAULT_PROFILE
 
     def test_single_skips_prompt(self):
-        # input_fn should never be called when only 1 candidate
         def boom(prompt):
             raise AssertionError(f"input_fn was called: {prompt!r}")
         assert prompt_choose_profile(["only-one"], input_fn=boom, output_fn=lambda *_: None) == "only-one"
@@ -460,7 +393,7 @@ class TestPromptChooseProfile:
             input_fn=lambda _prompt: "bogus",
             output_fn=lambda *_: None,
         )
-        assert chosen == "aws-ga"  # default = candidates[0] when no default passed
+        assert chosen == "aws-ga"
 
     def test_eof_treated_as_empty_input(self):
         def raise_eof(_prompt):

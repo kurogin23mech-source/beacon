@@ -1,11 +1,3 @@
-"""Tests for the stop signal protocol (ms-55 e-1646).
-
-Covers the producer (build), consumer (parse), receiver-side gate
-(stop_applies_to_session), and the state-reduction helper
-(latest_active_stops). The CLI tests for `beacon stop` itself live in
-test_stop_cli.py.
-"""
-
 from __future__ import annotations
 
 import os
@@ -15,12 +7,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import stop_signal  # noqa: E402
+import stop_signal
 
-
-# ---------------------------------------------------------------------------
-# build_stop_payload — validation rules
-# ---------------------------------------------------------------------------
 
 def test_build_scoped_ms_minimum():
     p = stop_signal.build_stop_payload(
@@ -35,7 +23,7 @@ def test_build_scoped_ms_minimum():
     assert p["reason"] == ""
     assert p["reason_kind"] == "manual"
     assert p["issued_by_session_id"] == "sv-1"
-    assert "issued_at" in p  # auto-stamped
+    assert "issued_at" in p
 
 
 def test_build_scoped_task_with_reason_kind():
@@ -59,13 +47,10 @@ def test_build_global_no_target():
         reason_kind="other",
     )
     assert p["scope"] == "global"
-    assert "target" not in p  # SPEC §3: global must not carry target
+    assert "target" not in p
 
 
 def test_build_global_with_target_rejected():
-    """SPEC §3: global stops are explicitly project-wide. Letting a global
-    stop carry a target makes the wire format ambiguous (= is the receiver
-    supposed to honor the target as a hint, or is global authoritative?)."""
     with pytest.raises(ValueError, match="must not carry target"):
         stop_signal.build_stop_payload(
             scope="global",
@@ -86,7 +71,7 @@ def test_build_scoped_without_target_rejected():
 def test_build_invalid_scope_rejected():
     with pytest.raises(ValueError, match="scope must be"):
         stop_signal.build_stop_payload(
-            scope="partial",  # not yet defined; e-1670 future work
+            scope="partial",
             issued_by_session_id="sv-1",
         )
 
@@ -134,13 +119,9 @@ def test_build_machine_reason_must_be_dict():
         stop_signal.build_stop_payload(
             scope="global",
             issued_by_session_id="sv-1",
-            machine_reason="exit 137",  # type: ignore[arg-type]
+            machine_reason="exit 137",
         )
 
-
-# ---------------------------------------------------------------------------
-# build_resume_payload
-# ---------------------------------------------------------------------------
 
 def test_build_resume_global():
     p = stop_signal.build_resume_payload(
@@ -170,10 +151,6 @@ def test_build_resume_scoped_requires_target():
             issued_by_session_id="sv-1",
         )
 
-
-# ---------------------------------------------------------------------------
-# parse_stop_event — graceful on malformed input
-# ---------------------------------------------------------------------------
 
 def _wrap(payload: dict, *, channel: str = "stop-signal", event_id: str = "e-1") -> dict:
     return {
@@ -220,7 +197,6 @@ def test_parse_wrong_channel_returns_none():
 
 
 def test_parse_wrong_kind_returns_none():
-    """A resume event on stop-signal channel is not a stop."""
     payload = stop_signal.build_resume_payload(
         scope="global",
         issued_by_session_id="sv-1",
@@ -253,14 +229,10 @@ def test_parse_missing_issued_by_returns_none():
 
 
 def test_parse_garbage_event_returns_none():
-    assert stop_signal.parse_stop_event(None) is None  # type: ignore[arg-type]
-    assert stop_signal.parse_stop_event("hello") is None  # type: ignore[arg-type]
+    assert stop_signal.parse_stop_event(None) is None
+    assert stop_signal.parse_stop_event("hello") is None
     assert stop_signal.parse_stop_event({}) is None
 
-
-# ---------------------------------------------------------------------------
-# stop_applies_to_session — receiver gate
-# ---------------------------------------------------------------------------
 
 def test_global_always_applies():
     payload = stop_signal.build_stop_payload(
@@ -294,12 +266,9 @@ def test_scoped_ms_matches_workers_on_that_ms():
     assert stop_signal.stop_applies_to_session(
         rec, my_session_id="sv-A", my_ms_id="ms-55",
     )
-    # A worker on a different MS should NOT halt — that's the over-broadcast
-    # case SPEC §3 explicitly avoids.
     assert not stop_signal.stop_applies_to_session(
         rec, my_session_id="sv-A", my_ms_id="ms-56",
     )
-    # A session not associated with any MS shouldn't halt either.
     assert not stop_signal.stop_applies_to_session(
         rec, my_session_id="sv-A",
     )
@@ -323,19 +292,15 @@ def test_scoped_task_matches_only_active_task():
 
 def test_applies_to_session_garbage_safe():
     assert not stop_signal.stop_applies_to_session(
-        None, my_session_id="sv-A",  # type: ignore[arg-type]
+        None, my_session_id="sv-A",
     )
     assert not stop_signal.stop_applies_to_session(
         {}, my_session_id="sv-A",
     )
     assert not stop_signal.stop_applies_to_session(
-        {"scope": "scoped"}, my_session_id="sv-A",  # missing target
+        {"scope": "scoped"}, my_session_id="sv-A",
     )
 
-
-# ---------------------------------------------------------------------------
-# latest_active_stops — state reduction
-# ---------------------------------------------------------------------------
 
 def _stop_event(*, event_id, created_at, scope, target_kind=None,
                 target_id=None, issued_by="sv-X"):
@@ -400,7 +365,6 @@ def test_resume_clears_matching_stop():
 
 
 def test_resume_does_not_clear_different_scope():
-    """A resume on ms-55 must NOT clear a global stop, or a stop on ms-66."""
     events = [
         _stop_event(
             event_id="e1", created_at="2026-06-15T00:00:00Z",
@@ -412,7 +376,7 @@ def test_resume_does_not_clear_different_scope():
         ),
         _resume_event(
             event_id="e3", created_at="2026-06-15T00:02:00Z",
-            scope="scoped", target_kind="ms", target_id="ms-55",  # different
+            scope="scoped", target_kind="ms", target_id="ms-55",
         ),
     ]
     actives = stop_signal.latest_active_stops(events)
@@ -422,9 +386,6 @@ def test_resume_does_not_clear_different_scope():
 
 
 def test_stop_after_resume_re_activates():
-    """If a key gets resumed and then stopped again, the latest stop is
-    the one to honor. This matters when a flaky failure mode re-triggers
-    after a hopeful resume."""
     events = [
         _stop_event(
             event_id="e1", created_at="2026-06-15T00:00:00Z",
@@ -448,8 +409,6 @@ def test_stop_after_resume_re_activates():
 
 
 def test_latest_active_ignores_other_channels():
-    """An event on the dm channel must not count, even if its payload
-    looks stop-shaped."""
     payload = stop_signal.build_stop_payload(
         scope="global", issued_by_session_id="sv-A",
     )
@@ -463,8 +422,6 @@ def test_latest_active_ignores_other_channels():
 
 
 def test_latest_active_sorts_unsorted_input():
-    """If events are passed out of order, the function must still
-    reconstruct the correct halt state."""
     events = [
         _resume_event(
             event_id="e2", created_at="2026-06-15T00:01:00Z",
@@ -475,7 +432,6 @@ def test_latest_active_sorts_unsorted_input():
             scope="global",
         ),
     ]
-    # Resume at T=1 clears the stop at T=0, so no active stops.
     assert stop_signal.latest_active_stops(events) == []
 
 

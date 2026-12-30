@@ -1,19 +1,3 @@
-"""Web UI deliverable (produced-value) panel render test (ms-162 e-5837).
-
-`renderDeliverables(deliverables, opts)` + `renderDeliverableItem(d)` are the
-portable render 部品 for the ms-155/160/161 deliverable projection, fed by
-GET /api/projects/{id}/deliverables (resolved rows). They live in the SHARED
-region of server/static/index.html (desktop/dist inherits them via
-desktop/build.py). This test extracts them and exercises each resolve strategy
-(changelog / rollup / doc / unresolved) plus the loading-vs-empty contract under
-node, so a regression in the view fails CI.
-
-This closes the 発端 of the ms-162 re-fork: deliverables were readable via CLI
-but the UI could only show the arm's kind label, never the produced value itself.
-
-Skipped when node is not installed.
-"""
-
 import os
 import shutil
 import subprocess
@@ -198,11 +182,6 @@ def test_deliverable_panel_render(tmp_path):
 
 
 def test_deliverable_wired_into_root_and_per_target():
-    """ms-162 e-6219: the produced-value projection feeds TWO surfaces — (a) the
-    root/project union in the root header, and (b) each target's deliverable
-    sub-tab — lazy-loaded once on project load via the shared getter. The old
-    free-floating dashboard panel (which rendered above the objective) is gone.
-    Guards what the pure-fn test can't see (the composition wiring)."""
     with open(INDEX_HTML, encoding="utf-8") as f:
         html = f.read()
     assert "function isDeliverablesPending()" in html, \
@@ -211,18 +190,12 @@ def test_deliverable_wired_into_root_and_per_target():
         "the lazy-loader must exist"
     assert "function deliverablesForTarget(" in html, \
         "the per-target filter (the decisionsForTarget analog) must exist"
-    # (a) root header NO LONGER carries the deliverable union (user 要望で除去) —
-    # the class-level union (application-map dump) cluttered the project top, so
-    # the caller now passes only the root. Per-target deliverable stays (below);
-    # the union re-homes to a root deliverable tab as a follow-up.
     assert "renderRootHeader(p.root)" in html, \
         "the root header receives only the root (no deliverable union args)"
     assert "renderRootHeader(p.root, state.deliverables" not in html, \
         "the deliverable union must NOT be threaded into the root header anymore"
-    # the old free-floating standalone panel must be GONE (it caused the placement bug)
     assert "renderDeliverables(state.deliverables, { loading: isDeliverablesPending() })" not in html, \
         "the standalone dashboard deliverable panel must be removed"
-    # (b) per-target deliverable sub-tab, filtered by that target
     assert "deliverablesForTarget(state.deliverables, ms)" in html, \
         "each milestone detail must compute its per-target produced value"
     assert "tab('deliverable', '生み出した価値'" in html, \

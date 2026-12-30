@@ -1,9 +1,3 @@
-"""Unit tests for server/doc_images.py (ms-43 e-1660).
-
-Covers validation (content-type allowlist / size cap / empty data), URL
-construction, and GCS upload call shape (mocked, no real network).
-"""
-
 from __future__ import annotations
 
 import io
@@ -16,13 +10,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "server"))
 
-import doc_images  # noqa: E402
-from doc_images import UploadResult, upload_image  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# Validation tests (no GCS mock needed — they raise before client init)
-# ---------------------------------------------------------------------------
+import doc_images
+from doc_images import UploadResult, upload_image
 
 
 class TestValidation:
@@ -31,7 +20,6 @@ class TestValidation:
             upload_image("proj-x", "x.png", b"")
 
     def test_size_cap_raises(self):
-        # 11 MiB > 10 MiB cap
         big = b"x" * (11 * 1024 * 1024)
         with pytest.raises(ValueError, match="too large"):
             upload_image("proj-x", "x.png", big)
@@ -45,7 +33,6 @@ class TestValidation:
             upload_image("proj-x", "notes.txt", b"hello")
 
     def test_unsupported_image_subtype_raises(self):
-        # BMP is image/* but not in our explicit allowlist
         with pytest.raises(ValueError, match="Unsupported content type"):
             upload_image("proj-x", "x.bmp", b"BM\x00\x00")
 
@@ -58,14 +45,8 @@ class TestValidation:
             upload_image("", "x.png", b"abc")
 
 
-# ---------------------------------------------------------------------------
-# Upload happy path (GCS client mocked)
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def mock_gcs(monkeypatch):
-    """Patch the GCS client so tests run without network / credentials."""
     fake_blob = MagicMock()
     fake_bucket = MagicMock()
     fake_bucket.blob.return_value = fake_blob
@@ -94,9 +75,7 @@ class TestUploadHappyPath:
         assert result.url in result.markdown
 
     def test_alt_text_sanitizes_brackets(self, mock_gcs):
-        # filename with markdown-breaking characters should be stripped from alt
         result = upload_image("proj-test", "[bad]name.png", b"\x89PNG")
-        # extract alt: between `![` and `](`
         alt_section = result.markdown.split("](")[0][2:]
         assert "[" not in alt_section
         assert "]" not in alt_section
@@ -105,7 +84,6 @@ class TestUploadHappyPath:
     def test_gcs_blob_upload_called(self, mock_gcs):
         upload_image("proj-test", "x.png", b"PNG_BYTES")
         blob = mock_gcs["blob"]
-        # uploaded_from_file should have been invoked exactly once
         assert blob.upload_from_file.call_count == 1
         kwargs = blob.upload_from_file.call_args.kwargs
         assert kwargs["content_type"] == "image/png"
@@ -122,7 +100,6 @@ class TestUploadHappyPath:
         assert mock_gcs["blob"].make_public.call_count == 1
 
     def test_make_public_failure_does_not_abort(self, mock_gcs):
-        # Uniform-policy buckets reject ACL changes — we must still succeed.
         mock_gcs["blob"].make_public.side_effect = RuntimeError("uniform bucket")
         result = upload_image("proj-test", "x.png", b"PNG")
         assert result.url.startswith("https://storage.googleapis.com/")
@@ -138,11 +115,6 @@ class TestUploadHappyPath:
     def test_allowed_image_types(self, mock_gcs, ext, mime):
         result = upload_image("proj-x", ext, b"binary")
         assert result.content_type == mime
-
-
-# ---------------------------------------------------------------------------
-# Key generation: uniqueness + structure
-# ---------------------------------------------------------------------------
 
 
 class TestKeyGeneration:
@@ -161,5 +133,4 @@ class TestKeyGeneration:
 
     def test_key_under_env_prefix(self, mock_gcs):
         r = upload_image("p", "x.png", b"a")
-        # Default env is "dev" in test envs without BEACON_ENV set
         assert r.key.startswith("doc-images/")

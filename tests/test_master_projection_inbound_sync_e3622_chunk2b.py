@@ -1,10 +1,3 @@
-"""master name 変更を投影 cache へ反映する inbound sync core (ms-111 / e-3622 chunk2b).
-
-master が真値 (chunk2a の consumer で更新済)。同 org の各投影は master の写し (cache) なので、
-master-changed を受けて投影 account の cached name を更新する。CLI は adapter=None で投影
-cache を読むため、この write-back で古い名前を見ないようにする (hybrid sync-cache)。
-純関数レベルで hermetic に固定する。
-"""
 from __future__ import annotations
 
 import os
@@ -15,7 +8,7 @@ import pytest
 THIS = os.path.dirname(__file__)
 sys.path.insert(0, os.path.normpath(os.path.join(THIS, "..", "lib")))
 
-import master_projection as mp  # noqa: E402
+import master_projection as mp
 
 
 def _linked_acc(acc_id, master_id, name):
@@ -38,8 +31,8 @@ def test_only_matching_master_id_is_updated():
         _linked_acc("a2", "macc-2", "Beta"),
     ]}
     mp.sync_master_name_into_projection(data, "macc-2", "Beta Corp.")
-    assert data["accounts"][0]["name"] == "Acme"          # 無関係は不変
-    assert data["accounts"][1]["name"] == "Beta Corp."     # 対象のみ更新
+    assert data["accounts"][0]["name"] == "Acme"
+    assert data["accounts"][1]["name"] == "Beta Corp."
 
 
 def test_no_matching_account_is_false():
@@ -60,6 +53,6 @@ def test_empty_name_is_false():
 
 
 def test_unlinked_account_is_not_touched():
-    data = {"accounts": [{"id": "a1", "name": "Acme", "label": "Acme"}]}  # 未 link
+    data = {"accounts": [{"id": "a1", "name": "Acme", "label": "Acme"}]}
     assert mp.sync_master_name_into_projection(data, "macc-1", "X") is False
     assert data["accounts"][0]["name"] == "Acme"

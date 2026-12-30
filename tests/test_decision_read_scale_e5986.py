@@ -1,36 +1,3 @@
-"""ms-166 e-5986 — 判断記録の read を規模で硬くする (SQL へ押し下げる)。
-
-## なぜ
-
-2026-08-20 に本番が最大 12 時間停止した原因の 1 つは、バス取得が project の全イベントを
-Python へ読み込んでいたこと (98,943 件 / 72MB を毎秒 json.loads)。**契約は正しく、テストも
-緑だった** — テストが規模の次元を持っていなかった (CORE doc `scale-contract-principle`)。
-
-判断記録 (decision_events) の read は同じ形をしていた: `_query` が project の全行を Python に
-読み、そのあとで窓 (kind / session / target / since / 直近 limit 件) を適用していた。
-append-only で無制限に伸びる流れなので、件数が増えた時点で同型の負荷になる。
-
-## 設計上の要点 (ここが壊れやすい)
-
-絞り込みを SQL に押し下げると、**同じ規則が Python と SQL の 2 箇所に存在する**ことになる。
-片方だけ直すと「一覧には出るのに SQL では落ちる (逆も)」という最悪の drift になり、しかも
-手元の規模テストは偽カーソルが WHERE を解釈しないので **誤りが緑で通る**
-(`tests/scale_contract.py` の docstring が明言)。
-
-そこで「どの項目を・どの JSON パスで・どう比べるか」を `decision_event._WINDOW_FILTERS`
-の 1 つの仕様表に置き、Python 述語と SQL 片の両方をそこから導く。このファイルは
-**仕様表が窓ヘルパーの絞り込みを漏れなく覆っていること**を構造で固定する (覆っていないと
-その項目が SQL で絞られず、LIMIT が効いた結果 **本来返るべき行が返らない**)。
-
-## このファイルが pin するもの
-
-1. 表が 10 万行でも Python に渡るのは `limit` 件まで (規模の契約)。
-2. 絞り込み・並び・件数制限が SQL に出ている (押し下げたことの確認)。
-3. 仕様表が窓ヘルパーの絞り込み項目を漏れなく覆っている (drift ガード + test-the-test)。
-4. 仕様表の Python 側読み出しが、既存のアクセサ (`_row_session_id` / `_row_target_id`) と
-   同じ値を返す (SQL 側の COALESCE 式と対になる契約)。
-5. 生成される SQL 文字列そのもの (将来の変更が差分に出る)。
-"""
 from __future__ import annotations
 
 import inspect
@@ -43,13 +10,12 @@ import pytest
 _SERVER = os.path.join(os.path.dirname(__file__), "..", "server")
 sys.path.insert(0, _SERVER)
 
-import decision_event as de  # noqa: E402
-import decision_derive as dd  # noqa: E402  (lib/ は conftest が path に載せる)
-from scale_contract import fake_rows, measure_rows_into_python  # noqa: E402
+import decision_event as de
+import decision_derive as dd
+from scale_contract import fake_rows, measure_rows_into_python
 
 
 def _decision_rows(n: int) -> list:
-    """判断記録の形をした偽行を n 件。created_at は昇順、kind は交互。"""
     return fake_rows(
         n, sk_prefix="dec",
         kind=lambda i: "dm-send" if i % 2 else "log-backstop",
@@ -58,10 +24,6 @@ def _decision_rows(n: int) -> list:
         decision="x",
     )
 
-
-# ---------------------------------------------------------------------------
-# 1. 規模の契約
-# ---------------------------------------------------------------------------
 
 def test_表が10万行でもlimit件しか読まない(monkeypatch):
     import mysql_client
@@ -74,8 +36,6 @@ def test_表が10万行でもlimit件しか読まない(monkeypatch):
 
 
 def test_絞り込み付きでもlimit件しか読まない(monkeypatch):
-    # session / target 絞りも SQL に押し下げてあるので、絞った read でも読み込み量は
-    # limit 件で収まる (Python 側で絞る実装だと全行受け取ってしまう)。
     import mysql_client
     for kw in ({"kind": "log-backstop"}, {"session": "sv-1"},
                {"target": "ms-9"}, {"since": "2026-09-01T00:00:00Z"},
@@ -86,10 +46,6 @@ def test_絞り込み付きでもlimit件しか読まない(monkeypatch):
             table_rows=_decision_rows(100_000))
         assert stat["rows_into_python"] <= 50, (kw, stat["rows_into_python"])
 
-
-# ---------------------------------------------------------------------------
-# 2. 押し下げたことの確認
-# ---------------------------------------------------------------------------
 
 def test_絞り込みと並びと件数制限がSQLに出ている(monkeypatch):
     import mysql_client
@@ -108,17 +64,7 @@ def test_絞り込みと並びと件数制限がSQLに出ている(monkeypatch):
     assert "LIMIT %s" in sql, "件数制限を SQL に寄せていない"
 
 
-# ---------------------------------------------------------------------------
-# 3. 仕様表が窓ヘルパーを漏れなく覆っている (drift ガード)
-# ---------------------------------------------------------------------------
-
 def test_仕様表が窓ヘルパーの絞り込みを漏れなく覆う():
-    """窓ヘルパーに絞り込みを足して仕様表に足し忘れると、その項目は SQL で絞られない。
-
-    結果は「落ちる」ではなく **本来返るべき行が返らない**: SQL は絞らずに最新 limit 件を
-    返し、そのあと Python 側だけが絞るので、絞られた分だけ結果が足りなくなる。沈黙する
-    欠陥なので構造で固定する。
-    """
     params = set(inspect.signature(de.window_decision_events).parameters)
     filters = params - {"rows", "limit"}
     spec = {name for name, _paths, _op in de.window_filter_spec()}
@@ -128,20 +74,15 @@ def test_仕様表が窓ヘルパーの絞り込みを漏れなく覆う():
 
 
 def test_この仕様表ガードはズレで実際に赤くなる():
-    # test-the-test: 片方に項目が増えた状態を合成して、上の比較が本当に差を検出するか。
     filters = {"kind", "session", "target", "since", "exclude_kinds", "new_filter"}
     spec = {"kind", "session", "target", "since", "exclude_kinds"}
     assert filters != spec, "集合比較が差を検出できていない"
 
 
-# ---------------------------------------------------------------------------
-# 4. 仕様表の Python 読み出しが既存アクセサと一致する
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("row,expected", [
     ({"related": {"target_id": "ms-9"}}, "ms-9"),
-    ({"target_id": "ms-7"}, "ms-7"),                      # top-level fallback
-    ({"related": {"target_id": None}, "target_id": "ms-7"}, "ms-7"),  # JSON null
+    ({"target_id": "ms-7"}, "ms-7"),
+    ({"related": {"target_id": None}, "target_id": "ms-7"}, "ms-7"),
     ({}, ""),
 ])
 def test_対象の読み出しが既存アクセサと一致する(row, expected):
@@ -163,10 +104,6 @@ def test_セッションの読み出しが既存アクセサと一致する(row,
     assert de._row_session_id(row) == expected
 
 
-# ---------------------------------------------------------------------------
-# 5. 生成 SQL の固定 (変更が差分に出る)
-# ---------------------------------------------------------------------------
-
 def test_既定readのSQLを固定する():
     tail, params = de.mysql_window_sql(limit=5,
                                        exclude_kinds=de.NON_DECISION_KINDS)
@@ -179,7 +116,6 @@ def test_既定readのSQLを固定する():
 
 
 def test_種別明示時は除外集合から自分を引く():
-    # window_decision_events の AND 合成と同じ規則 (「その種別を明示すれば引ける」)。
     tail, params = de.mysql_window_sql(kind="dm-send", limit=5,
                                        exclude_kinds=de.NON_DECISION_KINDS)
     assert "NOT IN" not in tail, "種別自身を引いていない — 明示しても引けなくなる"
@@ -187,22 +123,11 @@ def test_種別明示時は除外集合から自分を引く():
 
 
 def test_欠損とJSON_nullを空文字に落としている():
-    # これを忘れると NULL NOT IN (...) が NULL になり、種別を持たない行が SQL でだけ
-    # 静かに消える。式の形を固定して、COALESCE / NULLIF の省略を差分で見つける。
     tail, _ = de.mysql_window_sql(target="ms-9", limit=1)
     assert "COALESCE(" in tail and "NULLIF(" in tail and ", 'null')" in tail
 
 
-# ---------------------------------------------------------------------------
-# 6. 独立レビュー採否で足した分 (ax A-1/A-2, 保守性 M-1/M-2)
-# ---------------------------------------------------------------------------
-
 def test_除外集合の算出が単一関数に集約されている():
-    """保守性 M-1: 「kind 自身を引く」規則を Python 側と SQL 側に 2 回書かない。
-
-    片方だけ直すと「一覧には出るのに SQL では落ちる (逆も)」という、このモジュールが
-    警告しているまさにその drift を再生産する。
-    """
     import ast
     src = open(os.path.join(_SERVER, "decision_event.py"), encoding="utf-8").read()
     tree = ast.parse(src)
@@ -213,18 +138,10 @@ def test_除外集合の算出が単一関数に集約されている():
                   if isinstance(s, ast.Call) and isinstance(s.func, ast.Name)}
         assert "effective_exclude_kinds" in called, (
             f"{fname} が除外集合の算出を共有関数に通していない")
-    # 式の逐語コピーが残っていないこと (差分でも気付けるように形で固定)
     assert src.count("- ({kind} if kind else frozenset())") == 1, (
         "除外集合の式が複製されている — 共有関数 1 箇所に畳むこと")
 
 
-# 手書きの golden SQL (保守性 M-2)。
-#
-# テスト用評価器 (mysql_window_eval) は SQL 生成側と同じ式組み立て関数を共有するので、
-# **式そのものにバグが入ると生成 SQL と評価器の両方に同じ形で現れ、緑で通る** (循環)。
-# そこで主要な組合せについて SQL 文字列を **手で書いて** 固定し、式組み立てへの依存を
-# 切る。ここが赤くなったら、生成側の式が変わったということ (意図的な変更なら golden を
-# 更新する。評価器経由のテストだけでは気付けない次元)。
 _GOLDEN_KIND = ("COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(data, '$.kind')), 'null'), '')")
 _GOLDEN_CREATED = ("COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(data, '$.created_at')),"
                    " 'null'), '')")
@@ -249,7 +166,6 @@ def test_全項目を指定したSQLを手書きで固定する():
 
 
 def test_対象のSQLが2つのパスをこの順で見る():
-    # 本文解決側 (_row_value) と同じ順序 (related.target_id → top-level target_id)。
     tail, _ = de.mysql_window_sql(target="ms-9", limit=1)
     assert "$.related.target_id" in tail
     assert tail.index("$.related.target_id") < tail.index("$.target_id"), (
@@ -257,11 +173,6 @@ def test_対象のSQLが2つのパスをこの順で見る():
 
 
 def test_明示した対象が台帳の接頭辞で検証される():
-    """ax A-2: 明示指定が本文解決より緩いと、綴り違いが「成功」のまま書き込まれる。
-
-    書かれた対象 id は `decision list --target <正しい id>` では二度と見つからず、
-    この MS が直している「記録はあるのに辿れない」を再生産する。2 経路を同じガードへ。
-    """
     import work_model as wm
     for ok in [f"{p}9" for p in wm.known_target_prefixes()]:
         assert dd.is_known_target_id(ok), ok
@@ -282,7 +193,7 @@ def test_明示した対象が不正なら記録せず終了する():
 
     env = {"BEACON_DECISION_WHAT": "決めた",
            "BEACON_DECISION_EVIDENCE": "commit:abc1234",
-           "BEACON_DECISION_RELATED_TARGET": "e-123",  # タスク id = 対象ではない
+           "BEACON_DECISION_RELATED_TARGET": "e-123",
            "BEACON_DECISION_RATIONALE": "", "BEACON_DECISION_DECIDED_BY": "",
            "BEACON_DECISION_RELATED_TASK": "", "BEACON_DECISION_KIND": "",
            "BEACON_JSON": ""}
@@ -304,12 +215,6 @@ def test_明示した対象が不正なら記録せず終了する():
 
 
 def test_両CLIフロントのusageが固定の既定値を宣伝しない():
-    """ax A-1: 既定値が環境に依存するようになったのに usage が旧値を見せていた。
-
-    文脈ゼロの AI は usage を読んで「省略すれば autonomous-AI」と信じる。実際は
-    セッション種別で human-delegated に化けうるので、省略した呼び出しが環境ごとに
-    違う監査値を黙って書く。
-    """
     root = os.path.join(os.path.dirname(__file__), "..")
     for rel in ("bin/beacon", "beacon_cli/dispatch.py"):
         body = open(os.path.join(root, rel), encoding="utf-8").read()

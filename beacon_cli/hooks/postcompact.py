@@ -1,18 +1,3 @@
-"""Cross-platform PostCompact hook: post-compaction Tier-2 orientation.
-
-Python translation of ``bin/beacon-postcompact.sh`` (e-565, ms-44 e-777).
-Emits a JSON ``systemMessage`` after Claude Code transcript compaction
-so the model re-fetches concrete IDs / numbers from the source of truth
-instead of trusting the (now-blurry) summary.
-
-Contract:
-  * Stdin: Claude Code PostCompact JSON ``{"session_id": "...",
-    "transcript_path": "...", ...}`` (we don't actually need any field).
-  * Stdout: ``{"systemMessage": "<orientation text>"}`` JSON, or empty
-    string if we couldn't find a beacon project / beacon CLI.
-  * Return code: 0 (always — never block compaction).
-"""
-
 from __future__ import annotations
 
 import json
@@ -24,14 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def _find_beacon_root(start: Path) -> Optional[Path]:
-    """Walk up looking for ``.beacon/project.json`` (identical contract to
-    the bash ``find_beacon_root``)."""
     try:
         cur = start.resolve()
     except OSError:
@@ -45,16 +23,9 @@ def _find_beacon_root(start: Path) -> Optional[Path]:
 
 
 def _which_beacon() -> Optional[str]:
-    """Return path to the beacon CLI or None.
-
-    Falls back to known Windows user-install paths when beacon is not on PATH
-    (e.g. installed via ``pip install --user`` into a Scripts dir that isn't
-    in $PATH).
-    """
     found = shutil.which("beacon")
     if found:
         return found
-    # Windows: pip --user installs to AppData/Roaming/PythonXYZ/Scripts/
     import glob as _glob
     patterns = [
         os.path.expandvars(r"%APPDATA%\Python\Python*\Scripts\beacon.exe"),
@@ -63,12 +34,11 @@ def _which_beacon() -> Optional[str]:
     for pat in patterns:
         matches = _glob.glob(pat)
         if matches:
-            return sorted(matches)[-1]  # pick highest version
+            return sorted(matches)[-1]
     return None
 
 
 def _run_beacon(beacon: str, args: List[str], cwd: Path) -> str:
-    """Run a beacon subcommand and return its stdout (empty on failure)."""
     try:
         result = subprocess.run(
             [beacon, *args],
@@ -85,17 +55,7 @@ def _run_beacon(beacon: str, args: List[str], cwd: Path) -> str:
         return ""
 
 
-# ---------------------------------------------------------------------------
-# Orientation text assembly (mirrors the inline PYEOF in the bash)
-# ---------------------------------------------------------------------------
-
-
 def _format_context(status_raw: str, notes_raw: str) -> str:
-    """Build the multi-line context summary the bash inlines.
-
-    Order and labels are preserved exactly so the AI-facing text reads the
-    same regardless of which platform the hook ran on.
-    """
     lines: List[str] = []
 
     try:
@@ -159,7 +119,6 @@ _FALLBACK_CONTEXT = (
 
 
 def _build_message(context_text: str) -> str:
-    """Build the user-visible orientation. Mirrors the bash here-doc body."""
     if not context_text.strip():
         context_text = _FALLBACK_CONTEXT
     return (
@@ -179,16 +138,8 @@ def _build_message(context_text: str) -> str:
     )
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-
 def main(argv: Optional[list] = None) -> int:
     try:
-        # Consume stdin so Claude Code's pipe doesn't block, but we don't need
-        # any field from it (matches the bash, which just sets -euo pipefail
-        # and reads nothing).
         try:
             sys.stdin.read()
         except OSError:
@@ -196,11 +147,10 @@ def main(argv: Optional[list] = None) -> int:
 
         beacon_root = _find_beacon_root(Path(os.getcwd()))
         if beacon_root is None:
-            return 0  # silent exit, no output
+            return 0
 
         beacon = _which_beacon()
         if beacon is None:
-            # No beacon on PATH — mirrors the bash `command -v beacon` guard.
             print("[postcompact] beacon CLI not found — skipping", file=sys.stderr)
             return 0
 
@@ -211,11 +161,9 @@ def main(argv: Optional[list] = None) -> int:
         message = _build_message(context_text)
 
         out = json.dumps({"systemMessage": message}, ensure_ascii=False)
-        # Windows stdout may default to cp932; write as UTF-8 bytes directly.
         sys.stdout.buffer.write(out.encode("utf-8"))
         return 0
     except Exception:
-        # Defensive: never block compaction on hook bugs.
         return 0
 
 

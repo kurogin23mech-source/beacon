@@ -1,10 +1,3 @@
-"""CLI-layer tests for the #498 review fix — empty BEACON_TS_TYPE must not silently
-clear an Account's transcript_source declaration.
-
-- empty/unset BEACON_TS_TYPE (no clear token) → exit 1, existing declaration kept.
-- BEACON_TS_CLEAR=1 → clears.
-- drive_folder without folder_id → error.
-"""
 from __future__ import annotations
 
 import json
@@ -16,13 +9,13 @@ import pytest
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import commands  # noqa: E402
-import sales_entities as se  # noqa: E402
+import commands
+import sales_entities as se
 
 
 def _project(tmp_path, monkeypatch):
     data = se.build_sales_project("TS Sales", "close deals")
-    se.account_add(data, "Globex")  # acc-1
+    se.account_add(data, "Globex")
     cwd = tmp_path / "proj"
     (cwd / ".beacon").mkdir(parents=True)
     (cwd / ".beacon" / "project.json").write_text(
@@ -59,12 +52,12 @@ def test_unset_type_errors_and_keeps_existing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_TS_TYPE", "manual")
     commands.cmd_sales_account_transcript_source_set()
     capsys.readouterr()
-    monkeypatch.delenv("BEACON_TS_TYPE", raising=False)  # forgot to pass it
+    monkeypatch.delenv("BEACON_TS_TYPE", raising=False)
     with pytest.raises(SystemExit) as ei:
         commands.cmd_sales_account_transcript_source_set()
     assert ei.value.code == 1
     assert "既存宣言を消しません" in capsys.readouterr().err
-    assert _ts(cwd) == {"type": "manual"}   # untouched
+    assert _ts(cwd) == {"type": "manual"}
 
 
 def test_explicit_clear_token(tmp_path, monkeypatch, capsys):
@@ -86,7 +79,7 @@ def test_drive_folder_without_folder_id_errors(tmp_path, monkeypatch, capsys):
     _project(tmp_path, monkeypatch)
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_ACCOUNT_ID", "acc-1")
-    monkeypatch.setenv("BEACON_TS_TYPE", "drive_folder")  # no folder_id
+    monkeypatch.setenv("BEACON_TS_TYPE", "drive_folder")
     with pytest.raises(SystemExit) as ei:
         commands.cmd_sales_account_transcript_source_set()
     assert ei.value.code == 1
@@ -94,18 +87,15 @@ def test_drive_folder_without_folder_id_errors(tmp_path, monkeypatch, capsys):
 
 
 def test_clear_plus_type_stale_env_rejected(tmp_path, monkeypatch, capsys):
-    # #498 再レビュー (AX high): 前回 export した BEACON_TS_TYPE が残ったまま CLEAR=1 を
-    # 立てると『set のつもりが残留 clear で delete』に化ける。共存は exit1 で拒否、既存保持。
     cwd = _project(tmp_path, monkeypatch)
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_ACCOUNT_ID", "acc-1")
     monkeypatch.setenv("BEACON_TS_TYPE", "meet_calendar")
     commands.cmd_sales_account_transcript_source_set()
     capsys.readouterr()
-    # BEACON_TS_TYPE を消し忘れたまま CLEAR=1 (stale env)
-    monkeypatch.setenv("BEACON_TS_CLEAR", "1")   # BEACON_TS_TYPE はまだ meet_calendar
+    monkeypatch.setenv("BEACON_TS_CLEAR", "1")
     with pytest.raises(SystemExit) as ei:
         commands.cmd_sales_account_transcript_source_set()
     assert ei.value.code == 1
     assert "clear と設定値が同時" in capsys.readouterr().err
-    assert _ts(cwd) == {"type": "meet_calendar"}   # 既存は消えず保持
+    assert _ts(cwd) == {"type": "meet_calendar"}

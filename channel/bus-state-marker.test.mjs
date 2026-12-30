@@ -1,5 +1,3 @@
-// ms-159 / e-6244 — unit tests for the session-state marker read + heartbeat
-// piggyback. Run: node --test channel/bus-state-marker.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -16,8 +14,6 @@ function tmpFile(contents) {
   return p
 }
 
-// --- readStateMarker -------------------------------------------------------
-
 test('reads a well-formed marker', () => {
   const p = tmpFile(JSON.stringify({
     declared_state: 'awaiting_human',
@@ -29,19 +25,11 @@ test('reads a well-formed marker', () => {
     declaredState: 'awaiting_human',
     declaredAt: '2026-09-07T00:05:00.000Z',
     stateSince: '2026-09-07T00:00:00.000Z',
-    // ms-185 e-7352: stateDetail was added to the reader in ms-159 e-6488 and
-    // these two expectations were never updated. `assert/strict`'s deepEqual is
-    // deepStrictEqual, so a present-but-undefined key is NOT equal to an absent
-    // one — both tests had been failing ever since. Nobody saw it because CI ran
-    // pytest only and never these node tests.
     stateDetail: undefined,
   })
 })
 
 test('marker without state_since passes through undefined (server owns fallback, #735)', () => {
-  // ms-159 review (#735): the reader no longer fabricates state_since ←
-  // declared_at. An e-6244 marker (predating the field) yields undefined so the
-  // heartbeat omits it and the SERVER's single authoritative fallback fills it.
   const p = tmpFile(JSON.stringify({
     declared_state: 'idle',
     declared_at: '2026-09-07T00:00:00.000Z',
@@ -55,11 +43,6 @@ test('marker without state_since passes through undefined (server owns fallback,
 })
 
 test('marker with state_detail passes it through (ms-159 e-6488)', () => {
-  // ms-185 e-7352: stateDetail had NO test of its own — which is why the two
-  // expectations above could go stale unnoticed. A field that only ever appears
-  // as `undefined` in the expectations is a field nobody is actually measuring.
-  // The hook writes state_detail only for awaiting_human (the wait detail, e.g.
-  // the Notification permission message), so that is the shape pinned here.
   const p = tmpFile(JSON.stringify({
     declared_state: 'awaiting_human',
     declared_at: '2026-09-07T00:05:00.000Z',
@@ -76,8 +59,6 @@ test('marker with state_detail passes it through (ms-159 e-6488)', () => {
 })
 
 test('non-string state_detail is dropped to undefined (never forwarded raw)', () => {
-  // The reader type-checks before passing through; a number / object / empty
-  // string must not reach the heartbeat as-is.
   for (const bad of [42, {}, [], '', null]) {
     const p = tmpFile(JSON.stringify({
       declared_state: 'idle',
@@ -107,8 +88,6 @@ test('marker missing declared_state → null', () => {
   assert.equal(readStateMarker(p), null)
 })
 
-// --- buildHeartbeatBody piggyback ------------------------------------------
-
 test('heartbeat carries declared_state/declared_at/state_since when present', () => {
   const body = buildHeartbeatBody({
     nowIso: '2026-09-07T00:05:00Z', pollIntervalMs: 5000,
@@ -121,15 +100,11 @@ test('heartbeat carries declared_state/declared_at/state_since when present', ()
 })
 
 test('heartbeat OMITS state_since when not provided (server owns fallback, #735)', () => {
-  // ms-159 review (#735): no client-side fallback — an absent state_since is
-  // omitted from the wire so the server's authoritative chain (state_since ←
-  // declared_at ← last_poll_at ← last_active) is the single decider.
   const body = buildHeartbeatBody({
     nowIso: '2026-09-07T00:00:00Z', pollIntervalMs: 5000,
     declaredState: 'idle', declaredAt: '2026-09-07T00:00:00Z',
   })
   assert.ok(!('state_since' in body))
-  // declared_* still travel together (unchanged contract).
   assert.equal(body.declared_state, 'idle')
   assert.equal(body.declared_at, '2026-09-07T00:00:00Z')
 })
@@ -138,7 +113,6 @@ test('heartbeat omits declared_* when no declaration (negative regression)', () 
   const body = buildHeartbeatBody({ nowIso: '2026-09-07T00:00:00Z', pollIntervalMs: 5000 })
   assert.ok(!('declared_state' in body))
   assert.ok(!('declared_at' in body))
-  // The healthy common path keeps its original shape.
   assert.deepEqual(Object.keys(body).sort(), ['last_active', 'last_poll_at', 'poll_interval_ms', 'shutdown'])
 })
 

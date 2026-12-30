@@ -1,48 +1,4 @@
 #!/usr/bin/env python3
-"""Tick-health monitor — notice when the production periodic tick stops (e-1391 / ms-66).
-
-Independent watchdog for the 2026-07-24 finding: the server-side periodic tick
-(``POST /api/system/tick``, which drives Operation autonomy + deadline
-reminders; ms-185 e-7065 moved it off the old
-``/api/system/trek-scheduler/tick`` path, which now forwards) lost its driver
-in the Cloud Run → VPS migration and silently stopped firing — noticed only by
-accident during a review. This is the *same class* of silent death that
-``deploy-health-monitor.py`` guards for deploy freshness, so this monitor is
-deliberately its twin:
-
-  1. polls production ``<prod>/api/system/tick-health`` (in-memory last-tick
-     timestamp the server records at the end of each tick),
-  2. classifies ok / stale / never / unreachable
-     (``lib.tick_health.evaluate_tick_health`` / ``should_alert``),
-  3. **checks that every required source still rides the tick, and still gets
-     work done on it** (``lib.tick_health.evaluate_scheduled_sources``) — a
-     tick that keeps its cadence while Operation firing or deadline reminders
-     quietly dropped out is green on the liveness axis and broken in fact
-     (ms-185 e-7066). Two shapes count: the source left the registry
-     (``missing``), and the source is still called every tick but errored on
-     every attempt (``failing`` — e-7066 follow-up, independent AX review's
-     high: the registry axis alone reports ``ok`` for a source that is wired,
-     called, and broken 100% of the time),
-  4. on a dead tick, a missing source or a wholly failing source, resolves the
-     alert recipient (reusing ``lib.deploy_health.resolve_alert_recipient``)
-     and sends a beacon-bus DM,
-  5. dedups on a state file so a persistent fault alerts once, not every
-     cron tick.
-
-Runs OUTSIDE the monitored box (GitHub Actions cron), because a down /
-misconfigured VPS cannot self-report. Pure decision logic lives in
-``lib/tick_health.py`` (unit tested); this script is the IO glue and takes the
-send callable injected so ``decide_and_alert`` is testable without a live
-prod / bus.
-
-Exit codes: 0 = ok / dedup / alert sent, 2 = alert condition but send failed.
-
-Usage (GitHub Actions cron):
-  python3 scripts/tick-health-monitor.py \
-    --prod-url https://beacon-ai.dev \
-    --owner-user-id <uid> \
-    --state-file .beacon/.tick-health-alerted
-"""
 from __future__ import annotations
 
 import argparse
@@ -55,14 +11,11 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-import tick_health as th  # noqa: E402
-import deploy_health as dh  # noqa: E402  (reuse recipient resolution)
+import tick_health as th
+import deploy_health as dh
 
-
-# --- IO primitives (mocked in tests) ---------------------------------------
 
 def fetch_tick_health(prod_url: str, timeout: float = 8.0) -> tuple:
-    """Return (reachable, payload_dict). reachable=False on any error / non-2xx."""
     url = prod_url.rstrip("/") + "/api/system/tick-health"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -75,7 +28,6 @@ def fetch_tick_health(prod_url: str, timeout: float = 8.0) -> tuple:
 
 
 def fetch_live_sessions() -> list:
-    """Live sessions from ``beacon bus directory --live --json`` (or [])."""
     try:
         out = subprocess.run(
             ["beacon", "bus", "directory", "--live", "--json"],
@@ -88,13 +40,6 @@ def fetch_live_sessions() -> list:
 
 
 def send_alert_dm(recipient: dict, text: str) -> bool:
-    """Send the alert via ``beacon bus send --to <session>``. True on exit 0.
-
-    Only session-scoped recipients can be unicast (channel=dm needs a session
-    ``--to``). A ``user`` recipient means the owner has no live session — return
-    False, and the monitor exits non-zero so the CI run reddens as its own
-    signal.
-    """
     if recipient.get("mode") != "session" or not recipient.get("session_id"):
         return False
     cmd = ["beacon", "bus", "send", "--channel", "dm",
@@ -106,8 +51,6 @@ def send_alert_dm(recipient: dict, text: str) -> bool:
     except Exception:
         return False
 
-
-# --- Orchestration (pure w.r.t. injected IO — unit tested) ------------------
 
 def _read_state(state_file: str) -> str:
     try:
@@ -137,16 +80,7 @@ def decide_and_alert(
     send,
     stale_after_seconds: int = th.DEFAULT_STALE_AFTER_SECONDS,
 ) -> dict:
-    """Evaluate tick liveness and (dedup-gated) alert. Returns a verdict dict.
-
-    ``send(recipient, text) -> bool`` is injected so tests avoid the CLI. The
-    dedup key changes only when the nature of the outage changes
-    (unreachable ↔ stale), so a steady-state dead tick alerts once.
-    """
     if reachable:
-        # e-1391 follow-up (review H1): thread uptime through so a reachable
-        # box that never ticked past the grace window is caught (promoted to
-        # stale), not silently ignored as a plain ``never``.
         uptime = payload.get("uptime_seconds")
         health = th.evaluate_tick_health(
             str(payload.get("last_tick_at", "")), now,
@@ -157,15 +91,6 @@ def decide_and_alert(
         health = {"status": "unreachable", "seconds_since": None,
                   "last_tick_at": "", "stale_after_seconds": stale_after_seconds}
 
-    # ms-185 e-7066 — 相乗りしている source の欠落も見る。``scheduled_sources``
-    # を報告しない旧デプロイでは status=unknown になり alert しない (rollout 中に
-    # 鳴きっぱなしの watchdog は mute され、結果として何も守らなくなる)。
-    #
-    # e-7066 follow-up (独立 AX レビューの high): 登録簿の名前だけでは「配線は
-    # 在るが毎回失敗している」が ok に見える。tick が既に publish している
-    # source ごとの内訳 (last_tick_report.scheduled_by_source) をここで渡して、
-    # その形も鳴るようにする。内訳を publish しない旧デプロイでは None のまま
-    # = 登録簿の軸だけで判定する (沈黙する、鳴きっぱなしにしない)。
     _report = payload.get("last_tick_report") if reachable else None
     sources = th.evaluate_scheduled_sources(
         payload.get("scheduled_sources") if reachable else None,

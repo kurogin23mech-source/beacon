@@ -1,12 +1,3 @@
-"""Human-intended review skip is first-class and audited (ms-119 / e-4124).
-
-A skip is a governance decision ("a human waived this review, here's why"),
-distinct from BEACON_PR_REVIEW_OVERRIDE (force a merge past a review still owed).
-It must: require a reason, write a durable audit record, clear the review-due
-trigger so the gate proceeds, and leave a grep-able footprint of an AI-recorded
-skip (per the e-4006 "can't hide it" pattern).
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,10 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BEACON = ROOT / "bin" / "beacon"
 LIB = ROOT / "lib"
 sys.path.insert(0, str(LIB))
-import review_spine  # noqa: E402
+import review_spine
 
-
-# ---- pure builder ----------------------------------------------------------
 
 def test_build_review_skip_record_shape():
     rec = review_spine.build_review_skip_record(
@@ -37,8 +26,6 @@ def test_build_review_skip_record_shape():
     assert rec["reason"] == "doc-only change"
     assert rec["gate"]["signal"] == "human-session"
 
-
-# ---- CLI end-to-end --------------------------------------------------------
 
 @pytest.fixture
 def proj(tmp_path):
@@ -81,26 +68,17 @@ def test_skip_records_audit_and_clears_trigger(proj):
                     "--reason", "docs-only PR, no interface change"],
              {"BEACON_SESSION_KIND": "human"})
     assert r.returncode == 0, r.stderr
-    # trigger cleared → gate no longer blocks
     assert not (proj / ".beacon" / "triggers" / "ax-review-due-42.json").exists()
-    # durable audit written
     log = proj / ".beacon" / "review-skips.jsonl"
     assert log.exists()
     rec = json.loads(log.read_text().strip())
     assert rec["review_type"] == "ax" and rec["ref"] == "42"
     assert rec["reason"] == "docs-only PR, no interface change"
-    # ms-119 e-7442: subprocess には端末が無いので、申告だけの human は
-    # human-session-unverified として残る (人間の承認と同形にしない)。
     assert rec["gate"]["signal"] == "human-session-unverified"
     assert rec["gate"]["stdin_tty"] is False
 
 
 def test_ai_session_skip_is_refused(proj):
-    """An AI session (no human signal) can no longer record a skip (ms-119
-    e-7472). Before, it was recorded with an ai-session-unguarded footprint —
-    but the local gate still credited it, so an AI could waive its own review
-    with one command. Now it is refused (rc=2) like ``target approve``, and
-    nothing is written: a refused waiver is not a waiver."""
     _seed_pr_review_due(proj, "maintainability", "7")
     r = _run(proj, ["review", "skip", "--type", "maintainability", "--pr", "7",
                     "--reason", "trivial"],
@@ -128,23 +106,16 @@ def test_pr_and_target_mutually_exclusive(proj):
     assert "--pr" in r.stderr and "--target" in r.stderr
 
 
-# --- e-4124 AX/maint review fixes -------------------------------------------
-
 def test_unknown_type_is_rejected(proj):
-    """A typo'd review type must be rejected — otherwise it clears nothing yet
-    prints success (silent no-op in the very command meant to make skips visible)."""
     _seed_pr_review_due(proj, "ax", "42")
     r = _run(proj, ["review", "skip", "--type", "maintainabilty", "--pr", "42",
                     "--reason", "typo"], {"BEACON_SESSION_KIND": "human"})
     assert r.returncode != 0
     assert "未知の review type" in r.stderr
-    # the real trigger is untouched.
     assert (proj / ".beacon" / "triggers" / "ax-review-due-42.json").exists()
 
 
 def test_skip_of_non_owed_review_warns_and_exits_nonzero(proj):
-    """Skipping a review that is not owed (wrong PR) records the waiver but must
-    NOT look like it cleared an obligation."""
     r = _run(proj, ["review", "skip", "--type", "ax", "--pr", "999",
                     "--reason", "nothing here"], {"BEACON_SESSION_KIND": "human"})
     assert r.returncode == 3
@@ -162,9 +133,6 @@ def _seed_target_review_due(proj_dir, target_id, bindings):
 
 
 def test_per_type_target_skip_preserves_other_bindings(proj):
-    """A per-type skip on a target must remove ONLY that type's binding — the
-    target review-due file carries all bindings (philosophy + attainment), so
-    deleting the whole file would silently waive attainment too."""
     _seed_target_review_due(proj, "ms-1", ["philosophy", "attainment"])
     r = _run(proj, ["review", "skip", "--type", "philosophy", "--target", "ms-1",
                     "--reason", "no spec drift possible"],

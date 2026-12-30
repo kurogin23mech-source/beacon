@@ -1,16 +1,3 @@
-"""Documents tab WebSocket reactivity (ms-43 e-809).
-
-Locks in the contract that document add/update/delete on the HTTP endpoints
-fan out a {type: "document_change", data: {...}} frame to every WS subscriber
-of the project. Without that frame, the Documents tab in server/static/
-index.html (and the SHARED build of it under desktop/dist/) stays a stale
-"fetch-on-tab-open" snapshot — the original e-809 bug.
-
-We mock the document storage layer in-memory so we don't have to stand up
-Firestore for a wire-format test. The tests target the same surface the
-client sees: the JSON frame that lands on the WebSocket.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -24,14 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import firestore_client  # noqa: E402
+import firestore_client
 
-# ---------------------------------------------------------------------------
-# In-memory document store mirroring the Firestore "documents" subcollection.
-# We mimic the shape that list_documents / get_document / save_document /
-# delete_document return so the endpoint code under test exercises its real
-# code path (frontmatter parsing, soft-delete, scope normalization).
-# ---------------------------------------------------------------------------
 _doc_store: dict[str, dict[str, dict]] = {}
 _doc_seq = [0]
 
@@ -51,7 +32,6 @@ def _mock_list_documents(project_id: str) -> list[dict]:
         if data.get("milestone"):
             entry["milestone"] = data["milestone"]
         result.append(entry)
-    # Newest first (mirror order_by updated_at DESC).
     result.sort(key=lambda e: e.get("updated_at", ""), reverse=True)
     return result
 
@@ -92,20 +72,8 @@ def _mock_delete_document(project_id: str, doc_id: str, deleted_by: str = "unkno
     return True
 
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
-
-# Note: we deliberately do NOT monkeypatch firestore_client at module level.
-# Sibling test modules (test_api.py, test_bus_transport.py) do the same patching
-# at their import time, and pytest's collection runs every module body before
-# running any tests — so the *last* module imported wins, which silently
-# corrupts whichever test module ran first under the wrong stubs (this
-# happened to test_api.py::test_search_endpoint_scope_filter_documents
-# when -k "document or ws" pulled both modules into the session).
-#
-# Instead we install our stubs in an autouse fixture and restore the prior
-# values on teardown. That keeps every test self-contained regardless of
-# collection order.
+from fastapi.testclient import TestClient
+import app as app_module
 
 client = TestClient(app_module.app)
 
@@ -119,22 +87,11 @@ _PATCH_TARGETS = (
 
 @pytest.fixture(autouse=True)
 def patched_firestore_and_store(monkeypatch):
-    # Test-cycle isolation: sibling modules (test_cycle_cli.py) call
-    # ``sys.modules.pop("firestore_client", None)`` to force operations.py to
-    # take the local-mode branch. That sticks even after their monkeypatch
-    # teardown — so when our tests run we may need to put firestore_client
-    # back on sys.modules AND nail the backend env var so the auto-detect
-    # in operations._detect_backend() doesn't fall back to "local" (which
-    # would read .beacon/project.json off the worktree, not our mock).
     import sys as _sys
     if "firestore_client" not in _sys.modules:
         _sys.modules["firestore_client"] = firestore_client
     monkeypatch.setenv("BEACON_OPERATIONS_BACKEND", "mock")
 
-    # ms-95 e-2407: app.py reads everything via `store_router as db`, so we
-    # must mirror mocks on store_router too. Without this the document
-    # endpoints hit real Firestore (= PERMISSION_DENIED in local with ADC,
-    # DefaultCredentialsError in CI).
     import store_router as _sr
     saved_fs = {name: getattr(firestore_client, name, None)
                 for name in _PATCH_TARGETS}
@@ -163,8 +120,6 @@ def patched_firestore_and_store(monkeypatch):
     _sr.list_projects = noop_list_projects
 
     app_module._auth_enabled = False
-    # The WS endpoint starts a Firestore on_snapshot watcher on accept and
-    # stops it on disconnect — both need a real client we don't have here.
     app_module._start_watcher = lambda project_id: None
     app_module._stop_watcher = lambda project_id: None
 
@@ -185,22 +140,12 @@ def patched_firestore_and_store(monkeypatch):
         app_module._stop_watcher = saved_stop
 
 
-# ---------------------------------------------------------------------------
-# Broadcast contract — add
-# ---------------------------------------------------------------------------
-
 def _drain_initial_project_frame(ws):
-    """The WS endpoint sends a {type: ws_ready, project_id} signal on connect
-    (e-2326: signal-only protocol). Tests care about the *next* frame triggered
-    by the HTTP write, so we eat the initial one before exercising the endpoint."""
     first = ws.receive_json()
     assert first["type"] == "ws_ready"
 
 
 def test_post_document_pushes_document_change_add_frame():
-    """Acceptance criterion (1): a new doc must arrive on the WS as a
-    {type: document_change, data: {op: add, ...}} frame so every live
-    Documents tab can apply the delta without re-fetching."""
     with client.websocket_connect(f"/ws/projects/{PROJECT_ID}") as ws:
         _drain_initial_project_frame(ws)
 
@@ -219,15 +164,10 @@ def test_post_document_pushes_document_change_add_frame():
         assert data["doc_id"] == doc_id
         assert data["title"] == "Hello Doc"
         assert data["scope"] == "memo"
-        # updated_at is server-stamped, so we just assert it's present and
-        # non-empty rather than equal to a specific value.
         assert data["updated_at"], "updated_at must be populated for add"
 
 
 def test_put_document_pushes_document_change_update_frame():
-    """Acceptance criterion (2): updating an existing doc broadcasts an
-    op=update frame carrying the *post-write* title/scope/updated_at so
-    clients can refresh their cached list entry in place."""
     create = client.post(f"/api/projects/{PROJECT_ID}/documents", json={
         "title": "Original", "content": "v1", "scope": "memo",
     })
@@ -253,10 +193,6 @@ def test_put_document_pushes_document_change_update_frame():
 
 
 def test_delete_document_pushes_document_change_delete_frame():
-    """Acceptance criterion (3): deleting a doc broadcasts op=delete so
-    clients can drop the entry from their cached list without polling.
-    Scope/title are sourced from the *pre-delete* snapshot so the payload
-    still carries enough context for filtered views."""
     create = client.post(f"/api/projects/{PROJECT_ID}/documents", json={
         "title": "To Delete", "content": "bye", "scope": "memo",
     })
@@ -277,14 +213,7 @@ def test_delete_document_pushes_document_change_delete_frame():
         assert data["scope"] == "memo"
 
 
-# ---------------------------------------------------------------------------
-# Resilience
-# ---------------------------------------------------------------------------
-
 def test_post_without_ws_subscribers_still_succeeds():
-    """No live listeners → the WS broadcast no-ops; the HTTP write is the
-    source of truth and must succeed regardless. Otherwise CLI writers
-    (beacon doc add) would block on UI presence."""
     resp = client.post(f"/api/projects/{PROJECT_ID}/documents", json={
         "title": "Lonely", "content": "no listeners", "scope": "memo",
     })
@@ -293,11 +222,6 @@ def test_post_without_ws_subscribers_still_succeeds():
 
 
 def test_document_change_payload_carries_milestone_when_present():
-    """When a doc has a ``milestone`` field, the broadcast payload must
-    include it — otherwise Documents tab filtering by milestone goes stale
-    until a manual refresh."""
-    # Inject a doc with a milestone directly in the mock store so we don't
-    # depend on frontmatter parsing for this contract.
     _doc_store[PROJECT_ID] = {
         "doc-1": {
             "title": "Linked",
@@ -319,14 +243,6 @@ def test_document_change_payload_carries_milestone_when_present():
 
         pushed = ws.receive_json()
         assert pushed["type"] == "document_change"
-        # milestone should round-trip; the mock save_document preserves it
-        # by overwriting only the writable fields. (Real Firestore behaves
-        # the same via _extract_frontmatter_field on the new content; this
-        # mock keeps the prior milestone, which is sufficient to lock in
-        # the WS payload schema.)
-        # Note: our mock _save_document overwrites the entire bucket entry
-        # so milestone is lost — the broadcast then reflects that. We assert
-        # only the keys that are guaranteed to be present.
         data = pushed["data"]
         assert data["doc_id"] == "doc-1"
         assert "milestone" not in data or data.get("milestone") == "ms-43"

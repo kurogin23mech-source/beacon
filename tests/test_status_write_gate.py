@@ -1,17 +1,3 @@
-"""Tests for the MS status write gate (ms-81 e-1916).
-
-Pins the warning-based forcing function: writes to a milestone in
-todo / waiting / done / cancelled status surface a stderr warning and,
-in non-interactive runs (the path that matters for the Skill / hook /
-dispatch surface), proceed after logging the warning rather than block.
-
-The interactive [y/N] path is sketched but tested only through the
-``BEACON_BYPASS_STATUS_GATE`` opt-out — driving an actual ``input()``
-inside a unit test would require either a tty fixture or monkeypatching
-``sys.stdin.isatty`` + ``builtins.input``, which is overkill for pinning
-the warning shape.
-"""
-
 import io
 import os
 import sys
@@ -45,8 +31,6 @@ class TestStatusGateUnauthorised:
     def test_unauthorised_warns_and_proceeds_non_interactive(
         self, status, capsys, monkeypatch
     ):
-        # Force the "no tty" branch — this is the path actually taken when
-        # /beacon-log / Skill / hook call into the CLI.
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
         ms = _make_ms(status)
         assert commands._check_ms_status_for_write(ms, "log commit abc1234") is True

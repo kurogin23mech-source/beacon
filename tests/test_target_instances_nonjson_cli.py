@@ -1,13 +1,3 @@
-"""ms-125 e-4088 (ms-122 目的達成レビュー指摘): `beacon target instances` (non-JSON
-mode) must not crash when instances exist.
-
-Background: cmd_target_instances read r["phase"], but target_engine.project_target
-nests phase under detail (to match the shared-frame shape core/sales emit), so
-the non-JSON listing raised KeyError 'phase' as soon as any instance existed.
---json worked (it dumps the raw rows), so no test caught it — the non-JSON CLI
-path had no coverage. This exercises the real CLI end-to-end.
-"""
-
 from __future__ import annotations
 
 import json
@@ -52,7 +42,6 @@ def _run(cwd, *args):
 
 
 def test_target_instances_nonjson_lists_without_crash(descriptor_project):
-    # Create one instance, then list it in the non-JSON path.
     create = _run(descriptor_project, "target", "create", "--class", "contract",
                   "--label", "Acme 契約", "--field", "counterparty=Acme")
     assert create.returncode == 0, create.stdout + create.stderr
@@ -61,8 +50,8 @@ def test_target_instances_nonjson_lists_without_crash(descriptor_project):
     combined = listing.stdout + listing.stderr
     assert listing.returncode == 0, combined
     assert "KeyError" not in combined, combined
-    assert "ctr-" in listing.stdout, combined       # the instance id is shown
-    assert "起草" in listing.stdout or "drafting" in listing.stdout, combined  # phase shown
+    assert "ctr-" in listing.stdout, combined
+    assert "起草" in listing.stdout or "drafting" in listing.stdout, combined
 
 
 def test_target_instances_nonjson_empty_is_clean(descriptor_project):

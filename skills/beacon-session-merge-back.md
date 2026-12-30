@@ -16,6 +16,8 @@ triggers:
 
 > `/beacon-session-fork` で立てた子 worktree を片付ける Skill。`/beacon-session-fork` とペアで、fork → 並列実装 → cleanup の往復を **2 Skill で完結** させる。
 >
+> クラウドの fork は worktree ではなく別セッションなので、下の「クラウドの fork を片付けるとき」に従う。以下はローカルの場合の説明。
+>
 > 親 worktree から叩く想定。active な fork を picker で選び、対応する子 branch が main に取り込まれているかを git で確認、取り込み済なら `beacon session fork cleanup` (= 引き継ぎメモを退避してから worktree と branch を消す口) で削除する。**未 merge の子は強制削除しない** — 未マージ branch の作業を黙って失うことを構造的に防ぐ。
 
 ## 文章の書き方 (Beacon 全体の哲学)
@@ -27,10 +29,24 @@ Beacon に書き込む全ての文章 (task / マイルストーン / Operation 
 Bash ツールで実行:
 
 ```bash
-test -f .beacon/project.json && echo "OK" || echo "NO_BEACON"
+beacon-find-root >/dev/null && echo "OK" || echo "NO_BEACON"
 ```
 
 - `NO_BEACON` → 「Beacon プロジェクトのルートで実行してください」と返して終了
+
+## クラウドの fork を片付けるとき
+
+`[ "$CLAUDE_CODE_REMOTE" = "true" ]` なら、fork は worktree ではなく別のクラウドセッションなので、Step 1〜6 の代わりに次を行う。
+
+1. `list_sessions` (MCP サーバー `claude-code-remote`、`mine: true`、`limit: 100`) を、`has_more` が `false` になるまで `after_id` で続けて読む。`tags` に `beacon-fork` があるセッションを一覧し、どれを片付けるかをユーザーに選んでもらう。`children: true` は使わない (いまのセッションが作った子しか出ず、別の親が立てた fork を見落とす)
+2. 作業が取り込み済みかを確かめる。`git fetch origin` の後、子のブランチ (`<ms-id>-fork-<6 桁>`) が次のどれかに当たれば進む。**どれにも当たらない・確かめられないなら中止する**
+   - ブランチが origin に無く、マージ済みの PR がある、または子が何も push していない (調査だけの fork)
+   - `git merge-base --is-ancestor origin/<子のブランチ> origin/main` の終了コードが 0 (取り込み後に追加で push されたコミットも、ここで見つかる)
+   - ユーザーが、取り込まずに作業を捨てるとはっきり言った。GitHub のブランチは残し、残っていることを伝える
+3. `get_session` で子が作業中でないこと、`external_metadata` の `unpushed_work` が `false` であることを確かめる。`false` 以外 (値が無い場合も) なら、子の会話で push してもらうまで中止する
+4. 未昇格の引き継ぎメモは親から数えられない。子の会話で `/beacon-session-end` を済ませたかをユーザーに確認する
+5. ユーザーが片付けてよいと答えたら `archive_session` を呼ぶ。セッションは読み取り専用になり、コンテナは解放される
+6. 片付けたセッションのタイトルとブランチを報告する。GitHub 上のブランチは、頼まれたときだけ消す
 
 ## Step 1: active な fork 一覧の取得
 

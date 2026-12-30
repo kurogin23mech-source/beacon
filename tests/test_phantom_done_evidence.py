@@ -1,10 +1,3 @@
-"""Unit tests for ``lib/phantom_done_evidence.py`` (ms-95 / e-2726).
-
-Covers the keyword extraction + commit collection + evidence evaluation
-helpers. The endpoint-side wiring (= ``server/app.py`` ``done_entry``)
-is exercised separately in ``test_phantom_done_warning_endpoint.py``.
-"""
-
 from __future__ import annotations
 
 import os
@@ -14,12 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import phantom_done_evidence as pde  # type: ignore
-
-
-# ---------------------------------------------------------------------------
-# extract_task_keywords
-# ---------------------------------------------------------------------------
+import phantom_done_evidence as pde
 
 
 class TestExtractTaskKeywords:
@@ -28,7 +16,6 @@ class TestExtractTaskKeywords:
         kws = pde.extract_task_keywords(entry)
         assert "phantom" in kws
         assert "evidence" in kws
-        # "Add" is in the stop-token list — should be excluded.
         assert "add" not in kws
 
     def test_merges_all_keyword_fields(self):
@@ -41,13 +28,11 @@ class TestExtractTaskKeywords:
             "detail": "use overlap threshold",
         }
         kws = pde.extract_task_keywords(entry)
-        # one keyword from each field, picking words that survive the
-        # stop-token filter
-        assert "phantom" in kws  # description
-        assert "cloudlogging" in kws  # acceptance_criteria
-        assert "observability" in kws  # motivation
-        assert "filter" in kws  # behavior
-        assert "overlap" in kws  # detail
+        assert "phantom" in kws
+        assert "cloudlogging" in kws
+        assert "observability" in kws
+        assert "filter" in kws
+        assert "overlap" in kws
 
     def test_japanese_keywords_survive(self):
         entry = {
@@ -57,34 +42,24 @@ class TestExtractTaskKeywords:
         }
         kws = pde.extract_task_keywords(entry)
         assert "phantom" in kws
-        assert "done" in kws or "warning" in kws  # english tokens
-        # JA noun (= "検出する仕組み" — particles split it, so we get
-        # multi-char chunks)
+        assert "done" in kws or "warning" in kws
         assert any(len(t) >= 2 and any("぀" <= ch <= "鿿" for ch in t)
                    for t in kws)
 
     def test_empty_returns_empty(self):
         assert pde.extract_task_keywords({}) == set()
         assert pde.extract_task_keywords({"id": "e-x"}) == set()
-        assert pde.extract_task_keywords(None) == set()  # type: ignore[arg-type]
+        assert pde.extract_task_keywords(None) == set()
         assert pde.extract_task_keywords({"description": "   "}) == set()
 
     def test_stop_tokens_excluded(self):
         entry = {"description": "fix the bug and add the test"}
         kws = pde.extract_task_keywords(entry)
-        # "fix", "add", "the", "and" — all stop tokens
         assert "fix" not in kws
         assert "add" not in kws
         assert "the" not in kws
         assert "and" not in kws
-        # "bug" and "test" — stop "tests" is the stop, "test" is also
-        # listed; only "bug" should survive.
         assert "bug" in kws
-
-
-# ---------------------------------------------------------------------------
-# collect_recent_commits
-# ---------------------------------------------------------------------------
 
 
 class TestCollectRecentCommits:
@@ -112,13 +87,9 @@ class TestCollectRecentCommits:
         )
         rows = pde.collect_recent_commits(data, limit=10)
         assert [r["id"] for r in rows] == ["e-101", "e-102", "e-100"]
-        # text concatenates description + meta.message
         assert "third" in rows[0]["text"] and "third commit" in rows[0]["text"]
 
     def test_collects_commits_under_operations_too(self):
-        """ms-164 e-5951: commits also live under Operations (a dev Target class).
-        The old milestone-only scan missed OperationTask commit evidence; the
-        occupation-generic walk picks them up (ms_id carries the operation id)."""
         data = {
             "milestones": [
                 {"id": "ms-1", "entries": [
@@ -131,11 +102,10 @@ class TestCollectRecentCommits:
         }
         rows = pde.collect_recent_commits(data, limit=10)
         ids = {r["id"] for r in rows}
-        assert ids == {"e-1", "e-2"}  # operation commit is now included
+        assert ids == {"e-1", "e-2"}
         op_row = next(r for r in rows if r["id"] == "e-2")
-        # PR#710 review: key renamed ms_id → target_id (it carries op- ids too)
         assert op_row["target_id"] == "op-1"
-        assert "ms_id" not in op_row  # old lying key is gone
+        assert "ms_id" not in op_row
 
     def test_respects_limit(self):
         commits = [
@@ -147,12 +117,9 @@ class TestCollectRecentCommits:
         data = self._build(*commits)
         rows = pde.collect_recent_commits(data, limit=5)
         assert len(rows) == 5
-        # descending — newest 5 = e-15..e-11
         assert [r["id"] for r in rows] == ["e-15", "e-14", "e-13", "e-12", "e-11"]
 
     def test_walks_nested_entries(self):
-        # commits can live nested under tasks (= the _find_matching_task
-        # pattern in core.log_commit). collect_recent_commits must walk in.
         data = {
             "milestones": [
                 {
@@ -203,12 +170,7 @@ class TestCollectRecentCommits:
     def test_empty_input(self):
         assert pde.collect_recent_commits({}) == []
         assert pde.collect_recent_commits({"milestones": []}) == []
-        assert pde.collect_recent_commits(None) == []  # type: ignore[arg-type]
-
-
-# ---------------------------------------------------------------------------
-# evaluate_done_evidence
-# ---------------------------------------------------------------------------
+        assert pde.collect_recent_commits(None) == []
 
 
 class TestEvaluateDoneEvidence:
@@ -242,7 +204,6 @@ class TestEvaluateDoneEvidence:
         assert a["matched_commits"][0]["overlap"] >= 2
 
     def test_no_match_flagged(self):
-        # e-710 reproduction: PE-side task with no PE commit.
         entry = {
             "id": "e-710",
             "description": "LPS dev impl 完了",
@@ -260,13 +221,6 @@ class TestEvaluateDoneEvidence:
         assert a["matched_commits"] == []
 
     def test_e2567_drift_reproduction(self):
-        # e-2567 reproduction: AC vs implementation drift. The task's AC
-        # text was about a broad sweep but the commit only touched
-        # ``scope[0]``. Even with some keyword overlap, the score should
-        # stay below threshold OR we need a stricter signal — for our
-        # purposes the key thing is the *no commit references e-2567*
-        # case fires the warning. Use a commit that mentions an entirely
-        # different scope.
         entry = {
             "id": "e-2567",
             "description": "implement broad sweep across all scope entries",
@@ -281,9 +235,6 @@ class TestEvaluateDoneEvidence:
         assert a["match_type"] == "none"
 
     def test_empty_keywords_skips_warning(self):
-        # Legacy task with no description / AC / motivation — we cannot
-        # judge, so we treat as "no warning" (= match_type
-        # ``skip_no_keywords``, ``has_evidence`` true).
         entry = {"id": "e-x"}
         commits = [
             {"id": "e-c1", "text": "something",
@@ -296,24 +247,20 @@ class TestEvaluateDoneEvidence:
     def test_empty_commit_window_flags(self):
         entry = {"id": "e-1", "description": "do the rewrite"}
         a = pde.evaluate_done_evidence(entry, [])
-        # task has keywords but no commits → no evidence
         assert a["has_evidence"] is False
         assert a["matched_commits"] == []
         assert a["window"] == 0
 
     def test_id_partial_does_not_falsely_match(self):
-        # Word-boundary anchor — ``e-27`` in commit must NOT match ``e-2726``.
         entry = {"id": "e-2726", "description": "the gate"}
         commits = [
             {"id": "e-c1", "text": "fix e-27 unrelated",
              "created_at": "2026-07-01T00:00:00Z", "hash": "abc"},
         ]
         a = pde.evaluate_done_evidence(entry, commits)
-        # No id match (anchored), no keyword overlap → flagged.
         assert a["has_evidence"] is False
 
     def test_threshold_boundary(self):
-        # 1 overlap out of 2 task keywords vs 4 commit keywords = 0.5 → above 0.3.
         entry = {
             "id": "e-1",
             "description": "phantom evidence",
@@ -324,7 +271,6 @@ class TestEvaluateDoneEvidence:
              "created_at": "2026-07-01T00:00:00Z", "hash": "abc"},
         ]
         a = pde.evaluate_done_evidence(entry, commits)
-        # ``phantom`` overlaps; both sides have small sets → score = 1/2 = 0.5
         assert a["has_evidence"] is True
         assert a["matched_commits"][0]["by"] == "keyword_overlap"
 

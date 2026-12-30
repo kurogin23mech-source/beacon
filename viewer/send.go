@@ -1,18 +1,3 @@
-// 動いているセッションにプロンプトを送る (ms-171)。
-//
-// 送れるのは **Beacon に名乗っているセッション (bclaude) だけ**。Beacon の bus を
-// 通すと、その文面は相手セッションの AI に届いてターン内で読まれる。
-//
-// なぜ他の道具に送らないか (2026-09-10 に調べた結果):
-//
-//	素の Claude Code … 名前付きパイプがあるが **非公開の内部プロトコル**。
-//	                   更新で黙って壊れ、「送ったのに届かない」状態になる。
-//	OpenCode        … HTTP の口はあるが Basic 認証を要求し、資格情報が手元の
-//	                   どこにも無い (設定・DB・serve の引数すべて確認済)。
-//	Codex           … 外から入力を渡す口が見当たらない。
-//
-// 送れない相手に送信の入口を出さないこと。押しても何も起きない入口は、
-// 使えないことに気づけない状態を作る。
 package main
 
 import (
@@ -27,29 +12,14 @@ import (
 	"time"
 )
 
-// SendResult は送った結果と、届いたかどうか。
 type SendResult struct {
-	EventID string `json:"event_id"`
-	// 3 段の到達確認。送っただけで「届いた」と思い込まないため。
-	Sent      bool `json:"sent"`
-	Delivered bool `json:"delivered"`
-	Opened    bool `json:"opened"`
-	// Note は受け取り確認が付かなかったときの説明。
-	Note string `json:"note,omitempty"`
+	EventID   string `json:"event_id"`
+	Sent      bool   `json:"sent"`
+	Delivered bool   `json:"delivered"`
+	Opened    bool   `json:"opened"`
+	Note      string `json:"note,omitempty"`
 }
 
-// resolveSender は、送り主として名乗る識別子を返す。
-//
-// **ビューワーは、同じフォルダで動いているセッションではない。** 別のプログラムで
-// あり、自分の名で名乗る。ここを取り違えて手元のセッションの名を借りると、本来の
-// 宛先であるそのセッションが「自分自身」に見えてしまい、送信口ごと塞がる
-// (2026-09-11 に実際にやった)。
-//
-// 名前は機械ごとに決まる形にする。受け取った側が「どの機械のビューワーから来たか」
-// を読めて、かつ生きているセッションの識別子と衝突しない。
-//
-// 送り主を空にしてはいけない。送信自体は通ってしまうが、受け取った側には
-// 「誰からか分からない DM」として届く。
 func resolveSender() string {
 	host, err := os.Hostname()
 	if err != nil || strings.TrimSpace(host) == "" {
@@ -58,10 +28,8 @@ func resolveSender() string {
 	return "beacon-viewer-" + host
 }
 
-// localSessionID は、このマシンの Beacon セッション識別子 (分かれば)。
 func localSessionID(beaconDir string) string {
 	if beaconDir == "" {
-		// 空のまま join すると、たまたま手元にある session.json を拾いかねない。
 		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(beaconDir, "session.json"))
@@ -77,7 +45,6 @@ func localSessionID(beaconDir string) string {
 	return rec.SessionID
 }
 
-// SendPrompt は名乗っているセッション宛に文面を送り、届いたかを確かめる。
 func (c *CloudSource) SendPrompt(recipientSessionID, text, senderSessionID string) (
 	*SendResult, error) {
 
@@ -87,7 +54,6 @@ func (c *CloudSource) SendPrompt(recipientSessionID, text, senderSessionID strin
 	if recipientSessionID == "" {
 		return nil, errors.New("宛先のセッションが分かりません")
 	}
-	// 送り主が空のまま送ると、受け取った側が誰からか分からない DM になる。
 	if senderSessionID == "" {
 		return nil, errors.New("送り主のセッションが分かりません")
 	}
@@ -141,16 +107,7 @@ func (c *CloudSource) SendPrompt(recipientSessionID, text, senderSessionID strin
 	return &SendResult{EventID: ev.EventID, Sent: true}, nil
 }
 
-// CheckReceipt は 3 段の到達確認を読む。
-//
-// **送れたことと届いたことは別**。相手の受信が止まっていれば、送信は成功しても
-// 届かない。届いたかどうかを出さないと「送ったつもり」を作ってしまう。
 func (c *CloudSource) CheckReceipt(eventID string) (*SendResult, error) {
-	// 項目名は Beacon 本体 (lib/cmd_bus.py cmd_bus_status) と揃える。
-	//
-	// **送信済みは created_at で表す** — 行が在ること自体が「サーバが受け取った」
-	// の意味で、受け取り確認の項目は無い。delivered / opened は相手が受け取った
-	// ときに初めて付く。
 	var ev struct {
 		CreatedAt   string `json:"created_at"`
 		DeliveredAt string `json:"delivered_at"`
@@ -174,8 +131,6 @@ func (c *CloudSource) CheckReceipt(eventID string) (*SendResult, error) {
 	return res, nil
 }
 
-// waitForReceipt は少し待ってから到達を確かめる。
-// 相手の受信周期は数秒なので、それを待つ。
 func (c *CloudSource) waitForReceipt(eventID string) *SendResult {
 	time.Sleep(4 * time.Second)
 	res, err := c.CheckReceipt(eventID)

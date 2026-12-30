@@ -1,25 +1,5 @@
-# shellcheck shell=bash
-# beacon CLI — watch family (cmd_watch)
-# ms-160 e-5981: route the watch_* verbs through the CLI boundary.
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag _guard_extra_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
-#
-# Before this file the three watch_* verbs existed only in lib/commands.py and
-# were reached by Skills invoking `python3 .../commands.py watch_set` with
-# hand-written env vars — bypassing the CLI boundary that CORE doc
-# `architecture-tool-skill-separation` §2 makes mandatory (Skill → CLI →
-# local/API). The bypass cost: the verbs never appeared in `beacon --help`,
-# Windows/pipx users could not reach them at all, and the env var NAMES were
-# duplicated in Skill prose where a rename in commands.py would break them
-# silently.
 
 cmd_watch() {
     ensure_project

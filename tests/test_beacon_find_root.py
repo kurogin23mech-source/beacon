@@ -1,10 +1,3 @@
-"""Tests for bin/beacon-find-root (ms-62 / e-1512).
-
-The walk-up project root finder replaced cwd-only `test -f .beacon/project.json`
-checks in the Skill files so that bclaude started inside a worktree (which
-shares its parent's .beacon/) still bootstraps correctly.
-"""
-
 import os
 import subprocess
 import tempfile
@@ -15,12 +8,6 @@ SCRIPT = REPO_ROOT / "bin" / "beacon-find-root"
 
 
 def _expected_root_from(start: Path) -> Path:
-    """Mirror the walk-up logic to compute the expected root from ``start``.
-
-    Tests run from either the main repo (.beacon/project.json exists) or
-    from a worktree (no .beacon/, walks up to the main repo). Either way
-    the script must agree with this function.
-    """
     d = start.resolve()
     while True:
         if (d / ".beacon" / "project.json").is_file():
@@ -47,12 +34,6 @@ def test_script_is_executable():
 
 
 def test_finds_root_from_repo_root(tmp_path):
-    # ms-62 e-1512: earlier this test ran against REPO_ROOT directly,
-    # which required the developer's local .beacon/project.json to
-    # exist. .beacon/ is gitignored so the CI checkout has none — the
-    # test then failed with `1 == 0` on every CI run. Build a self-
-    # contained fake project tree so the assertion is about the
-    # script's walk-up behavior, not about the checkout's dev artifacts.
     project = tmp_path / "myproj"
     project.mkdir()
     (project / ".beacon").mkdir()
@@ -63,8 +44,6 @@ def test_finds_root_from_repo_root(tmp_path):
 
 
 def test_walks_up_from_subdirectory(tmp_path):
-    # Same pattern: build a fake project + sub-dir so the test is
-    # independent of the dev checkout's .beacon/ presence.
     project = tmp_path / "myproj"
     project.mkdir()
     (project / ".beacon").mkdir()

@@ -1,31 +1,3 @@
-"""ms-95 / e-1667 — bridge poll loop hang resilience (channel/bus.mjs).
-
-Incident pinned by these tests: 2026-06-12 04:42 JST. A bclaude bridge's
-`apiGet`/`apiPost`/`apiPut` used Node's bare `fetch()` with no timeout. The
-cloud server stalled (Cloud Run cold start + 429 backpressure) and the
-`await pollOnce()` inside the `while (!stopping)` loop hung indefinitely.
-`last_poll_at` stopped advancing; the bus directory query marked the bridge
-`healthy=false` for 43 minutes (= incident report doc 5Hg9QWvmhfn5MXa1q2uj).
-
-Full root cause analysis lives in the PR body for e-1667. These tests are
-structural pins on the bus.mjs source so the regression cannot land via a
-partial revert. They do NOT spin up a Node bridge — that level of
-integration is the 1h smoke (AC #3) and is run manually before release.
-
-Three defenses are pinned:
-
-  (a) **HTTP_TIMEOUT_MS constant exists and is env-overridable** — the
-      per-request budget that bounds any single fetch.
-  (b) **apiFetch wraps fetch with AbortController** — the helper through
-      which apiGet/apiPost/apiPut now flow. No bare `fetch()` calls remain
-      in the HTTP helpers.
-  (c) **Loop body wraps pollOnce / heartbeat with withWatchdog** —
-      defense-in-depth so any non-fetch await (mcp.notification, future
-      code paths) also has a structural cap. The runSchedulerTick call
-      was removed in ms-95 / e-2755; only pollOnce and writePollHeartbeat
-      remain as awaited steps in the loop body.
-"""
-
 from __future__ import annotations
 
 import re
@@ -56,8 +28,6 @@ class TestHttpTimeoutConstant:
 
     def test_constant_logged_at_startup(self):
         src = _read()
-        # Visibility: the startup log line includes http_timeout so support
-        # can confirm the active value from bridge log alone.
         assert "http_timeout=" in src
 
 
@@ -71,8 +41,6 @@ class TestAbortControllerWrap:
 
     def test_apifetch_uses_abort_controller(self):
         src = _read()
-        # Extract the apiFetch body and assert it constructs an
-        # AbortController and aborts on timeout.
         m = re.search(
             r"async function apiFetch\([^)]*\)\s*{(.*?)\n}\n",
             src,
@@ -86,7 +54,6 @@ class TestAbortControllerWrap:
         assert "signal: ctrl.signal" in body
 
     def test_no_bare_fetch_in_api_helpers(self):
-        """apiGet / apiPost / apiPut must call apiFetch, never bare fetch."""
         src = _read()
         for helper in ("apiGet", "apiPost", "apiPut"):
             m = re.search(
@@ -100,7 +67,6 @@ class TestAbortControllerWrap:
                 f"{helper} must call apiFetch (gets AbortController + "
                 f"timeout for free), not bare fetch (e-1667)."
             )
-            # Match bare `fetch(` (whitespace before paren, no preceding 'api')
             assert not re.search(r"(?<!\w)fetch\(", body), (
                 f"{helper} still contains a bare fetch() call — every HTTP "
                 f"call must go through apiFetch (e-1667)."
@@ -138,8 +104,6 @@ class TestIterationWatchdog:
 
     def test_pollonce_wrapped_in_loop(self):
         src = _read()
-        # Find the loop() body and check pollOnce/heartbeat go through
-        # withWatchdog. runSchedulerTick was removed in ms-95 / e-2755.
         m = re.search(
             r"async function loop\(\)\s*{(.*?)\n  }\n",
             src,

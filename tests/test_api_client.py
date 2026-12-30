@@ -1,5 +1,3 @@
-"""Unit tests for api_client.py and store_api.py."""
-
 import sys
 import os
 import json
@@ -11,10 +9,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 from api_client import ApiClient
 from store_api import StoreApi
 
-
-# ---------------------------------------------------------------------------
-# Mock HTTP server
-# ---------------------------------------------------------------------------
 
 _mock_data = {}
 
@@ -48,7 +42,7 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 
     def log_message(self, format, *args):
-        pass  # suppress logs
+        pass
 
 
 _server = None
@@ -79,10 +73,6 @@ def _clear_data():
     _mock_data.clear()
 
 
-# ---------------------------------------------------------------------------
-# ApiClient tests
-# ---------------------------------------------------------------------------
-
 class TestApiClient:
     def test_list_empty(self):
         client = ApiClient(_base_url)
@@ -103,10 +93,6 @@ class TestApiClient:
         except RuntimeError as e:
             assert "404" in str(e)
 
-# ---------------------------------------------------------------------------
-# StoreApi tests
-# ---------------------------------------------------------------------------
-
 class TestStoreApi:
     def test_save_and_load(self):
         store = StoreApi(_base_url, "store-test")
@@ -120,17 +106,12 @@ class TestStoreApi:
         assert store.is_cloud() is True
 
 
-# ---------------------------------------------------------------------------
-# Connection error tests
-# ---------------------------------------------------------------------------
-
 class TestConnectionError:
     def test_api_client_connection_refused(self):
-        client = ApiClient("http://127.0.0.1:1")  # nothing listening
+        client = ApiClient("http://127.0.0.1:1")
         with pytest.raises(ConnectionError):
             client.get("/api/projects")
 
     def test_store_api_has_changed_offline(self):
         store = StoreApi("http://127.0.0.1:1", "test")
-        # Should not crash, just return False
         assert store.has_changed() is False

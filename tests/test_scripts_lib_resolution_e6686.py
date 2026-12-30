@@ -1,17 +1,3 @@
-"""``scripts/`` の lib 配置規則は 1 箇所に在る、を構造で固定する (ms-133 e-6686).
-
-``scripts/_install_paths.py`` は「install root 配下の lib を探す規則」の唯一の定義
-として作られた (PR #738 の保守性レビュー由来)。目的は、規則を変える人が 1 箇所だけ
-直して出荷し、**残りの写しが黙って古い規則のまま動く**事故を防ぐこと。ところが
-``codex-inbox-hook.py`` と ``codex-halt-check-hook.py`` には逐語の写しが残っていた
-(e-6686 で発見・解消)。散文の注意書きでは戻ってくるので、ここで機械的に止める。
-
-あわせて e-6686 の**判断そのもの**も固定する: ``resolve_lib_dir`` は中身の検証を
-しない (= ディレクトリの存在だけを見る)。これは未決の先送りではなく確定した判断で、
-理由は関数の docstring に書いてある。判断を覆すなら docstring を書き換えることになり、
-その時にこのテストが「契約を変えた」と言ってくれる。
-"""
-
 from __future__ import annotations
 
 import ast
@@ -23,8 +9,6 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 SHARED = SCRIPTS / "_install_paths.py"
 
-# 配置規則の中身 = lib が置かれうるサブディレクトリ名。これが共有モジュール以外の
-# コードに literal で現れたら、それは規則の写し。
 LAYOUT_LITERALS = {"lib", "_bundled_lib"}
 
 
@@ -37,11 +21,6 @@ def _func_defs(path: Path, name: str) -> "list[ast.FunctionDef]":
 
 
 def _body_without_docstring(fn: ast.FunctionDef) -> "list[ast.stmt]":
-    """関数本体から docstring だけを外す。
-
-    docstring は ``Constant`` なので、素の文字列走査だと説明文中の
-    ``_bundled_lib`` を「規則の写し」と誤検知する (= 偽陽性でガードが無効化される)。
-    """
     body = list(fn.body)
     if (
         body
@@ -82,7 +61,6 @@ def _scripts_defining_resolver() -> "list[Path]":
 
 
 def test_some_script_defines_the_wrapper():
-    """テスト自身が空振りしていないこと (= 対象 0 件なら以下は無意味に緑)。"""
     found = _scripts_defining_resolver()
     assert found, "scripts/ に _resolve_lib_dir を定義するスクリプトが 1 つも無い"
 
@@ -91,7 +69,6 @@ def test_some_script_defines_the_wrapper():
     "script", _scripts_defining_resolver(), ids=lambda p: p.name
 )
 def test_wrapper_delegates_and_keeps_no_private_copy(script: Path):
-    """各 ``_resolve_lib_dir`` は共有リゾルバに委譲し、規則を自前に持たない。"""
     (fn,) = _func_defs(script, "_resolve_lib_dir")
     assert _delegates_to_shared(fn), (
         f"{script.name}:_resolve_lib_dir が _install_paths.resolve_lib_dir へ委譲して "
@@ -105,7 +82,6 @@ def test_wrapper_delegates_and_keeps_no_private_copy(script: Path):
 
 
 def test_shared_resolver_owns_the_layout_literals():
-    """規則の literal は共有モジュール側に在る (= 消えて空振りしていない)。"""
     src = SHARED.read_text(encoding="utf-8")
     tree = ast.parse(src, filename=str(SHARED))
     literals = {
@@ -119,11 +95,6 @@ def test_shared_resolver_owns_the_layout_literals():
 
 
 def test_resolver_still_takes_directory_existence_only():
-    """e-6686 の確定判断: 中身の検証はしない (ディレクトリの存在だけを見る)。
-
-    空のディレクトリでもそれを返す = 目印ファイルを要求しない、が現行契約。
-    検証を入れるなら docstring の判断を覆すことになるので、このテストが先に落ちる。
-    """
     import sys
     sys.path.insert(0, str(SCRIPTS))
     try:
@@ -134,19 +105,13 @@ def test_resolver_still_takes_directory_existence_only():
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "lib").mkdir()  # 空 = commands.py も codex_session.py も無い
+        (root / "lib").mkdir()
         assert resolve_lib_dir(root) == root / "lib"
-        # 候補が無ければ第 1 候補を返す (例外を投げない)
         empty = root / "nothing"
         assert resolve_lib_dir(empty) == empty / "lib"
 
 
 def test_guard_goes_red_on_a_reintroduced_private_copy(tmp_path):
-    """test-the-test: 写しを書き戻したらこのガードが赤くなること。
-
-    緩い部分文字列照合だと docstring の言及で素通りしたり、逆に説明文を誤検知して
-    無効化されたりする。両方向を実際に注入して確かめる。
-    """
     copy_back = tmp_path / "fake-hook.py"
     copy_back.write_text(
         "from pathlib import Path\n"
@@ -178,28 +143,17 @@ def test_guard_goes_red_on_a_reintroduced_private_copy(tmp_path):
     )
 
 
-# ---------------------------------------------------------------------------
-# resolve_lib_dir が検証しないことの前提 = 呼び出し元の失敗挙動を実測で固定する。
-# ---------------------------------------------------------------------------
-#
-# 「検証を入れない」判断の根拠は docstring に書いてあるが、その根拠は *別ファイルの
-# 呼び出し元がどう失敗するか* に依存している。散文だけだと、遠くの実装が変わった
-# ときに根拠が黙って崩れる (実際に崩れていた: codex-inbox-hook.py の先頭 import
-# だけが無防備で、docstring の「hook 2 本は silent no-op」は事実と違った。PR #773
-# の独立レビュー 2 体が合意で指摘)。ここで実行して固定する。
-
 HOOKS_THAT_MUST_NEVER_RAISE = ("codex-inbox-hook.py", "codex-halt-check-hook.py")
 
 
 def _run_hook_with_broken_lib(hook_name: str, tmp_path: Path):
-    """空の ``lib/`` だけを持つ install を作り、そこから hook を実行する。"""
     import shutil
     import subprocess
     import sys
 
     fake = tmp_path / "install"
     (fake / "scripts").mkdir(parents=True)
-    (fake / "lib").mkdir()  # 存在するが空 = resolve_lib_dir はこれを返す
+    (fake / "lib").mkdir()
     for f in ("_install_paths.py", hook_name):
         shutil.copy(SCRIPTS / f, fake / "scripts" / f)
     return subprocess.run(
@@ -210,12 +164,6 @@ def _run_hook_with_broken_lib(hook_name: str, tmp_path: Path):
 
 @pytest.mark.parametrize("hook_name", HOOKS_THAT_MUST_NEVER_RAISE)
 def test_hook_degrades_silently_on_a_broken_lib(hook_name, tmp_path):
-    """空/壊れた lib を掴んでも hook は Codex へ例外を抜かない。
-
-    ``bin/hook_bootstrap.py`` が全 hook に課す fail-safe 原則
-    ("must degrade to a silent no-op, never raise into the harness") の実行確認。
-    これが崩れると ``resolve_lib_dir`` の「検証しない」判断の根拠も崩れる。
-    """
     r = _run_hook_with_broken_lib(hook_name, tmp_path)
     assert r.returncode == 0, (
         f"{hook_name} は空 lib で exit {r.returncode} になりました。"
@@ -227,12 +175,6 @@ def test_hook_degrades_silently_on_a_broken_lib(hook_name, tmp_path):
 
 
 def test_daemon_is_deliberately_loud_on_a_broken_lib():
-    """daemon 側は逆に loud に落ちる — それが docstring の根拠の片側。
-
-    ``codex-receive-loop.py:_import_modules`` が import を包まないことを構造で
-    確認する。ここが将来 try/except で包まれたら、docstring の「daemon は読める
-    エラーで落ちる」側の根拠が変わるので、その時にこのテストが知らせる。
-    """
     daemon = SCRIPTS / "codex-receive-loop.py"
     (fn,) = _func_defs(daemon, "_import_modules")
     guarded = set()

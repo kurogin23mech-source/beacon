@@ -1,39 +1,4 @@
 #!/usr/bin/env python3
-"""No success line may be printed before the write that makes it true (ms-160 e-6688).
-
-Observed 2026-09-29: ``beacon task done e-5981`` printed
-
-    Done: [e-5981] ...                      (stdout)
-    Error: Cloud project changed since it was read — aborting ...   (stderr)
-
-and exited 1 — but the task stayed ``todo``. ``save_project`` already aborts
-correctly; the defect was ordering. The completion line had been printed
-*before* the write was attempted, and in a terminal the two streams interleave,
-so the success line is what a reader (human or AI) walks away with. The reader
-then moves on believing the write landed.
-
-Ordering is not something a comment can hold. This checker reads each
-``lib/*.py`` function and reports any **stdout** print that is reached on the
-same execution path as a later ``save_project()`` with no successful write
-between them. Print after the write, and an aborted write prints nothing.
-
-Two precision rules keep the report honest — a checker that cries wolf gets
-muted, and a muted checker protects nothing:
-
-  * a path that has ALREADY passed a ``save_project()`` is clear. A verb that
-    writes, reports, then writes again (``account rename`` syncs an outbox
-    afterwards) is correct and must not be flagged.
-  * a branch that leaves the function (``return`` / ``raise`` / ``sys.exit``)
-    never reaches the save. Validation errors and no-op notices print and
-    return; they are not success claims about a write.
-
-stderr is out of scope: a warning is not a success claim.
-
-Run standalone (CI calls it from ci-strict-drift-guards.sh, which also runs in
-jobs that have no pytest — so this stays a plain script with no test framework
-import; see ms-160 e-6349).
-"""
-
 import ast
 import os
 import pathlib
@@ -41,26 +6,7 @@ import sys
 
 LIB = pathlib.Path(__file__).resolve().parent.parent / "lib"
 
-# Prints that precede a save but are NOT success claims about that write.
-# Each entry is "<file>:<function>:<line-text-prefix>" with the reason it is
-# allowed. Keep this list short and justified: every entry is a place where a
-# reader could still be misled, accepted deliberately.
 ALLOW = {
-    # Prints that reach the checker but are NOT success claims about the write.
-    # Each entry carries the reason it is allowed. Every line is verified still
-    # necessary by the stale check in collect(with_stale=True): a fixed ordering
-    # must drop its line, or that line goes on exempting the NEXT regression at
-    # the same spot. (The first version of this list carried 5 entries that the
-    # tightened path analysis had already made dead — exactly that failure,
-    # caught the moment the stale check existed.)
-    #
-    # These three reach the checker through the second shape it looks for: the
-    # write is conditional, the print is not. The print is still true when no
-    # write happened, so they are exempt — but they are listed rather than
-    # excluded by a rule, because distinguishing "accurate either way" from
-    # "success claim" is a judgement a parser cannot make. Following the
-    # doctrine stated in scripts/check-pid-liveness.py: a false positive costs
-    # one allowlist line, a false negative goes unnoticed until something breaks.
     ("commands.py", "cmd_channel_opt_out", ""):
         "a trailing footer ('Lift later with: …'); it describes how to undo, "
         "not that anything was written. Each preceding branch prints its own "
@@ -74,31 +20,12 @@ ALLOW = {
 }
 
 
-# The write primitive this checker understands. Named so the scope is greppable
-# and so widening it later is one edit — NOT a claim that every save-like
-# primitive in the tree is covered. Known out of scope today: the server-side
-# stores. Widening means auditing those call sites; see the follow-up task.
-#
-# ms-185 e-7071: この一覧は以前 ``trek_store.save_trek`` (= lib/cmd_trek.py の
-# 20 箇所超) も「今は対象外」として名指ししていた。その書き込み口と呼び出し元は
-# e-7070 で本体ごと落ちたので、名指しを外した。消えたものを「対象外」として
-# 挙げ続けると、広げようとした人がその 20 箇所を探して見つからず、検査器自身が
-# 壊れたと誤解する。
 SAVE_PRIMITIVES = ("save_project",)
 
-# How many levels of module-local indirection to follow. A success line
-# extracted into a helper (``_report_done(entry)``) is a refactor someone will
-# make, and at depth 0 the guard would silently stop covering that function.
-# Depth 1 catches the realistic shape; deeper chains remain a stated blind spot.
 _RESOLVE_DEPTH = 1
 
 
 def _own_body(node):
-    """Statements belonging to this function, excluding nested def bodies.
-
-    ``ast.walk`` descends into a nested ``def``, which made merely DEFINING a
-    helper that calls save_project look like performing the write.
-    """
     out = []
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
@@ -110,7 +37,6 @@ def _own_body(node):
 
 
 def _terminates(stmt) -> bool:
-    """Does this statement unconditionally leave the function?"""
     if isinstance(stmt, (ast.Return, ast.Raise)):
         return True
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
@@ -137,33 +63,16 @@ def _is_save_call(node, helpers) -> bool:
 
 
 def _direct_save(stmt, helpers) -> bool:
-    """Does this ONE statement perform the write unconditionally (no branching)?
-
-    Defining a function is not calling it: ``def _w(): save_project(d)`` must
-    not count, or the write looks done at the point the helper is declared.
-    (``ast.walk`` cannot express this — skipping a FunctionDef *node* still
-    walks its body — so the traversal is over ``_own_body``, which stops at
-    nested definitions.)
-    """
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return False
     nodes = [stmt] + _own_body(stmt)
     if any(isinstance(n, (ast.If, ast.Try, ast.For, ast.While, ast.AsyncFor))
            for n in nodes):
-        return False          # branching: use _definitely_saves instead
+        return False
     return any(_is_save_call(n, helpers) for n in nodes)
 
 
 def _definitely_saves(stmts, helpers) -> bool:
-    """Does EVERY path through this block that falls out of it pass a write?
-
-    The predicate the first version got wrong: it asked "is there a save
-    anywhere inside", which is true for a save in one arm of an ``if``, or in a
-    ``try`` whose handler swallows the abort, or in a loop that may run zero
-    times. Each of those leaves a path on which the write did not happen while
-    the checker went on believing it had — so the success print after it was
-    waved through. Both independent reviews of PR #777 reproduced exactly that.
-    """
     for s in stmts:
         if _terminates(s):
             return True
@@ -171,13 +80,11 @@ def _definitely_saves(stmts, helpers) -> bool:
             return True
         if isinstance(s, ast.If):
             if not s.orelse:
-                continue          # the false path writes nothing
+                continue
             if (_definitely_saves(s.body, helpers)
                     and _definitely_saves(s.orelse, helpers)):
                 return True
         elif isinstance(s, ast.Try):
-            # finally always runs; otherwise the try body only counts when every
-            # handler also saves or leaves (an exception must not route past it).
             if s.finalbody and _definitely_saves(s.finalbody, helpers):
                 return True
             if (_definitely_saves(s.body, helpers)
@@ -186,7 +93,6 @@ def _definitely_saves(stmts, helpers) -> bool:
                     and (not s.orelse or _definitely_saves(s.orelse, helpers))):
                 return True
         elif isinstance(s, (ast.For, ast.While, ast.AsyncFor)):
-            # zero iterations is a real path; only the else clause is certain.
             if s.orelse and _definitely_saves(s.orelse, helpers):
                 return True
         elif isinstance(s, (ast.With, ast.AsyncWith)):
@@ -196,13 +102,6 @@ def _definitely_saves(stmts, helpers) -> bool:
 
 
 def _stdout_print_call(node) -> bool:
-    """A print() that goes to stdout.
-
-    ``file=`` is only an exemption when it actually names stderr — the rule is
-    about the stream, not about the keyword being present. ``file=sys.stdout``
-    is stdout, and an expression we cannot resolve is treated as in scope
-    (unknown must not read as safe).
-    """
     if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print"):
         return False
     for kw in node.keywords:
@@ -211,18 +110,11 @@ def _stdout_print_call(node) -> bool:
         v = kw.value
         if isinstance(v, ast.Attribute) and v.attr == "stderr":
             return False
-        return True       # sys.stdout, or anything we cannot resolve
+        return True
     return True
 
 
 def _direct_stdout_prints(stmt, helpers):
-    """stdout prints this ONE statement performs unconditionally.
-
-    A bare ``print(...)``, or a call to a module-local helper that itself
-    prints to stdout (depth 1). A print nested in a conditional inside ``stmt``
-    is a *maybe*, and flagging a maybe is how a checker earns a reputation for
-    crying wolf.
-    """
     if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
         return []
     call = stmt.value
@@ -235,11 +127,6 @@ def _direct_stdout_prints(stmt, helpers):
 
 
 def _helper_table(tree, depth=_RESOLVE_DEPTH):
-    """module-local function name -> (calls a write, prints to stdout).
-
-    Resolved to ``depth`` levels so a success line moved into a helper does not
-    silently fall out of the guard's reach.
-    """
     bodies = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -271,7 +158,6 @@ def _helper_table(tree, depth=_RESOLVE_DEPTH):
 
 
 def _literal_prefix(node) -> str:
-    """The literal text a print starts with (f-string holes become {…})."""
     if not node.args:
         return ""
     a = node.args[0]
@@ -285,8 +171,6 @@ def _literal_prefix(node) -> str:
 
 
 def _allowed(filename, fnname, text, used=None) -> bool:
-    """Is this print exempt? ``used`` collects the ALLOW keys that matched, so
-    an entry that no longer matches anything can be reported as stale."""
     for key in ALLOW:
         f, fn, prefix = key
         if f == filename and fn == fnname and text.startswith(prefix):
@@ -297,21 +181,6 @@ def _allowed(filename, fnname, text, used=None) -> bool:
 
 
 def _scan(stmts, inherited, filename, fnname, hits, helpers, committed=False, used=None):
-    """Walk one block, reporting stdout prints the write does not stand behind.
-
-    A print is reported when, on the path reaching it, the function's write is
-    not GUARANTEED to have run. Two shapes fall under that:
-
-      * the print comes before the write (the historical e-6688 bug);
-      * the write is conditional — one arm of an ``if``, a ``try`` whose handler
-        swallows the abort, a loop that may not iterate — and the print is
-        unconditional. The success line then outlives a write that did not
-        happen, which is the same harm by a different route. Both independent
-        reviews of PR #777 reproduced this and the first version missed it.
-
-    ``committed`` means every path reaching here has passed the write; from
-    that point the verb's result is true and nothing later is a false claim.
-    """
     pending = [] if committed else list(inherited)
     for s in stmts:
         if _direct_save(s, helpers):
@@ -346,14 +215,8 @@ def _report(prints, filename, fnname, hits, used=None):
 
 
 def _scan_function(fn, filename, hits, helpers, used=None):
-    """Scan one function, then report anything still pending at its end.
-
-    Reporting the leftovers is what catches the conditional-write shapes: a
-    print that was never backed by a guaranteed write reaches the end of the
-    function still pending.
-    """
     if not _contains_save(fn, helpers):
-        return            # a verb that never writes makes no write claims
+        return
     leftovers = []
     _scan(fn.body, [], filename, fn.name, hits, helpers, used=used)
     _scan_tail(fn.body, [], filename, fn.name, leftovers, helpers, used=used)
@@ -373,7 +236,6 @@ def _contains_save(fn, helpers) -> bool:
 
 
 def _scan_tail(stmts, inherited, filename, fnname, hits, helpers, committed=False, used=None):
-    """Like _scan, but also reports what is still pending when the block ends."""
     pending = [] if committed else list(inherited)
     for s in stmts:
         if _direct_save(s, helpers):
@@ -394,23 +256,12 @@ def _scan_tail(stmts, inherited, filename, fnname, hits, helpers, committed=Fals
 
 
 def collect(lib_dir: pathlib.Path = LIB, with_stale: bool = False):
-    """Report prints a write does not stand behind.
-
-    ``with_stale=True`` also returns the ALLOW entries that matched nothing —
-    a fixed ordering must drop its allowlist line, or the NEXT regression on
-    that same (file, function, prefix) is exempted silently. The sibling guard
-    ``check-cli-help-drift.collect_help_flag_drift`` carries the same check for
-    the same reason; an allowlist written under a deliberate
-    "bias toward over-detection" doctrine only stays honest while something
-    verifies each line is still earning its place.
-    """
     hits = []
     used = set()
     for path in sorted(lib_dir.glob("*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, OSError):
-            # Unparseable must not read as clean (ms-160 e-6349): report it.
             hits.append((path.name, "(whole file)", 0, "could not be parsed"))
             continue
         helpers = _helper_table(tree)

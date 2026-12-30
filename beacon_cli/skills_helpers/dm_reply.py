@@ -1,18 +1,3 @@
-"""Helpers for the /beacon-dm-reply Skill (ms-54 follow-up).
-
-Same separation-of-concerns as ``dm_send``: the Skill markdown drives
-the conversation (list recent DMs → user picks → user types text), and
-this module turns the structured choices into the exact CLI invocations.
-
-The reply path has one extra wrinkle vs. fresh send: the **budget gate**.
-``beacon bus send --in-reply-to <event_id>`` is treated as an AI-authored
-reply and refuses unless ``beacon bus budget grant N`` has been run
-first. When the user just wants to reply once, they shouldn't see
-"Error: auto-reply budget exhausted" — the Skill auto-grants a small
-budget and retries. The helpers expose enough state for the Skill to do
-this silently and report what it did.
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,29 +6,12 @@ from typing import Any, Optional
 
 from . import dm_send as _dm_send
 
-# ---------------------------------------------------------------------------
-# Inbox parsing
-# ---------------------------------------------------------------------------
-
-
 def parse_inbox_events(raw: str) -> list[dict]:
-    """Parse stdout from ``beacon bus listen --once --auto-ack=0``.
-
-    The listen CLI prints one JSON object per line. This helper accepts
-    either:
-
-      * the raw multi-line stdout text (newline-separated JSON objects), or
-      * a single JSON array string (some test paths return that shape).
-
-    Lines that fail to parse are silently dropped — a malformed event in
-    the middle of a batch shouldn't blow up the inbox picker.
-    """
     if not raw:
         return []
     text = raw.strip()
     if not text:
         return []
-    # JSON-array path
     if text.startswith("["):
         try:
             data = json.loads(text)
@@ -66,19 +34,6 @@ def parse_inbox_events(raw: str) -> list[dict]:
 
 
 def build_inbox_rows(events: list[dict], limit: int = 10) -> list[dict]:
-    """Most-recent-first picker rows for received DM events.
-
-    Each row carries enough state for the Skill to build the reply argv:
-
-      * ``index`` (1-based)
-      * ``event_id`` — used as ``--in-reply-to``
-      * ``from_session`` — used as ``--to``
-      * ``from_project`` — used as ``--project`` when cross-project
-      * ``channel`` — typically ``dm``
-      * ``created_at`` — for display
-      * ``text_preview`` — first 80 chars of payload.text
-    """
-    # Sort newest first by created_at; fall back to incoming order if missing.
     def _key(e: dict) -> tuple[int, str]:
         ts = e.get("created_at") or ""
         return (1 if ts else 0, ts)
@@ -105,7 +60,6 @@ def build_inbox_rows(events: list[dict], limit: int = 10) -> list[dict]:
 
 
 def render_inbox_line(row: dict) -> str:
-    """Format one inbox row as a single picker line."""
     sender = (row.get("from_session") or "")[:8]
     chan = row.get("channel") or "dm"
     created = row.get("created_at") or ""
@@ -116,18 +70,7 @@ def render_inbox_line(row: dict) -> str:
     return " ".join(bits)
 
 
-# ---------------------------------------------------------------------------
-# Budget gate
-# ---------------------------------------------------------------------------
-
-
 def parse_budget_show(raw: str) -> dict:
-    """Parse ``beacon bus budget show --json`` output.
-
-    Returns the parsed dict (passes through ``armed``, ``total``, ``used``,
-    ``remaining``). On parse failure or empty input returns
-    ``{"armed": False}`` — i.e. treat as "no budget" so the Skill grants.
-    """
     if not raw or not raw.strip():
         return {"armed": False}
     try:
@@ -140,7 +83,6 @@ def parse_budget_show(raw: str) -> dict:
 
 
 def remaining_from_budget(budget: dict) -> int:
-    """Return remaining auto-reply turns. 0 when unarmed or fully spent."""
     if not budget.get("armed"):
         return 0
     if "remaining" in budget:
@@ -157,30 +99,17 @@ def remaining_from_budget(budget: dict) -> int:
 
 
 def needs_auto_grant(budget: dict) -> bool:
-    """True iff the reply Skill should silently grant before sending."""
     return remaining_from_budget(budget) <= 0
 
 
 def build_budget_grant_cmd(turns: int = 3) -> list[str]:
-    """Argv for the auto-grant the reply Skill issues when budget is 0.
-
-    Default = 3: one for the in-flight reply, two spare in case the user
-    keeps replying in the same dialog. Small enough that no autonomous
-    loop can run away on a single grant.
-    """
     if turns <= 0:
         raise ValueError("turns must be > 0")
     return ["beacon", "bus", "budget", "grant", "--turns", str(turns)]
 
 
 def build_budget_show_cmd() -> list[str]:
-    """Argv for `beacon bus budget show --json`."""
     return ["beacon", "bus", "budget", "show", "--json"]
-
-
-# ---------------------------------------------------------------------------
-# Reply send composition
-# ---------------------------------------------------------------------------
 
 
 def build_reply_cmd(
@@ -190,24 +119,6 @@ def build_reply_cmd(
     cwd_project_id: str = "",
     json_output: bool = True,
 ) -> list[str]:
-    """Compose `beacon bus send …` argv for a reply to ``parent_event``.
-
-    ``parent_event`` is one of the inbox event dicts (as returned by
-    ``parse_inbox_events`` / a row from ``build_inbox_rows`` annotated
-    back to the event). We use:
-
-      * ``parent.event_id`` → ``--in-reply-to`` (this is what makes the
-        budget gate fire — forgetting it was one of today's dogfood pain
-        points)
-      * ``parent.from_session`` → ``--to`` (so the dm goes back to the
-        sender, not broadcast)
-      * ``parent.from_project`` → ``--project`` when different from
-        ``cwd_project_id`` (cross-project replies)
-      * ``parent.channel`` → ``--channel`` (default ``dm``)
-
-    All three "remember to set this flag" failure modes from the dogfood
-    session are taken away from the human here.
-    """
     event_id = (parent_event.get("event_id") or "").strip()
     from_session = (parent_event.get("from_session") or "").strip()
     from_project = (parent_event.get("from_project") or "").strip()
@@ -235,13 +146,7 @@ def build_reply_cmd(
 
 
 def quote_argv(argv: list[str]) -> str:
-    """Render argv as a copy-pasteable shell line."""
     return " ".join(shlex.quote(a) for a in argv)
-
-
-# ---------------------------------------------------------------------------
-# Inbox-listing CLI
-# ---------------------------------------------------------------------------
 
 
 def build_inbox_listen_cmd(
@@ -250,16 +155,6 @@ def build_inbox_listen_cmd(
     channel: str = "dm",
     project_id: str = "",
 ) -> list[str]:
-    """Argv for `beacon bus listen --once` (NO --auto-ack).
-
-    We intentionally omit ``--auto-ack`` so peeking at the inbox does
-    NOT consume events — the user may want to handle them in a different
-    session or via the MCP hook. The Skill should also use the JSON line
-    format that ``listen`` emits by default.
-
-    ``recipient`` may be empty: the CLI resolves it from the current
-    session_id, which is the right default for the reply Skill.
-    """
     argv = ["beacon", "bus", "listen", "--once", "--channel", channel]
     if recipient:
         argv += ["--recipient", recipient]

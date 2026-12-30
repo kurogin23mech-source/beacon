@@ -1,9 +1,3 @@
-"""CLI tests for `beacon claim` (ms-55 e-1648).
-
-Stubs out the api_client and isolates BEACON_DIR to a tmp_path so the
-local active_claims.json doesn't leak between tests.
-"""
-
 from __future__ import annotations
 
 import json
@@ -16,9 +10,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import cmd_claim  # noqa: E402  (ms-127 e-4321: claim family moved here)
-import claims as _claims  # noqa: E402
+import commands
+import cmd_claim
+import claims as _claims
 
 
 class _StubBus:
@@ -73,10 +67,6 @@ def _clear_env(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
-# ---------------------------------------------------------------------------
-# claim post (broadcast)
-# ---------------------------------------------------------------------------
-
 def test_claim_post_requires_target(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     with pytest.raises(SystemExit) as exc:
@@ -108,21 +98,15 @@ def test_claim_post_local_persistence(monkeypatch, capsys, stub, tmp_path):
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "task")
     monkeypatch.setenv("BEACON_CLAIM_TARGET_ID", "e-1648")
     commands.cmd_claim_post()
-    # The claim should be visible to a fresh list call (= restart simulation).
     out = _claims.list_local_claims(beacon_dir=str(tmp_path))
     assert len(out) == 1
     assert out[0]["claim_kind"] == "claim"
 
 
-# ---------------------------------------------------------------------------
-# claim request (targeted)
-# ---------------------------------------------------------------------------
-
 def test_claim_request_requires_recipient(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "task")
     monkeypatch.setenv("BEACON_CLAIM_TARGET_ID", "e-1648")
-    # No --to
     with pytest.raises(SystemExit):
         commands.cmd_claim_request()
     err = capsys.readouterr().err
@@ -144,10 +128,6 @@ def test_claim_request_posts(monkeypatch, capsys, stub):
     assert "sv-peer" in out
 
 
-# ---------------------------------------------------------------------------
-# claim handoff
-# ---------------------------------------------------------------------------
-
 def test_claim_handoff_requires_recipient(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "ms")
@@ -166,10 +146,6 @@ def test_claim_handoff_posts(monkeypatch, capsys, stub):
     assert p["claim_kind"] == "handoff"
     assert p["to_session_id"] == "sv-peer"
 
-
-# ---------------------------------------------------------------------------
-# claim respond
-# ---------------------------------------------------------------------------
 
 def test_claim_respond_requires_claim_id(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
@@ -209,26 +185,20 @@ def test_claim_respond_decline(monkeypatch, capsys, stub):
     assert p["decision"] == "decline"
 
 
-# ---------------------------------------------------------------------------
-# claim release
-# ---------------------------------------------------------------------------
-
 def test_claim_release_drops_local_cache(monkeypatch, capsys, stub, tmp_path):
     _clear_env(monkeypatch)
-    # First post a claim so there's a local entry.
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "task")
     monkeypatch.setenv("BEACON_CLAIM_TARGET_ID", "e-1648")
     commands.cmd_claim_post()
     cid = stub.events[0]["payload"]["claim_id"]
     capsys.readouterr()
 
-    # Now release.
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_CLAIM_ID", cid)
     monkeypatch.setenv("BEACON_CLAIM_OUTCOME", "completed")
     commands.cmd_claim_release()
     out = _claims.list_local_claims(beacon_dir=str(tmp_path))
-    assert out == []  # local cache cleaned
+    assert out == []
 
 
 def test_claim_release_invalid_outcome(monkeypatch, capsys, stub):
@@ -240,10 +210,6 @@ def test_claim_release_invalid_outcome(monkeypatch, capsys, stub):
     err = capsys.readouterr().err
     assert "outcome" in err
 
-
-# ---------------------------------------------------------------------------
-# claim list
-# ---------------------------------------------------------------------------
 
 def test_claim_list_empty(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
@@ -268,9 +234,7 @@ def test_claim_list_after_post(monkeypatch, capsys, stub):
 
 
 def test_claim_list_mine_filters_by_session(monkeypatch, capsys, stub, tmp_path):
-    """--mine filters to claims issued by our session_id."""
     _clear_env(monkeypatch)
-    # Pre-seed the local store with a claim from another session.
     other = _claims.build_claim_payload(
         claim_kind="claim",
         from_session_id="sv-other",
@@ -279,7 +243,6 @@ def test_claim_list_mine_filters_by_session(monkeypatch, capsys, stub, tmp_path)
     )
     _claims.record_local_claim(other, beacon_dir=str(tmp_path))
 
-    # And one from us (via the CLI).
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "ms")
     monkeypatch.setenv("BEACON_CLAIM_TARGET_ID", "ms-55")
     commands.cmd_claim_post()
@@ -290,7 +253,7 @@ def test_claim_list_mine_filters_by_session(monkeypatch, capsys, stub, tmp_path)
     commands.cmd_claim_list()
     out = capsys.readouterr().out
     assert "ms:ms-55" in out
-    assert "ms:ms-99" not in out  # other session filtered out
+    assert "ms:ms-99" not in out
 
 
 def test_claim_list_json(monkeypatch, capsys, stub):
@@ -309,10 +272,6 @@ def test_claim_list_json(monkeypatch, capsys, stub):
     assert len(parsed) == 1
 
 
-# ---------------------------------------------------------------------------
-# Roundtrip: post → list → release reflects in latest_claims_by_target.
-# ---------------------------------------------------------------------------
-
 def test_full_lifecycle_via_event_stream(monkeypatch, capsys, stub):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_CLAIM_TARGET_KIND", "task")
@@ -320,7 +279,6 @@ def test_full_lifecycle_via_event_stream(monkeypatch, capsys, stub):
     commands.cmd_claim_post()
     cid = stub.events[-1]["payload"]["claim_id"]
 
-    # Stamp created_at on the events so the reducer can sort.
     for i, ev in enumerate(stub.events):
         ev["created_at"] = f"2026-06-15T00:00:{i:02d}Z"
 

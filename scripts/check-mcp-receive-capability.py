@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""beacon-bus receive-capability check (ms-54 e-1173, extracted ms-85 e-3178).
-
-Detects whether the current cwd has a beacon-bus MCP entry wired, so
-session-start can warn about the **send works / receive silently dies**
-asymmetry. Previously this logic lived inline in the session-start Skill
-(Step 1i) as an embedded ``python3 - <<'PY'`` heredoc; e-3178 extracts it
-to a tested script so the branching (status -> warning band) is code, not
-prose the agent has to re-derive.
-
-Behavior is unchanged: the script inspects ``.mcp.json`` in cwd and, when
-the ``beacon-bus`` server entry is absent or the file is missing/malformed,
-prints the exact warning band the Skill used to build by hand. When the
-entry is present (or detection is impossible), it prints nothing.
-
-Always exits 0 — warn-only, never blocks session-start.
-
-Call sites:
-  * /beacon-session-start Skill (Step 1i)
-  * Anyone running it manually from a cwd they're unsure about
-"""
 from __future__ import annotations
 
 import json
@@ -27,7 +7,6 @@ import sys
 
 
 def detect_status(cwd: str = ".") -> str:
-    """Return one of OK / NO_MCP_JSON / NO_BEACON_BUS_ENTRY / MCP_JSON_MALFORMED."""
     path = os.path.join(cwd, ".mcp.json")
     if not os.path.exists(path):
         return "NO_MCP_JSON"
@@ -43,11 +22,6 @@ def detect_status(cwd: str = ".") -> str:
 
 
 def format_warning(status: str) -> str:
-    """Return the warning band for a non-OK status, or "" when nothing to warn.
-
-    The band text is byte-for-byte the message the Skill (Step 1i) used to
-    emit inline, so the observable session-start output is unchanged.
-    """
     if status in ("OK", "UNKNOWN"):
         return ""
     return (
@@ -65,7 +39,6 @@ def main() -> int:
     try:
         status = detect_status(".")
     except Exception:
-        # python-level failure = UNKNOWN, silent skip (never block).
         return 0
     band = format_warning(status)
     if band:

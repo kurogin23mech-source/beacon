@@ -1,15 +1,5 @@
 package main
 
-// 盤を二重に立てないための控えと、居残りの検知の試験 (ms-170 e-7147)。
-//
-// 守っているもの:
-//   - 控えの置き場所が **道ごとに別**で、同じ道の別の綴り (相対 / symlink) では
-//     同じ場所になること (別になると再利用が効かず、また積み上がる)
-//   - 生きているかの判定が **番号・応答・配っている道の 3 つすべて**を見ること。
-//     どれか 1 つでも抜けると、別プロジェクトの盤や別人の口を自分の盤と
-//     見間違える
-//   - 居残りの数え方が自分自身を含めないこと (含めると常に 1 本居ることになる)
-
 import (
 	"encoding/json"
 	"flag"
@@ -32,13 +22,6 @@ func TestPortfilePathDiffersPerProject(t *testing.T) {
 }
 
 func TestPortfilePathIsStableAcrossSpellings(t *testing.T) {
-	// 同じ場所を違う綴りで指しても同じ控えに辿り着く。別になると、呼び方が違う
-	// だけで盤が増える。
-	//
-	// **作業場所を変えて試さない**: 最初は os.Chdir で相対パスを試したが、
-	// chdir はテストの実行プロセス全体に効くので、同じ束の他のテストが
-	// main.go / page.html を見つけられなくなった (実際に 5 件落ちた)。
-	// 綴りの違いは chdir 無しでも作れる。
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -46,9 +29,9 @@ func TestPortfilePathIsStableAcrossSpellings(t *testing.T) {
 	}
 	plain := portfilePath(dir)
 	for _, spelling := range []string{
-		dir + string(filepath.Separator), // 末尾の区切りあり
-		filepath.Join(dir, "."),          // 自分自身を指す形
-		filepath.Join(sub, ".."),         // 一度降りて戻る形
+		dir + string(filepath.Separator),
+		filepath.Join(dir, "."),
+		filepath.Join(sub, ".."),
 	} {
 		if got := portfilePath(spelling); got != plain {
 			t.Errorf("同じ場所で控えが分かれた:\n  素=%s\n  %q=%s",
@@ -59,17 +42,14 @@ func TestPortfilePathIsStableAcrossSpellings(t *testing.T) {
 
 func TestReadPortfileRejectsGarbage(t *testing.T) {
 	dir := t.TempDir()
-	// 無い
 	if got := readPortfile(filepath.Join(dir, "nope.json")); got != nil {
 		t.Fatalf("無い控えを読んでしまった: %+v", got)
 	}
-	// 壊れている
 	broken := filepath.Join(dir, "broken.json")
 	_ = os.WriteFile(broken, []byte("{not json"), 0o600)
 	if got := readPortfile(broken); got != nil {
 		t.Fatalf("壊れた控えを読んでしまった: %+v", got)
 	}
-	// 口が無い (= 何も分からない控え)
 	empty := filepath.Join(dir, "empty.json")
 	_ = os.WriteFile(empty, []byte(`{"pid":1}`), 0o600)
 	if got := readPortfile(empty); got != nil {
@@ -90,14 +70,10 @@ func TestWriteThenReadPortfileRoundTrips(t *testing.T) {
 	}
 }
 
-// _boardServer は `/api/state` だけを返す偽の盤。生きているかの判定が
-// 「応答」と「配っている道」をどう見るかを試すために使う。
 func _boardServer(t *testing.T, servedPath string) (*httptest.Server, int, string) {
 	return _boardServerWith(t, map[string]any{"path": servedPath})
 }
 
-// _boardServerWith は `/api/state` が返す中身を丸ごと指定できる版。
-// 席 (reuse_key) を名乗る / 名乗らない の両方を試すために要る。
 func _boardServerWith(t *testing.T, state map[string]any) (*httptest.Server, int, string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(
@@ -109,7 +85,6 @@ func _boardServerWith(t *testing.T, state map[string]any) (*httptest.Server, int
 			_ = json.NewEncoder(w).Encode(state)
 		}))
 	t.Cleanup(srv.Close)
-	// httptest の住所から口を取り出す (127.0.0.1:NNNN)。
 	parts := strings.Split(strings.TrimPrefix(srv.URL, "http://"), ":")
 	port, err := strconv.Atoi(parts[len(parts)-1])
 	if err != nil {
@@ -128,8 +103,6 @@ func TestLiveBoardURLAcceptsTheSameProject(t *testing.T) {
 }
 
 func TestLiveBoardURLRejectsAnotherProject(t *testing.T) {
-	// 同じ機械で別のプロジェクトの盤が動いているのは普通のこと。配っている道を
-	// 見ないと、見たい場所と違う盤に繋いでしまう。
 	other := t.TempDir()
 	want := t.TempDir()
 	_, port, host := _boardServer(t, filepath.Join(other, ".beacon"))
@@ -140,7 +113,6 @@ func TestLiveBoardURLRejectsAnotherProject(t *testing.T) {
 }
 
 func TestLiveBoardURLRejectsADeadPID(t *testing.T) {
-	// 番号が死んでいれば、口を叩く前に諦める (安い順に見る)。
 	_, port, host := _boardServer(t, "/whatever/.beacon")
 	rec := &boardRecord{Port: port, PID: 1 << 30, Host: host, Path: "/whatever"}
 	if got := liveBoardURL(rec, "/whatever"); got != "" {
@@ -149,7 +121,6 @@ func TestLiveBoardURLRejectsADeadPID(t *testing.T) {
 }
 
 func TestLiveBoardURLRejectsASilentPort(t *testing.T) {
-	// 番号が生きていても、その口が応えないなら使えない (控えが古い場合)。
 	rec := &boardRecord{Port: 1, PID: os.Getpid(), Host: "127.0.0.1", Path: "/x"}
 	if got := liveBoardURL(rec, "/x"); got != "" {
 		t.Fatalf("応えない口を使うと判断した: %s", got)
@@ -174,8 +145,6 @@ func TestSameBoardPathMatchesBeaconDirAndItsParent(t *testing.T) {
 }
 
 func TestSameBoardPathTreatsEmptyAsUnknown(t *testing.T) {
-	// 空同士を一致にすると、データの無い場所で開いた盤を別の場所の盤と
-	// 同一視してしまう。
 	if sameBoardPath("", "") {
 		t.Fatal("どちらも不明なのに一致と判断した")
 	}
@@ -205,13 +174,6 @@ func TestParseBoardPIDsIgnoresJunkLines(t *testing.T) {
 }
 
 func TestResolvePathAgreesForExistingAndMissingSiblings(t *testing.T) {
-	// **同じ場所が、実在するかどうかで別物に見えてはいけない。**
-	//
-	// macOS の一時置き場は symlink (`/var/folders` → `/private/var/...`)。素朴に
-	// EvalSymlinks を呼ぶと、実在する道だけが解決され、まだ無い道は元の綴りで
-	// 残る。盤が配っている `.beacon` は実在し、こちらが組み立てた道は実在しない
-	// ことがあるので、そこで判定が外れて盤がもう 1 本立つ (= 直そうとしている
-	// 「使うたびに増える」に戻る)。実際にこの試験が最初に捕まえた形。
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "not-created-yet")
 	if got, want := filepath.Dir(resolvePath(missing)), resolvePath(dir); got != want {
@@ -221,16 +183,14 @@ func TestResolvePathAgreesForExistingAndMissingSiblings(t *testing.T) {
 }
 
 func TestSameBoardPathMatchesWhenBeaconDirIsMissing(t *testing.T) {
-	// 盤が配っている `.beacon` がまだ無い場合でも、親との対応は崩れない。
 	dir := t.TempDir()
-	beacon := filepath.Join(dir, ".beacon") // 作らない
+	beacon := filepath.Join(dir, ".beacon")
 	if !sameBoardPath(beacon, dir) {
 		t.Fatal(".beacon が未作成だと親と別物と判断した")
 	}
 }
 
 func TestResolvePathLeavesAWhollyMissingTreeAbsolute(t *testing.T) {
-	// 根まで遡っても解決できない道は、絶対化だけして返す (落ちない)。
 	got := resolvePath(filepath.Join(string(filepath.Separator),
 		"no-such-root-xyz", "a", "b"))
 	if !filepath.IsAbs(got) {
@@ -238,12 +198,9 @@ func TestResolvePathLeavesAWhollyMissingTreeAbsolute(t *testing.T) {
 	}
 }
 
-// --- 再利用の判定 (e-7147 保守性 review high: main() 内だと試験が通らない) ----
-
 func _noRec(string) *boardRecord { return nil }
 
 func TestDecideReuseHonoursNoReuse(t *testing.T) {
-	// `--no-reuse` を無効化する変異で緑のままだった箇所。ここで固定する。
 	called := false
 	live := func(*boardRecord, string) string { called = true; return "http://x/" }
 	got := decideReuse(true, false, "/p", "/pf", _noRec, live)
@@ -259,7 +216,6 @@ func TestDecideReuseHonoursNoReuse(t *testing.T) {
 }
 
 func TestDecideReuseHonoursAnExplicitPort(t *testing.T) {
-	// 口を指定するのは「そこに立てたい」という意思表示。
 	live := func(*boardRecord, string) string { return "http://x/" }
 	got := decideReuse(false, true, "/p", "/pf", _noRec, live)
 	if got.URL != "" {
@@ -293,7 +249,6 @@ func TestDecideReuseFallsThroughWhenNoBoardIsUsable(t *testing.T) {
 }
 
 func TestDecideReusePassesTheProjectKeyThrough(t *testing.T) {
-	// 道を取り違えると別プロジェクトの盤に繋ぐので、何を渡したかを押さえる。
 	var sawKey, sawPortfile string
 	rec := func(p string) *boardRecord { sawPortfile = p; return &boardRecord{Port: 1} }
 	live := func(_ *boardRecord, key string) string { sawKey = key; return "" }
@@ -306,11 +261,7 @@ func TestDecideReusePassesTheProjectKeyThrough(t *testing.T) {
 	}
 }
 
-// --- 旗が実際に渡されたかの判定 ------------------------------------------
-
 func TestFlagWasSetSeesAnExplicitDefaultValue(t *testing.T) {
-	// **値比較では近似できない**ことの固定 (保守性 review medium)。
-	// 既定値と同じ値を明示的に渡した人も「そこに立てたい」と言っている。
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	port := fs.Int("port", defaultPort, "")
 	if err := fs.Parse([]string{"-port", strconv.Itoa(defaultPort)}); err != nil {
@@ -335,13 +286,7 @@ func TestFlagWasSetIsFalseWhenOmitted(t *testing.T) {
 	}
 }
 
-// --- 控えを上書きしてよいかの判定 (e-7147 AX review high) --------------------
-
 func TestShouldNotClobberALiveBoardsRecord(t *testing.T) {
-	// **この PR の目的そのものを守る試験**。以前は無条件に書いていたので、
-	// --no-reuse の盤が生きた盤の控えを上書きし、その盤が再利用から永久に
-	// 見えなくなっていた (= 「使うたびに増える」が戻る)。検証手順自身が
-	// --no-reuse を使うので、確かめるたびに本番の盤を孤児にしていた。
 	existing := &boardRecord{Port: 19001, PID: 4242, Path: "/p"}
 	live := func(*boardRecord, string) string { return "http://127.0.0.1:19001/" }
 	ok, reason := shouldWritePortfile(existing, "/p", 9999, live)
@@ -365,7 +310,6 @@ func TestShouldWriteOverADeadRecord(t *testing.T) {
 }
 
 func TestShouldWriteOverOwnRecord(t *testing.T) {
-	// 自分の控えは更新できないと、口が変わったときに古い番号が残る。
 	existing := &boardRecord{Port: 19001, PID: 777, Path: "/p"}
 	live := func(*boardRecord, string) string { return "http://127.0.0.1:19001/" }
 	if ok, _ := shouldWritePortfile(existing, "/p", 777, live); !ok {
@@ -380,8 +324,6 @@ func TestShouldWriteWhenThereIsNoRecord(t *testing.T) {
 	}
 }
 
-// --- 控えに載っている生きた盤を集める (居残りの判別に使う) ------------------
-
 func TestTrackedBoardPIDsCollectsLiveRecordsOnly(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, rec boardRecord) {
@@ -392,7 +334,6 @@ func TestTrackedBoardPIDsCollectsLiveRecordsOnly(t *testing.T) {
 	write("beacon-view-aaa.json", boardRecord{Port: 1, PID: 101, Path: "/a"})
 	write("beacon-view-bbb.json", boardRecord{Port: 2, PID: 202, Path: "/b"})
 	write("unrelated.json", boardRecord{Port: 3, PID: 303, Path: "/c"})
-	// 101 だけ生きている扱いにする
 	live := func(rec *boardRecord, _ string) string {
 		if rec.PID == 101 {
 			return "http://x/"
@@ -419,13 +360,7 @@ func TestTrackedBoardPIDsSurvivesAMissingDirectory(t *testing.T) {
 	}
 }
 
-// --- 取得元を切り替えた盤でも席が動かない (ms-170 思想 review medium) --------
-
 func TestLiveBoardURLUsesTheSeatNotTheDataSource(t *testing.T) {
-	// **クラウドの取得元に切り替えた盤**を模す: `path` は空 (src==nil のため)
-	// だが、席 (reuse_key) は起動時の道のまま。これを「どの席でもない」と読むと、
-	// その盤は再利用されず・控えを奪われ・居残りとして kill を勧められる ——
-	// この MS が閉じた「使うたびに増える」が、クラウドに向けた盤にだけ残る。
 	dir := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{
 		"path": "", "reuse_key": dir,
@@ -437,7 +372,6 @@ func TestLiveBoardURLUsesTheSeatNotTheDataSource(t *testing.T) {
 }
 
 func TestLiveBoardURLStillRejectsAnotherSeat(t *testing.T) {
-	// 席で見るようにしても、別プロジェクトの盤は弾く (緩めていない)。
 	mine := t.TempDir()
 	other := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{
@@ -450,7 +384,6 @@ func TestLiveBoardURLStillRejectsAnotherSeat(t *testing.T) {
 }
 
 func TestLiveBoardURLFallsBackToPathForOlderBoards(t *testing.T) {
-	// 席を名乗らない古い盤は `path` で突き合わせる (急に再利用できなくならない)。
 	dir := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{
 		"path": filepath.Join(dir, ".beacon"),
@@ -462,12 +395,6 @@ func TestLiveBoardURLFallsBackToPathForOlderBoards(t *testing.T) {
 }
 
 func TestSeatIsReportedOverHTTPByTheRealServer(t *testing.T) {
-	// **本物の `handler()` を HTTP で叩いて確かめる** (ms-170 保守性 review high)。
-	//
-	// 最初は `&Server{ReuseKey: "x"}` に代入して読み戻すだけの試験を書いていた。
-	// 代入した値が読めるかしか見ていないので、`main` が席を渡す 1 行を消しても、
-	// `/api/state` が空を返すようにしても緑のまま通った (独立レビューが両方を
-	// 個別に変異させて実証)。この PR が機能する根拠そのものが未検証だった。
 	dir := t.TempDir()
 	srv, err := NewServer(nil, loopbackHost, 0, false, dir)
 	if err != nil {
@@ -494,16 +421,6 @@ func TestSeatIsReportedOverHTTPByTheRealServer(t *testing.T) {
 }
 
 func TestSeatCannotBeChangedAfterTheBoardIsUp(t *testing.T) {
-	// 席は起動時に決めて以後変えない。**型で止める** (ms-170 保守性 review high)。
-	//
-	// 以前は公開の可変フィールドで、約束はコメントだけだった。独立レビューが
-	// `/api/cloud/open` の直後に 1 行足して席を消し、全テスト緑のままこの PR が
-	// 直したバグを再現させた。隣に `s.src = nil` / `s.cloud = c` という
-	// 「取得元切り替え時にリセットする」形が在るので、席も消す類推は自然に起きる。
-	//
-	// この試験は「読む口しか無い」ことを押さえる。書く口が復活したら、
-	// ここではなく **コンパイルが** 落ちる (それが狙い) ので、ここでは席が
-	// 構築時の値を保つことだけを確かめる。
 	dir := t.TempDir()
 	srv, err := NewServer(nil, loopbackHost, 0, false, dir)
 	if err != nil {
@@ -513,27 +430,18 @@ func TestSeatCannotBeChangedAfterTheBoardIsUp(t *testing.T) {
 	if srv.ReuseKey() != dir {
 		t.Fatalf("席が構築時の値と違う: %q", srv.ReuseKey())
 	}
-	// 取得元を切り替える経路を通しても席は動かない (/api/cloud/open 相当)。
 	srv.src = nil
 	if srv.ReuseKey() != dir {
 		t.Fatalf("取得元を外したら席が動いた: %q", srv.ReuseKey())
 	}
 }
 
-// --- 席と配っている道が食い違う盤は使わない (ms-170 AX review high) ----------
-
 func TestLiveBoardURLRefusesWhenTheSeatAndTheServedPathDisagree(t *testing.T) {
-	// `/api/open` は動いたまま **ローカルの別プロジェクトに切り替える**既存の
-	// 経路。席は起動時に決めて動かないので、切り替えた後は「席 = projA /
-	// 配っている道 = projB」になる。席だけを信じると、projA を求めた相手に
-	// projB を配っている盤を成功扱いで渡す (独立レビューが実機で再現した)。
-	//
-	// 変更前は `path` 比較でこれを検出できていたので、席の無条件優先は回帰だった。
 	projA := t.TempDir()
 	projB := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{
-		"reuse_key": projA,                           // 起動時の席
-		"path":      filepath.Join(projB, ".beacon"), // いま配っているのは別物
+		"reuse_key": projA,
+		"path":      filepath.Join(projB, ".beacon"),
 	})
 	rec := &boardRecord{Port: port, PID: os.Getpid(), Host: host, Path: projA}
 	if got := liveBoardURL(rec, projA); got != "" {
@@ -542,7 +450,6 @@ func TestLiveBoardURLRefusesWhenTheSeatAndTheServedPathDisagree(t *testing.T) {
 }
 
 func TestLiveBoardURLAcceptsWhenBothAgree(t *testing.T) {
-	// 両方在って一致していれば使う (締めすぎて再利用が死んでいないことの確認)。
 	dir := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{
 		"reuse_key": dir,
@@ -555,7 +462,6 @@ func TestLiveBoardURLAcceptsWhenBothAgree(t *testing.T) {
 }
 
 func TestLiveBoardURLRefusesABoardThatNamesNeither(t *testing.T) {
-	// どちらも名乗らない盤は、どの席のものか分からない。
 	dir := t.TempDir()
 	_, port, host := _boardServerWith(t, map[string]any{})
 	rec := &boardRecord{Port: port, PID: os.Getpid(), Host: host, Path: dir}

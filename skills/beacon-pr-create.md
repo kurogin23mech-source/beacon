@@ -191,7 +191,7 @@ beacon pr create -m ms-42 --intent "..." -- --title "..." --body-file /tmp/pr-bo
   - レビュアーを指定したい場合: gh pr edit <num> --add-reviewer <user>
   - レビューを依頼: /review はレビュアー側の Skill です（このPR作成者は使いません）
   - 1人開発で自己レビューする場合: /review <PR-num> で intent vs 実装の整合をチェックできます (e-611)
-  - merge 時は `gh pr merge --merge` を使う (= hash 保持、CORE doc 0KqFUbmJ7V0lmJZcW230 参照)
+  - 取り込みは `beacon pr merge <entry-id>` を使う (= 関門を確かめ、hash を保って取り込み、記録する。人に頼まれたときだけ。下の「人に頼まれて取り込むとき」)
 ```
 
 ### AX レビューの自動発火 (= ms-119 e-4003)
@@ -208,11 +208,11 @@ beacon pr create -m ms-42 --intent "..." -- --title "..." --body-file /tmp/pr-bo
 
 ## 取り込み戦略の構造防御 (= ms-80 e-1823)
 
-PR を merge する時は **`gh pr merge --merge`** で merge commit を作る (= linear branch + fast-forward 風)。
+PR を取り込む時は **`beacon pr merge <entry-id>`** を使う。中で `gh pr merge --merge` 相当を行い、merge commit を作る。`gh` を直に使うと、関門と記録を通らない。
 
 | 動線 | 採否 | 理由 |
 |------|------|------|
-| `gh pr merge --merge` | ✓ 採用 | branch 上の commit hash が保持される、beacon entry が指す dead hash 発生せず |
+| `beacon pr merge` (= `--merge`) | ✓ 採用 | branch 上の commit hash が保持される、beacon entry が指す dead hash 発生せず |
 | `gh pr merge --rebase` | ✗ 禁止 | base に rebase で hash 再生成、過去 `beacon log` entry が dead hash になる |
 | `gh pr merge --squash` | ✗ 禁止 | 全 commit を 1 つに圧縮、commit 単位 1:1 trace が壊れる |
 
@@ -222,6 +222,21 @@ GitHub UI 経路の構造防御 (= repo admin 操作、別 task) は Settings > 
 - Allow rebase merging: ✗ OFF
 
 詳細: CORE doc `0KqFUbmJ7V0lmJZcW230` (= PR の取り込み戦略: hash 保持と beacon entry 整合)。
+
+## 人に頼まれて取り込むとき (ms-67 e-7606)
+
+**取り込みとレビューの省略は、どちらも人の判断。** 会話で頼まれたときだけ実行し、言われていないことを推測で足さない。
+
+| 人が言ったこと | 実行するもの |
+|---|---|
+| 「取り込んで」 | `BEACON_PR_MERGE_USER_OVERRIDE=1 beacon pr merge <entry-id>` |
+| 「レビューは省略して取り込んで」 | `BEACON_PR_MERGE_USER_OVERRIDE=1 BEACON_REVIEW_SKIP_USER_OVERRIDE=1 beacon pr merge <entry-id> --skip-reviews "<人が言った理由。無ければ、言われた言葉と日付>"` |
+
+- 「取り込んで」とだけ言われ、レビューが済んでいなければ、省略してよいかを聞く。`BEACON_REVIEW_SKIP_USER_OVERRIDE=1` を自分の判断で付けない
+- どちらも、GitHub の必須チェック (`beacon-review-gate`) の印が付いていなければ、取り込む前に付ける。クラウドの Claude Code では GitHub Actions に頼むので、1〜2 分かかることがある
+- CI が終わっていない、または落ちているときは、先にそれを伝える
+
+クラウドの Claude Code でも `beacon pr create` は使える。ただし GitHub の GraphQL が使えないため、渡せるのは `--title` / `--body` / `--body-file` / `--base` / `--head` / `--repo` / `--draft` だけで、先にブランチを push しておく。
 
 ## Reviewer 任命動線 (= ms-80 e-1819)
 

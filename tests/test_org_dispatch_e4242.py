@@ -1,16 +1,3 @@
-"""Windows/pipx-path parity for the `beacon org` noun (ms-118 / e-4242).
-
-The `org` tenancy commands (create/list/show/add-member/remove-member/rehome/
-delete) shipped on the bash path (bin/beacon) but were missing from the Python
-dispatch (beacon_cli/dispatch.py), so Windows pipx users hit argparse
-`invalid choice: 'org'` — the same cross-platform breakage class the
-dispatch-parity lint exists for.
-
-Strategy mirrors tests/test_dm_send_dispatch.py: patch subprocess.call inside
-beacon_cli.dispatch to capture the (cmd, env) that would reach commands.py, then
-assert each argv path produces the right commands.py subcommand + env contract
-(the exact env var names bin/beacon exports).
-"""
 from __future__ import annotations
 
 import sys
@@ -22,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from beacon_cli import dispatch, main as main_mod  # noqa: E402
+from beacon_cli import dispatch, main as main_mod
 
 
 @pytest.fixture
@@ -125,12 +112,10 @@ def test_org_delete_alias_rm(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "org_delete"
 
 
-# ---- usage / guard paths (no subprocess call expected) -------------------
-
 def test_org_no_subcommand_is_usage(project_dir, no_bash, captured_call):
     rc = _run(["org"])
     assert rc == 2
-    assert captured_call["cmd"] is None  # nothing dispatched
+    assert captured_call["cmd"] is None
 
 
 def test_org_rehome_missing_to_is_usage(project_dir, no_bash, captured_call):

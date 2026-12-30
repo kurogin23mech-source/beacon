@@ -1,26 +1,3 @@
-"""Win parity coverage for the ms-73 DM / bus CLI mirror (e-1763).
-
-Until this MS, ``beacon bus send / listen / receive / ack`` were wired
-to Python (ms-54 e-1151) but were missing four DM-routing /
-envelope-issuance flags that the bash dispatcher already understood:
-
-  * ``--to <recipient>``   → BEACON_BUS_RECIPIENT_SESSION
-  * ``--action <name>...`` → BEACON_BUS_ACTION (comma-joined for envelope)
-  * ``--no-envelope``      → BEACON_BUS_NO_ENVELOPE=1
-  * ``--event <event_id>`` → BEACON_BUS_ACK_EVENT_ID (single-event ack)
-
-Without these flags Windows pipx users could not send authorized
-cross-user DMs nor ack a specific event the way bus.mjs / Skills
-expect. These tests assert each argv path produces the same env shape
-bin/beacon emits, so commands.py + bus.mjs observe an identical
-contract regardless of which OS spawned the call.
-
-Role split (= ms-73 e-1763 documented in dispatch.py docstring):
-  bus.mjs  = transport + bridge poll (OS-independent, runs out-of-process)
-  commands = operator surface (send / listen / receive / ack / status)
-  dispatch = argv → env shim (this file's parser is what we exercise)
-"""
-
 from __future__ import annotations
 
 import sys
@@ -32,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from beacon_cli import dispatch, main as main_mod  # noqa: E402
+from beacon_cli import dispatch, main as main_mod
 
 
 @pytest.fixture
@@ -65,13 +42,7 @@ def no_bash(monkeypatch):
     monkeypatch.setattr(main_mod, "_find_bin_beacon", lambda root: None)
 
 
-# ---------------------------------------------------------------------------
-# bus send — DM routing + envelope issuance (e-1763)
-# ---------------------------------------------------------------------------
-
-
 def test_bus_send_minimal_path(project_dir, no_bash, captured_call):
-    """Existing minimal path stays green after envelope flags landed."""
     rc = main_mod.main([
         "bus", "send",
         "--channel", "dm",
@@ -81,7 +52,6 @@ def test_bus_send_minimal_path(project_dir, no_bash, captured_call):
     env = captured_call["env"]
     assert env["BEACON_BUS_CHANNEL"] == "dm"
     assert env["BEACON_BUS_PAYLOAD"] == '{"text":"hi"}'
-    # New flags default to empty / unset, matching bash behavior.
     assert env["BEACON_BUS_RECIPIENT_SESSION"] == ""
     assert env["BEACON_BUS_ACTION"] == ""
     assert env["BEACON_BUS_NO_ENVELOPE"] == ""
@@ -91,7 +61,6 @@ def test_bus_send_minimal_path(project_dir, no_bash, captured_call):
 def test_bus_send_routes_to_recipient_session(
     project_dir, no_bash, captured_call
 ):
-    """--to <sid> populates BEACON_BUS_RECIPIENT_SESSION (= cross-user DM)."""
     rc = main_mod.main([
         "bus", "send",
         "--channel", "dm",
@@ -106,7 +75,6 @@ def test_bus_send_routes_to_recipient_session(
 def test_bus_send_collects_actions_comma_joined(
     project_dir, no_bash, captured_call
 ):
-    """Repeated --action flags must be comma-joined (e-1290 envelope path)."""
     rc = main_mod.main([
         "bus", "send",
         "--channel", "dm",
@@ -132,7 +100,6 @@ def test_bus_send_no_envelope_opt_out(project_dir, no_bash, captured_call):
 
 
 def test_bus_send_in_reply_to_preserved(project_dir, no_bash, captured_call):
-    """Reply-mode flag must still propagate after the new flags joined."""
     rc = main_mod.main([
         "bus", "send",
         "--channel", "dm",
@@ -153,11 +120,6 @@ def test_bus_send_project_override(project_dir, no_bash, captured_call):
     ])
     assert rc == 0
     assert captured_call["env"]["BEACON_BUS_PROJECT_ID"] == "beacon-other-project"
-
-
-# ---------------------------------------------------------------------------
-# bus listen — block-read loop (e-1763 = non-regression after parser grew)
-# ---------------------------------------------------------------------------
 
 
 def test_bus_listen_minimal(project_dir, no_bash, captured_call):
@@ -182,11 +144,6 @@ def test_bus_listen_auto_ack_and_once(project_dir, no_bash, captured_call):
     assert env["BEACON_BUS_ONCE"] == "1"
 
 
-# ---------------------------------------------------------------------------
-# bus receive — one-shot block-read (e-1763 non-regression)
-# ---------------------------------------------------------------------------
-
-
 def test_bus_receive_with_timeout(project_dir, no_bash, captured_call):
     rc = main_mod.main([
         "bus", "receive", "--recipient", "sv-me",
@@ -198,11 +155,6 @@ def test_bus_receive_with_timeout(project_dir, no_bash, captured_call):
     assert env["BEACON_BUS_TIMEOUT"] == "30"
     assert env["BEACON_BUS_AUTO_ACK"] == "1"
     assert captured_call["cmd"][-1] == "bus_receive"
-
-
-# ---------------------------------------------------------------------------
-# bus ack — cursor advance + single-event ack (e-1763 = --event added)
-# ---------------------------------------------------------------------------
 
 
 def test_bus_ack_last_seen_at_only(project_dir, no_bash, captured_call):
@@ -220,7 +172,6 @@ def test_bus_ack_last_seen_at_only(project_dir, no_bash, captured_call):
 
 
 def test_bus_ack_single_event_id(project_dir, no_bash, captured_call):
-    """--event <id> for explicit single-event ack (e-1423)."""
     rc = main_mod.main([
         "bus", "ack",
         "--recipient", "sv-me",
@@ -240,11 +191,6 @@ def test_bus_ack_with_project_override(project_dir, no_bash, captured_call):
     ])
     assert rc == 0
     assert captured_call["env"]["BEACON_BUS_PROJECT_ID"] == "beacon-target"
-
-
-# ---------------------------------------------------------------------------
-# Help surface — new flags must appear so users can discover them
-# ---------------------------------------------------------------------------
 
 
 def test_bus_help_mentions_new_send_flags(project_dir, no_bash, capsys):

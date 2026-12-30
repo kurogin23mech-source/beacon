@@ -1,31 +1,3 @@
-"""``review done`` の既定の sha が「judge に渡した差分」であることの固定 (ms-119)。
-
-**何が起きていた** (独立 AX レビュー 6 周目 silent, 2026-11-10): この課題の中心的な
-主張は「judge が見た差分に対してだけ関門が開く」。``--reviewed-sha`` を明示すれば
-そうなるが、**既定** は ``review done`` を打った時点で gh に聞いた「いまの PR head」
-だった。bundle を発行してから done を打つまでに誰かが push すると、judge が一度も
-見ていない差分に対して関門が緑になる —— PR #785 / #834〜836 で実際に起きた欠陥
-クラスそのものが、新設した機構を **使わないだけで** 再現する。
-
-しかも judge を回す唯一の実運用経路 (``/beacon-review-run`` Skill) は
-``--reviewed-sha`` を渡す手順を持っていなかったので、**既定経路では必ずこの穴を
-通っていた**。Skill の散文に「渡せ」と書くだけでは、この MS が何度も構造で閉じて
-きた「お願い依存」をレビュー機構自身に作ることになる。
-
-**構造**: bundle を発行する側 (``review context``) が差分の sha を刻み、記録する側
-(``review done``) がそれを既定の供給源として読む。印が無ければ従来どおり gh に
-問い合わせる (印の無い環境で退行しない)。
-
-この module が固定する契約
---------------------------
-* 刻んだ sha が読み戻せる (リポジトリ別 / 旧式の両方の住所)。
-* 形が壊れた印は **使わない** (無意味な値を「記録しました」と名乗らない)。
-* ``--reviewed-sha`` 無しの ``review done`` は、印が在れば **gh を一度も聞かずに**
-  その sha を記録する。
-* 明示された ``--reviewed-sha`` は印より強い (明示が最優先)。
-* 印が無ければ gh に落ちる (従来の挙動)。
-"""
-
 import io
 import os
 import json
@@ -50,10 +22,6 @@ def _triggers(tmp_path, monkeypatch):
     return tdir
 
 
-# ---------------------------------------------------------------------------
-# 1. 印そのもの (純粋に近い入出力)
-# ---------------------------------------------------------------------------
-
 def test_the_issued_sha_round_trips(tmp_path, monkeypatch):
     _triggers(tmp_path, monkeypatch)
     cs.write_issued_bundle_sha("838", "o/r", "ax", ISSUED)
@@ -61,7 +29,6 @@ def test_the_issued_sha_round_trips(tmp_path, monkeypatch):
 
 
 def test_the_issued_sha_is_per_review_type(tmp_path, monkeypatch):
-    """種別ごとに分ける (束で 2 種別を発行したあと片方だけ再発行された場合)。"""
     _triggers(tmp_path, monkeypatch)
     cs.write_issued_bundle_sha("838", "o/r", "ax", ISSUED)
     assert cs.issued_bundle_sha("838", "o/r", "maintainability") is None, (
@@ -69,19 +36,12 @@ def test_the_issued_sha_is_per_review_type(tmp_path, monkeypatch):
 
 
 def test_a_repoless_stamp_is_still_read(tmp_path, monkeypatch):
-    """読み取り側は旧式 (リポジトリ無し) の住所も見る (reviewed_marker と同じ約束)。"""
     _triggers(tmp_path, monkeypatch)
     cs.write_issued_bundle_sha("838", "", "ax", ISSUED)
     assert cs.issued_bundle_sha("838", "o/r", "ax") == ISSUED
 
 
 def test_a_malformed_stamp_is_not_used(tmp_path, monkeypatch):
-    """形が壊れた印は使わない。
-
-    無意味な値を既定で拾うと、``review done`` が「この sha に対する実施として
-    記録しました」と成功を名乗りながら、関門は永久に一致しない記録を残す
-    (= 正直に記録した人が黙って損をする)。
-    """
     tdir = _triggers(tmp_path, monkeypatch)
     path = cs._issued_bundle_sha_path("838", "o/r", "ax")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -91,13 +51,8 @@ def test_a_malformed_stamp_is_not_used(tmp_path, monkeypatch):
     assert tdir.exists()
 
 
-# ---------------------------------------------------------------------------
-# 2. review done が既定でそれを使うか (= この課題の本体)
-# ---------------------------------------------------------------------------
-
 def _run_done(tmp_path, monkeypatch, *, stamp=None, explicit=None,
               gh_heads=None):
-    """``review done`` を 1 回走らせて (出力, gh への問い合わせ記録) を返す。"""
     tdir = _triggers(tmp_path, monkeypatch)
     monkeypatch.setattr(cs, "_review_done_dir",
                         lambda: (str(tmp_path / "ledger"), True))
@@ -105,19 +60,8 @@ def _run_done(tmp_path, monkeypatch, *, stamp=None, explicit=None,
                         lambda *a, **k: None)
     monkeypatch.setattr(commands, "_ci_flip_review_gate_success",
                         lambda *a, **k: None)
-    # 架空の sha なので git への解決は差し替える (主題は供給源の選択)。
-    # **差し替え先は cs** —— 供給源の決定を commands_shared へ切り出した結果、
-    # この名前は commands_shared の globals で解決される。`commands` 側に当てても
-    # 効かず、本物の git が架空 sha に走って落ちる (切り出しで stub の住所が
-    # 動く、の実例)。
     monkeypatch.setattr(cs, "resolve_full_commit_sha", lambda v: (v, ""))
 
-    # **canonical な stub 位置を使う** (tests/_gh_head_stub.install)。
-    # 初版は adapter を手で差し替え、しかも `gh_port.set_adapter` を monkeypatch を
-    # 通さずに呼んでいたので、**後続の試験に漏れた** —— 同じ repo の
-    # `test_resolve_pr_head_does_not_touch_live_github_under_test`
-    # (試験が生きた GitHub を叩かないことの番人) を、この file を先に走らせたときだけ
-    # 落とした。install の docstring がまさにそれを禁じている。
     import _gh_head_stub
     fake = _gh_head_stub.install(monkeypatch, gh_heads or {})
 
@@ -144,11 +88,6 @@ def _run_done(tmp_path, monkeypatch, *, stamp=None, explicit=None,
 
 
 def test_done_records_the_issued_diff_not_the_current_head(tmp_path, monkeypatch):
-    """**本体**: 印が在れば、いまの head ではなく印の sha を記録する。
-
-    修正前はここで ``CUR_HEAD`` (= judge が一度も見ていない差分) が記録され、
-    関門が緑になった。
-    """
     combined, fake = _run_done(tmp_path, monkeypatch, stamp=ISSUED,
                                gh_heads={"838": CUR_HEAD})
     assert ISSUED[:12] in combined, (
@@ -162,20 +101,8 @@ def test_done_records_the_issued_diff_not_the_current_head(tmp_path, monkeypatch
 
 def test_the_recorded_sha_does_not_depend_on_gh_being_reachable(tmp_path,
                                                                monkeypatch):
-    """印が在るなら、**gh が答えられなくても** その sha を記録する。
-
-    初版のこの試験は「印が在れば gh を一度も聞かない」と書いていたが、それは
-    契約の読み違いだった: ``review done`` は記録のあとに **関門の判定** (いまの
-    head に対してこの種別はまだ要るか) を出すので、そこでは gh に聞くのが正しい。
-    実測すると問い合わせは 1 回在り、その 1 回は判定のためだった (記録された sha は
-    印のものだったので、供給源としては使っていない)。
-
-    測るべきは「記録する sha が外部状態に依存しないこと」なので、gh が答えられない
-    状態で印の sha が記録されるかを見る。こちらなら、供給源が gh に戻った瞬間に
-    赤くなる。
-    """
     combined, fake = _run_done(tmp_path, monkeypatch, stamp=ISSUED,
-                               gh_heads={})  # どの PR も答えられない
+                               gh_heads={})
     assert ISSUED[:12] in combined, (
         "gh が答えられないと印の sha を記録できていない "
         "(記録が外部状態に依存している):\n" + combined)
@@ -183,7 +110,6 @@ def test_the_recorded_sha_does_not_depend_on_gh_being_reachable(tmp_path,
 
 
 def test_explicit_reviewed_sha_still_wins_over_the_stamp(tmp_path, monkeypatch):
-    """明示が最優先 (印は既定の供給源にすぎない)。"""
     combined, _fake = _run_done(tmp_path, monkeypatch, stamp=ISSUED,
                                 explicit=EXPLICIT,
                                 gh_heads={"838": CUR_HEAD})
@@ -192,7 +118,6 @@ def test_explicit_reviewed_sha_still_wins_over_the_stamp(tmp_path, monkeypatch):
 
 
 def test_without_a_stamp_it_falls_back_to_gh(tmp_path, monkeypatch):
-    """印が無ければ従来どおり gh に問い合わせる (印の無い環境で退行しない)。"""
     combined, fake = _run_done(tmp_path, monkeypatch, stamp=None,
                                gh_heads={"838": CUR_HEAD})
     assert CUR_HEAD[:12] in combined, combined
@@ -203,13 +128,7 @@ if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
 
 
-# ---------------------------------------------------------------------------
-# 3. 明示した sha が PR の履歴から辿れるか (独立 AX レビュー 7 周目 silent)
-# ---------------------------------------------------------------------------
-
 class _FakeRun:
-    """``git merge-base --is-ancestor`` の終了コードだけを演じる。"""
-
     def __init__(self, code):
         self.code = code
 
@@ -219,17 +138,13 @@ class _FakeRun:
 
 
 @pytest.mark.parametrize("code,expected", [
-    (0, True),     # 辿れる
-    (1, False),    # 辿れない
-    (128, None),   # 比較できない (fetch していない / 浅いクローン)
-    (2, None),     # その他のエラーも「比較できない」に倒す
+    (0, True),
+    (1, False),
+    (128, None),
+    (2, None),
 ])
 def test_is_ancestor_translates_exit_codes_into_three_values(monkeypatch, code,
                                                              expected):
-    """終了コードを **事実に翻訳** する。1 と 128 を畳まないことが要点。
-
-    畳むと、fetch していないだけの環境で「無関係な sha だ」と断定してしまう。
-    """
     import subprocess as _sp
     monkeypatch.setattr(_sp, "run", _FakeRun(code))
     assert cs.sha_is_ancestor_of("a" * 40, "b" * 40) is expected
@@ -237,12 +152,6 @@ def test_is_ancestor_translates_exit_codes_into_three_values(monkeypatch, code,
 
 def test_an_unreachable_explicit_sha_is_disclosed_not_refused(monkeypatch,
                                                               tmp_path):
-    """辿れない sha は **拒否せず、言う**。
-
-    関門は完全一致で比べるので辿れない sha で関門が開くことはない (害は記録の
-    誤りだけ)。拒否にすると rebase 後の履歴や PR head でない範囲の正当な記録を
-    塞ぐので、この MS の原則どおり「隠せなくする」側で閉じる。
-    """
     monkeypatch.setattr(cs, "resolve_full_commit_sha", lambda v: (v, ""))
     monkeypatch.setattr(cs, "resolve_pr_head",
                         lambda *a, **k: ("c" * 40, "OPEN", ""))
@@ -255,7 +164,6 @@ def test_an_unreachable_explicit_sha_is_disclosed_not_refused(monkeypatch,
 
 
 def test_an_undeterminable_ancestry_says_nothing(monkeypatch):
-    """比較できないときは **黙る** (断定できないことを断定しない)。"""
     monkeypatch.setattr(cs, "resolve_full_commit_sha", lambda v: (v, ""))
     monkeypatch.setattr(cs, "resolve_pr_head",
                         lambda *a, **k: ("c" * 40, "OPEN", ""))
@@ -266,18 +174,7 @@ def test_an_undeterminable_ancestry_says_nothing(monkeypatch):
         "比較できていないのに「辿れません」と断定した: %r" % (out["notes"],))
 
 
-# ---------------------------------------------------------------------------
-# 4. 印の寿命 (独立保守性レビュー 7 周目 medium)
-# ---------------------------------------------------------------------------
-
 def test_the_stamps_are_cleared_when_the_pr_is_resolved(tmp_path, monkeypatch):
-    """PR が merge / close されたら印も片付く。
-
-    初版は新しい永続状態を足しておきながら、兄弟 (reviewed marker) の寿命管理の
-    **真横**でそこに繋いでいなかった。読み手は「PR スコープの印はここで片付く」と
-    正しく読むので、片方だけ漏れていると気づけない (ms-80 e-1829 で
-    release-marker が蓄積した前例と同じ型)。
-    """
     tdir = _triggers(tmp_path, monkeypatch)
     monkeypatch.setattr(cs, "forget_review_done_across_worktrees",
                         lambda *a, **k: None)
@@ -295,12 +192,6 @@ def test_the_stamps_are_cleared_when_the_pr_is_resolved(tmp_path, monkeypatch):
 
 
 def test_the_stamp_sweep_covers_retired_review_types(tmp_path, monkeypatch):
-    """台帳に無い (= 引退した) 種別の印も片付ける。
-
-    片付けの網羅性を『いま必須の種別』から組み立てると、種別を増減したあとに
-    古い印が取り残される —— しかも誰も参照しないので気づけない。だから住所は
-    ディレクトリの接頭辞で拾う。
-    """
     tdir = _triggers(tmp_path, monkeypatch)
     monkeypatch.setattr(cs, "forget_review_done_across_worktrees",
                         lambda *a, **k: None)
@@ -313,26 +204,8 @@ def test_the_stamp_sweep_covers_retired_review_types(tmp_path, monkeypatch):
         "引退した種別の印が取り残された (registry から組み立てている)")
 
 
-# ---------------------------------------------------------------------------
-# 5. 発行側の配線 (独立保守性レビュー 8 周目 medium の本体)
-# ---------------------------------------------------------------------------
-
 def test_issuing_a_pr_bundle_carries_the_head_and_writes_the_stamp(tmp_path,
                                                                    monkeypatch):
-    """``review context --pr`` が head を bundle に載せ、印を書くこと。
-
-    **なぜ変数ではなく挙動で測るか**: 8 周目の指摘は「``_head_sha`` を
-    ``locals().get()`` で読み直しているので、収集分岐でリネームすると silent に
-    無効化できる」だった。その指摘の構造的直し (``locals()`` を外して普通の
-    初期化にする) を入れたが、**反転で測ると赤くならなかった** —— 関数スコープで
-    ``""`` に初期化してあるので、リネームしても NameError にはならず空文字が
-    黙って通る。つまり指摘が約束した「リネームは NameError で落ちる」は成立せず、
-    得られたのは可読性 (grep 一発で束縛箇所が分かる) だけだった。
-
-    silent を本当に閉じるのは **配線を挙動で固定すること**。pr 経路で head が
-    bundle に載り、印が書かれることをここで固定すれば、収集分岐のリネームでも
-    既定値の空文字でも赤くなる。
-    """
     import io
     from contextlib import redirect_stdout
 

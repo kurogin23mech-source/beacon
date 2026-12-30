@@ -1,11 +1,3 @@
-"""ms-159 / e-6291 — the working_target declaration path.
-
-A session declares WHICH target it works on via the same intent doc as
-`session focus` (which doubles as the activity). We pin: the server model
-accepts working_target, the api client forwards it, the dispatch (Windows-parity)
-frontend translates argv → the same env contract bin/beacon uses, and the
-`--target` spec parser maps kind:id / bare-id correctly.
-"""
 from __future__ import annotations
 
 import os
@@ -20,15 +12,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 
 
-# ---------------------------------------------------------------------------
-# server model — SessionIntentUpsert.working_target
-# ---------------------------------------------------------------------------
-
 class TestSessionIntentModel:
     def _model(self):
         sys.path.insert(0, str(ROOT / "server"))
         os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
-        import routers_projects  # noqa: E402
+        import routers_projects
         return routers_projects.SessionIntentUpsert
 
     def test_accepts_working_target(self):
@@ -54,18 +42,13 @@ class TestSessionIntentModel:
         assert payload["working_target"]["target"]["id"] == "e-6291"
 
 
-# ---------------------------------------------------------------------------
-# api client — upsert_session_intent forwards working_target
-# ---------------------------------------------------------------------------
-
 class TestApiClientForwardsWorkingTarget:
     def _client(self):
-        import api_client  # noqa: E402
-        # Bypass __init__ (no network/token needed — we monkeypatch post).
+        import api_client
         return api_client.ApiClient.__new__(api_client.ApiClient)
 
     def test_working_target_in_body(self, monkeypatch):
-        import api_client  # noqa: E402
+        import api_client
         captured: Dict[str, Any] = {}
 
         def fake_post(self, path, body):
@@ -83,7 +66,7 @@ class TestApiClientForwardsWorkingTarget:
         assert "/sessions/sv-1/intent" in captured["path"]
 
     def test_omitted_when_none(self, monkeypatch):
-        import api_client  # noqa: E402
+        import api_client
         captured: Dict[str, Any] = {}
         monkeypatch.setattr(api_client.ApiClient, "post",
                             lambda self, path, body: captured.update(body=body))
@@ -92,13 +75,9 @@ class TestApiClientForwardsWorkingTarget:
         assert "working_target" not in captured["body"]
 
 
-# ---------------------------------------------------------------------------
-# --target spec parser
-# ---------------------------------------------------------------------------
-
 class TestParseWorkingTarget:
     def _parse(self, spec):
-        import cmd_session  # noqa: E402
+        import cmd_session
         return cmd_session._parse_working_target(spec)
 
     def test_kind_colon_id(self):
@@ -125,10 +104,6 @@ class TestParseWorkingTarget:
         kind, ident = self._parse("weird-9")
         assert kind is None and ident == "weird-9"
 
-
-# ---------------------------------------------------------------------------
-# dispatch (Windows parity) — session working env contract
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def captured_call(monkeypatch):
@@ -187,10 +162,6 @@ class TestDispatchSessionWorking:
 
 
 class TestWorkingMutualExclusion:
-    """#739 review (AX high): --show / --clear / --target are mutually exclusive.
-    A conflict must error (exit 2) BEFORE any API call, not silently pick one
-    (e.g. `--clear --target ms:X` used to eat --target and report success)."""
-
     def _run(self, monkeypatch, **env):
         import cmd_session
         for k in ("SHOW", "CLEAR", "TARGET", "TITLE"):
@@ -217,9 +188,6 @@ class TestWorkingMutualExclusion:
         assert ei.value.code == 2
 
     def test_guard_fires_before_api_call(self, monkeypatch):
-        # If the guard ran AFTER _get_api_client, this would raise the client's
-        # error, not our exit 2. Patch the client to explode to prove the guard
-        # short-circuits first.
         import cmd_session
 
         def _boom():

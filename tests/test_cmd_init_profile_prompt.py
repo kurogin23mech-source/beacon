@@ -1,17 +1,3 @@
-"""Tests for the ``beacon init`` / first-cloud-push profile prompt (ms-64 e-1633).
-
-When a user has authenticated against multiple Beacon backends, ``beacon init``
-and the first ``beacon cloud push`` should each ask once which backend this
-project should target. The choice is persisted to ``.beacon/cloud.json.profile``
-so all subsequent commands in this cwd flow to that backend automatically.
-
-Skip rules tested here:
-  - ``BEACON_PROFILE`` env set       → silent (user already chose)
-  - cwd cloud.json already has profile → silent (prior choice persisted)
-  - only 1 logged-in profile         → silent (no ambiguity)
-  - stdin not a tty                  → silent (don't block hooks/CI)
-"""
-
 from __future__ import annotations
 
 import json
@@ -23,8 +9,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "lib"))
 
-import commands  # noqa: E402
-import profile as profile_mod  # noqa: E402
+import commands
+import profile as profile_mod
 
 
 @pytest.fixture
@@ -43,7 +29,6 @@ def project_cwd(tmp_path, monkeypatch):
     cwd.mkdir()
     (cwd / ".beacon").mkdir()
     monkeypatch.chdir(cwd)
-    # commands.py uses BEACON_PROJECT_FILE for tests / get_project_file otherwise
     monkeypatch.setenv("BEACON_PROJECT_FILE", str(cwd / ".beacon" / "project.json"))
     return cwd
 
@@ -56,11 +41,6 @@ def _login(home: Path, name: str) -> None:
 
 def _force_tty(monkeypatch, *, value: bool) -> None:
     monkeypatch.setattr(sys.stdin, "isatty", lambda: value, raising=False)
-
-
-# ---------------------------------------------------------------------------
-# _maybe_prompt_initial_profile: skip conditions
-# ---------------------------------------------------------------------------
 
 
 class TestMaybePromptInitialProfileSkipConditions:
@@ -94,18 +74,11 @@ class TestMaybePromptInitialProfileSkipConditions:
         _login(beacon_home, "aws-ga")
         _force_tty(monkeypatch, value=False)
 
-        # Even if profile_mod.prompt_choose_profile would be ready to read,
-        # _maybe_prompt_initial_profile must return None before calling it.
         def boom(*a, **kw):
             raise AssertionError("prompt_choose_profile must not be called when non-tty")
 
         monkeypatch.setattr(profile_mod, "prompt_choose_profile", boom)
         assert commands._maybe_prompt_initial_profile() is None
-
-
-# ---------------------------------------------------------------------------
-# _maybe_prompt_initial_profile: actually prompts when conditions are met
-# ---------------------------------------------------------------------------
 
 
 class TestMaybePromptInitialProfileFires:
@@ -126,11 +99,6 @@ class TestMaybePromptInitialProfileFires:
         assert captured["candidates"] == ["aws-ga", "default"]
 
 
-# ---------------------------------------------------------------------------
-# _persist_initial_profile_choice
-# ---------------------------------------------------------------------------
-
-
 class TestPersistInitialProfileChoice:
     def test_creates_cloud_json_with_profile_field(self, project_cwd):
         commands._persist_initial_profile_choice("aws-ga")
@@ -148,16 +116,11 @@ class TestPersistInitialProfileChoice:
         assert data["foo"] == "bar"
 
 
-# ---------------------------------------------------------------------------
-# cmd_init integration
-# ---------------------------------------------------------------------------
-
-
 class TestCmdInitIntegration:
     def test_init_without_multi_login_does_not_write_cloud_json(
         self, beacon_home, project_cwd, monkeypatch, capsys
     ):
-        _login(beacon_home, "default")  # single profile
+        _login(beacon_home, "default")
         _force_tty(monkeypatch, value=True)
         commands.cmd_init()
         assert (project_cwd / ".beacon" / "project.json").exists()
@@ -182,7 +145,6 @@ class TestCmdInitIntegration:
         _login(beacon_home, "aws-ga")
         _force_tty(monkeypatch, value=True)
         monkeypatch.setenv("BEACON_PROFILE", "aws-ga")
-        # prompt_choose_profile must not be called when env is set
         monkeypatch.setattr(
             profile_mod,
             "prompt_choose_profile",

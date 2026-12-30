@@ -1,13 +1,3 @@
-"""Direct unit tests for beacon_cli.hooks.post_commit._classify (ms-160 e-5801).
-
-e-5803 review (Maint-6): before this, _classify — which added the review-node
-branches and changed its return arity from a 2-tuple to a 3-tuple — was only
-exercised through the slow subprocess e2e in test_review_node_manifest_drift.py.
-A 3-tuple arity change silently breaks callers (``skill, message, node_id =
-classified``) at runtime with no fast feedback. These pin the shape + branch
-precedence directly.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -15,7 +5,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from beacon_cli.hooks.post_commit import _classify  # noqa: E402
+from beacon_cli.hooks.post_commit import _classify
 
 
 def test_no_match_returns_none():
@@ -60,7 +50,6 @@ def test_deploy():
 
 
 def test_every_result_is_a_three_tuple():
-    # Arity guard: callers destructure (skill, message, node_id).
     for cmd in ("git commit -m x", "git push", "gh pr create",
                 "beacon milestone done ms-1", "gcloud run deploy x"):
         result = _classify(cmd)

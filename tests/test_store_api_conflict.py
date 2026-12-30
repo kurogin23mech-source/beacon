@@ -1,10 +1,3 @@
-"""Unit tests for StoreApi lost-update conflict guard (e-841).
-
-The CLI mutates the whole project document and PUTs it back wholesale. If the
-cloud changed between load and save, a blind PUT would clobber the concurrent
-change. StoreApi.save_project() must detect that and raise ConflictError.
-"""
-
 import sys
 import os
 import copy
@@ -17,12 +10,6 @@ from store_api import StoreApi, ConflictError
 
 
 class FakeClient:
-    """In-memory stand-in for ApiClient.
-
-    Mimics the HTTP serialization boundary by deep-copying on every get/put so
-    callers never share mutable references with the stored document.
-    """
-
     def __init__(self, doc):
         self._doc = copy.deepcopy(doc)
         self.put_calls = []
@@ -39,12 +26,11 @@ class FakeClient:
 def _make_store(doc):
     s = StoreApi("http://test", "pid", "")
     s._client = FakeClient(doc)
-    StoreApi._load_baseline.pop("pid", None)  # isolate class-level state
+    StoreApi._load_baseline.pop("pid", None)
     return s
 
 
 def test_save_after_clean_load_succeeds():
-    """No concurrent change -> save goes through."""
     s = _make_store({"name": "p", "summary": "v0", "milestones": []})
     data = s.load_project()
     data["summary"] = "mine"
@@ -54,19 +40,16 @@ def test_save_after_clean_load_succeeds():
 
 
 def test_save_detects_concurrent_change():
-    """Cloud changed after load -> ConflictError, and our PUT is suppressed."""
     s = _make_store({"name": "p", "summary": "v0", "milestones": []})
     data = s.load_project()
-    # Another writer updates the cloud doc after our load.
     s._client._doc = {"name": "p", "summary": "v1-by-other", "milestones": []}
     data["summary"] = "v0-mine"
     with pytest.raises(ConflictError):
         s.save_project(data)
-    assert s._client.put_calls == []  # nothing clobbered
+    assert s._client.put_calls == []
 
 
 def test_save_without_prior_load_writes():
-    """No baseline recorded (no load this invocation) -> no false positive."""
     s = _make_store({"name": "p", "milestones": []})
     StoreApi._load_baseline.pop("pid", None)
     s.save_project({"name": "p", "summary": "x", "milestones": []})
@@ -74,40 +57,17 @@ def test_save_without_prior_load_writes():
 
 
 def test_baseline_refreshes_after_save():
-    """A successful save updates the baseline so a follow-up save still works."""
     s = _make_store({"name": "p", "summary": "v0", "milestones": []})
     data = s.load_project()
     data["summary"] = "first"
     s.save_project(data)
     data["summary"] = "second"
-    s.save_project(data)  # must not raise — baseline tracked our own write
+    s.save_project(data)
     assert len(s._client.put_calls) == 2
     assert s._client.put_calls[-1]["summary"] == "second"
 
 
-# ---------------------------------------------------------------------------
-# ms-95 / e-2710 — cloud round-trip MUST preserve bus_auto_execute_channels
-# in the local mirror.
-#
-# Failure mode this guards against:
-# 1. trek auto-arm writes 4 channels to local + cloud.
-# 2. A later `load_project()` fetches the cloud doc (still has the field)
-#    and _write_mirror overwrites the local file.
-# 3. If the field is silently dropped at any layer (= API serializer,
-#    validation, write-back coercion), the local file ends up without it —
-#    the inbox hook then reads [] and downgrades every trek event.
-#
-# This is the structural symmetry assertion that backs the
-# `test_client_and_server_*` invariant tests in
-# tests/test_bus_auto_execute_allowlist.py — they pin the **two readers**
-# while this one pins the **write-back path** that feeds those readers.
-# ---------------------------------------------------------------------------
-
 def test_load_project_local_mirror_preserves_allowlist(tmp_path):
-    """A load that triggers _write_mirror MUST persist
-    bus_auto_execute_channels into the local file. Without it, a cloud-side
-    save of allowlist updates by one CLI invocation would be erased by the
-    next `load_project` from a separate invocation."""
     import json as _json
     cache_path = tmp_path / "project.json"
     allowlist = [
@@ -135,13 +95,6 @@ def test_load_project_local_mirror_preserves_allowlist(tmp_path):
 
 
 def test_save_project_local_mirror_preserves_allowlist(tmp_path):
-    """Symmetric: a save that triggers _write_mirror MUST persist
-    bus_auto_execute_channels into the local file. This is what
-    `cmd_bus_auto_execute_add` relies on to keep the inbox hook in sync after a
-    CLI write. (`_arm_trek_channels_and_budget` was the second such writer until
-    ms-185 e-7070 removed it with the Trek CLI; the allowlist value below stays a
-    retired `trek-*` name on purpose — a stale opt-in is exactly what this mirror
-    has to carry through.)"""
     import json as _json
     cache_path = tmp_path / "project.json"
     allowlist = ["trek-progress-check"]
@@ -149,7 +102,6 @@ def test_save_project_local_mirror_preserves_allowlist(tmp_path):
     s = _make_store(cloud_doc)
     s._mirror_path = str(cache_path)
 
-    # Mirror the real CLI flow: load, mutate, save.
     data = s.load_project()
     data["bus_auto_execute_channels"] = allowlist
     s.save_project(data)

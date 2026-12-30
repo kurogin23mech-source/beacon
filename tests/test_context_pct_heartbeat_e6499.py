@@ -1,20 +1,3 @@
-"""ms-159 / e-6499 — pin the context-usage % carry: monitor persist → state
-record → JS reader → heartbeat body (both twins) → server field.
-
-The value travels monitor(Python) → .claude/context-usage/<session_id>.json
-(one record per Claude session, e-6588) → bus-context-usage.mjs
-readContextUsageForSession (picks THIS terminal's record by pid identity) →
-buildHeartbeatBody/heartbeat_body(twins) → SessionUpsert(server). This file pins
-the monitor's serialisation (`_save_state`) and the heartbeat twins' parity. The
-JS reader — including the fail-safe cases (absent / malformed / no pct / zero /
-out-of-range) — is pinned in tests/test_context_monitor_multisession_e6588.py
-via the per-session directory API; the pre-e-6588 single-file reader
-`readContextUsage(path)` was removed in #760 (review F1/M1) because an exported
-path-based reader is the last-writer-wins surface e-6588 retired. The server
-store + row projection are exercised by the model field + existing upsert
-pass-through, and are runtime-verified after the production state-stamp deploy
-(see e-6488 note).
-"""
 from __future__ import annotations
 
 import json
@@ -29,12 +12,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "beacon_cli" / "hooks"))
-import context_monitor as cm  # noqa: E402
+import context_monitor as cm
 
-
-# --------------------------------------------------------------------------- #
-# Monitor persist (Layer 1) — the state file now carries the current %
-# --------------------------------------------------------------------------- #
 
 class TestMonitorPersist:
     def test_save_state_writes_context_fields(self, tmp_path):
@@ -49,8 +28,6 @@ class TestMonitorPersist:
         assert data["context_limit"] == 200000
 
     def test_save_state_omits_context_when_absent(self, tmp_path):
-        # Back-compat: an old caller that doesn't pass context_pct writes no such
-        # key (the reader then reports null and the heartbeat omits the field).
         state = tmp_path / "context-usage-state.json"
         cm._save_state(state, "sess-1", [])
         data = json.loads(state.read_text())
@@ -62,10 +39,6 @@ class TestMonitorPersist:
         assert json.loads(state.read_text())["context_pct"] == 0
 
 
-# --------------------------------------------------------------------------- #
-# node availability (used by the twin-parity guard below)
-# --------------------------------------------------------------------------- #
-
 def _have_node() -> bool:
     return shutil.which("node") is not None
 
@@ -73,26 +46,13 @@ def _have_node() -> bool:
 jsmark = pytest.mark.skipif(not _have_node(), reason="node not available")
 
 
-# --------------------------------------------------------------------------- #
-# Drift guard (Layer 2) — both heartbeat-body twins carry context_pct
-# --------------------------------------------------------------------------- #
-#
-# #750 review (M3): the earlier guard text-grepped the sources ("contextPct" in
-# src). That false-passes on a condition rewrite or a dead branch — a match on
-# the string is not proof the value flows. Replaced with BEHAVIORAL parity: push
-# the SAME value through each twin and compare the emitted body. If either twin
-# stops emitting context_pct (drops the param, inverts the guard, dead-branches),
-# the outputs diverge and this fails — the drift is caught by behaviour, not text.
-
 def _py_body(**kw):
     sys.path.insert(0, str(REPO / "lib"))
-    import bus_protocol  # noqa: E402
+    import bus_protocol
     return bus_protocol.heartbeat_body("2026-09-15T00:00:00Z", poll_interval_ms=2000, **kw)
 
 
 def _js_body_kwargs_json(js_kwargs_json: str):
-    """Run buildHeartbeatBody(nowIso, pollIntervalMs, ...<js_kwargs>) via node and
-    return the emitted body dict."""
     hb = (REPO / "channel" / "bus-heartbeat.mjs").as_posix()
     script = textwrap.dedent(f"""
         import {{ buildHeartbeatBody }} from '{hb}'
@@ -109,19 +69,15 @@ def _js_body_kwargs_json(js_kwargs_json: str):
 
 class TestTwinParity:
     def test_python_body_builder_has_context_pct_param(self):
-        # Structural check kept per #750 review — sig.parameters is a real symbol
-        # lookup (not a text grep), so it can't false-pass on a rename.
         import inspect
         sys.path.insert(0, str(REPO / "lib"))
-        import bus_protocol  # noqa: E402
+        import bus_protocol
         sig = inspect.signature(bus_protocol.heartbeat_body)
         assert "context_pct" in sig.parameters, (
             "lib/bus_protocol.heartbeat_body lost context_pct — edit both twins")
 
     @jsmark
     def test_twins_emit_same_context_pct_value(self):
-        # The behavioral heart of the guard: same input value → identical emitted
-        # context_pct on both twins.
         py = _py_body(context_pct=73)
         js = _js_body_kwargs_json('{ contextPct: 73 }')
         assert py["context_pct"] == 73
@@ -137,23 +93,18 @@ class TestTwinParity:
 
     @jsmark
     def test_twins_both_keep_zero(self):
-        # 0 is a legit fresh-session value — both twins must send it, not drop it.
         py = _py_body(context_pct=0)
         js = _js_body_kwargs_json('{ contextPct: 0 }')
         assert py["context_pct"] == 0
         assert js["context_pct"] == 0
 
     def test_server_model_round_trips_context_pct(self):
-        # Behavioral (not grep): instantiate the model and confirm the field
-        # survives model_dump — proves SessionUpsert actually persists it, and
-        # would fail if the field were removed or renamed.
         sys.path.insert(0, str(REPO / "server"))
         os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
-        import routers_projects  # noqa: E402
+        import routers_projects
         body = routers_projects.SessionUpsert(last_active="x", context_pct=73)
         payload = {k: v for k, v in body.model_dump().items() if v is not None}
         assert payload["context_pct"] == 73
-        # and absent when not provided (back-compat)
         empty = routers_projects.SessionUpsert(last_active="x")
         assert "context_pct" not in {
             k: v for k, v in empty.model_dump().items() if v is not None}

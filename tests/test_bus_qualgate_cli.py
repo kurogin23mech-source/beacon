@@ -1,10 +1,3 @@
-"""CLI wiring of the qualitative gate in cmd_bus_send (ms-93 e-3340).
-
-Pins that an armed autonomous reply (in_reply_to + granted budget) that the
-qual gate classifies as HOLD is (a) not sent, (b) refunds the consumed budget
-slot, and (c) exits non-zero — mirroring channel/bus.mjs's reply-tool wiring so
-Codex armed (which replies via `beacon bus send`) gets the same safety.
-"""
 from __future__ import annotations
 
 import json
@@ -16,9 +9,9 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import cmd_bus  # noqa: E402  (ms-127 e-4803: bus handlers live here)
-import dm_qualgate  # noqa: E402
+import commands
+import cmd_bus
+import dm_qualgate
 
 
 @pytest.fixture
@@ -40,12 +33,11 @@ def _clear_env(monkeypatch):
 
 
 class _RecordingClient:
-    """Client that fails the test if a send is attempted (gate must stop it)."""
     def __init__(self):
         self.sent = False
 
     def issue_bus_envelope(self, *a, **kw):
-        raise RuntimeError("API error 404: legacy")  # force legacy path, no envelope
+        raise RuntimeError("API error 404: legacy")
 
     def post_bus_event(self, *a, **kw):
         self.sent = True
@@ -58,9 +50,6 @@ def test_cli_qual_gate_holds_and_refunds(project_dir, monkeypatch, capsys):
     cmd_bus.cmd_bus_budget_grant()
     capsys.readouterr()
 
-    # Force the gate to HOLD regardless of routing (the classifier/route mocking
-    # would otherwise need directory data). We pin the *wiring*: hold → refund +
-    # exit + no send. The classify↔JS parity is pinned in test_dm_qualgate_parity.
     monkeypatch.setattr(
         dm_qualgate, "evaluate_outbound_qual_gate",
         lambda cat, armed: {"hold": True, "category": "external",
@@ -77,7 +66,6 @@ def test_cli_qual_gate_holds_and_refunds(project_dir, monkeypatch, capsys):
     assert exc.value.code == 1
     assert client.sent is False, "held reply must not be sent"
 
-    # Budget was consumed (0→1) then refunded on hold → back to 0.
     budget = json.loads(
         (project_dir / ".beacon" / "bus-budget.json").read_text())
     assert budget["used"] == 0, "held reply must refund the consumed slot"
@@ -87,7 +75,6 @@ def test_cli_qual_gate_holds_and_refunds(project_dir, monkeypatch, capsys):
 
 
 def test_cli_qual_gate_off_escape_hatch(project_dir, monkeypatch, capsys):
-    # BEACON_QUALGATE_OFF=1 skips the gate entirely (parity with the JS side).
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_BUS_BUDGET_N", "3")
     cmd_bus.cmd_bus_budget_grant()
@@ -101,8 +88,6 @@ def test_cli_qual_gate_off_escape_hatch(project_dir, monkeypatch, capsys):
         return {"hold": True, "category": "external", "reason": "x"}
     monkeypatch.setattr(dm_qualgate, "evaluate_outbound_qual_gate", _should_not_run)
 
-    # A client whose send raises so we don't need real cloud — we only assert
-    # the gate was skipped (called stays False) before the send is attempted.
     class _Boom:
         def issue_bus_envelope(self, *a, **kw):
             raise RuntimeError("API error 404: legacy")

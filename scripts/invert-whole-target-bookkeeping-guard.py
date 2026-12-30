@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""ms-119 e-7352: 差分から作業記録を落とすガードを、壊して赤を確かめる。
-
-**なぜ probe が要るか** (独立 AX レビュー 2026-11-16): 初版のこのハーネスは
-既存関数を変異させるだけで、「新しい収集経路を足す」形を一度も試していなかった。
-その結果、当時のガードが 4 つの形 (変数経由の argv / `git log -p` / 別モジュール /
-strip の名前を docstring に書いただけ) を緑のまま通していたのを捕まえられなかった。
-judge が実際にその 4 形を書いて実測し、穴として報告した。
-
-そこでこのハーネスは 2 種類を回す:
-
-* **変異**: 既存の実装を壊す (契約違反 → 赤、契約維持 → 緑のまま)
-* **probe**: 新しい収集経路を **足す** (落とさない形 → 赤、落とさない形でない → 緑)
-
-使い方: python3 -B scripts/invert-whole-target-bookkeeping-guard.py
-(``-B`` は必須。stale な .pyc が偽の緑 / 赤を作る。)
-"""
 import pathlib
 import subprocess
 import sys
@@ -27,7 +11,6 @@ TESTS = [
     "tests/test_review_whole_target_artifact.py",
 ]
 
-# (名前, 置換前, 置換後, 赤くなるべきか)
 MUTATIONS = [
     ("唯一の口から落とす処理を外す",
      '    diff_text, dropped = _rs.strip_bookkeeping_from_diff(proc.stdout or "")\n',
@@ -53,9 +36,6 @@ MUTATIONS = [
      "            ref = _strip_ab_prefix(unquote_git_path(line[4:].strip()))\n",
      "            ref = _strip_ab_prefix(line[4:].strip())\n",
      True),
-    # ms-119 e-7520: ヘッダー無しセクションの path 割り出しを、修正前の
-    # 「最初の " b/" で割る」形に戻す。名前に " b/" を含むファイルから作業記録へ
-    # 移した差分が落ちなくなるので、赤くならなければ検査がその分岐を見ていない。
     ("ヘッダー無しセクションの割り出しを最短一致に戻す",
      "    if not paths and section_lines:\n"
      "        sides = _side_line_paths(section_lines)\n"
@@ -68,10 +48,6 @@ MUTATIONS = [
      "        if m:\n"
      "            paths.extend([m.group(1), m.group(2)])\n",
      True),
-    # 最初はこれを「緑のままが正しい」と予想して外した。落とす/落とさないの判断は
-    # 候補を全部返す側が受け止めるので、確かに漏れはしない。だが path の **名指し**
-    # が候補 4 つに崩れ、落としたことの開示が嘘の path を名乗る。検査はそこで赤に
-    # なった —— 予想ではなく実測が正しい。
     ("rename の行を読まない (diff --git 行だけで割る)",
      "        sides = _side_line_paths(section_lines)\n"
      "        if len(sides) >= 2:\n"
@@ -88,7 +64,6 @@ MUTATIONS = [
      False),
 ]
 
-# (名前, 追記するコード, 赤くなるべきか)
 PROBES = [
     ("新しい収集経路: argv をリテラルで直書き", '''
 
@@ -154,9 +129,6 @@ def _probe_os_system(ref):
     import os as _os
     return _os.system("git diff -U25 " + ref)
 ''', True),
-    # ms-119 e-7519: 呼び出し先を属性名だけで判定していた時期は、下の 2 つが
-    # どちらも誤っていた —— 別名 import は見落とし (緑のまま)、無関係な .run()
-    # は偽の赤。束縛元を import 文から解決して両方を閉じた。
     ("新しい収集経路: 別名 import した run で採る", '''
 
 from subprocess import run as _aliased_run
@@ -178,7 +150,6 @@ def _probe_second_strip(text):
     import review_spine as _rs2
     return _rs2.strip_bookkeeping_from_diff(text)[0]
 ''', True),
-    # --- 契約を破っていない追記。緑のままでなければ検査が形を測っている ---
     ("差分を産まない git (引数は変数)", '''
 
 def _probe_non_diff_var(sha):
@@ -216,8 +187,6 @@ def _probe_gh_view(pr):
     argv = ["gh", "pr", "view", str(pr), "--json", "title"]
     return subprocess.run(argv, capture_output=True, text=True).stdout
 ''', False),
-    # ms-119 e-7519 の偽の赤。``run`` はありふれたメソッド名なので、差分と無関係な
-    # オブジェクトの ``.run()`` で赤くなると、踏んだ人は述語を緩める方向に直す。
     ("無関係なオブジェクトの .run() を呼ぶ (差分とは無関係)", '''
 
 class _ProbePipeline:
@@ -236,11 +205,6 @@ def _probe_pipe_constant(cmd):
 ''', False),
 ]
 
-# (名前, 差分テキスト, 落ちるべきか) — 採る側を通さず、落とす述語を直接測る。
-# ms-119 e-7520: ヘッダーを持たないセクション (100% 一致の rename / mode のみ) は
-# ``diff --git a/X b/Y`` の 1 行から 2 つの path を割り出すしかない。以前は最初の
-# ``" b/"`` で割っており、X 自身がそれを含むと割り位置を誤った。下の TRICKY は
-# ``weird b/`` というディレクトリを作って git mv した実出力と同じ形。
 _CODE_SECTION = ("diff --git a/engine/run.py b/engine/run.py\n"
                  "--- a/engine/run.py\n+++ b/engine/run.py\n@@ -1 +1 @@\n-x\n+y\n")
 
@@ -272,7 +236,6 @@ STRIP_CASES = [
 
 
 def check_strip_cases():
-    """落とす述語を直接測る。(不合格の説明, ...) を返す。"""
     sys.path.insert(0, str(ROOT / "lib"))
     import review_spine as rs
     bad = []
@@ -291,7 +254,6 @@ def check_strip_cases():
 
 
 def run_tests():
-    """(rc, 末尾の要約行) — パイプを挟まずに rc を測る。"""
     p = subprocess.run([sys.executable, "-B", "-m", "pytest", *TESTS, "-q"],
                        cwd=ROOT, capture_output=True, text=True)
     tail = [L for L in (p.stdout or "").splitlines()
@@ -312,8 +274,6 @@ def main():
     try:
         print("--- 変異 (既存実装を壊す) ---")
         for name, before, after, should_fail in MUTATIONS:
-            # 毎周の頭で両方を戻す。片方だけ戻すと、前の周の変異が残ったまま
-            # 次を測ることになり、「緑であるべき」が全部赤になる (実際に踏んだ)。
             TARGET.write_text(original, encoding="utf-8")
             SPINE.write_text(spine_original, encoding="utf-8")
             path, base = ((SPINE, spine_original) if before in spine_original
@@ -357,7 +317,6 @@ def main():
     else:
         print(f"\n復元後: 緑 ({summary})")
 
-    # 復元後の実装で測る (変異が残っていると結果が濁るので、必ずこの位置)。
     bad.extend(check_strip_cases())
 
     if bad:

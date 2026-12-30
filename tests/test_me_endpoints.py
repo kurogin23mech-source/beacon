@@ -1,15 +1,3 @@
-"""Tests for cloud-first identity endpoints (ms-62 / e-1509).
-
-Three endpoints under /api/me/:
-
-  * GET  /api/me/projects   — list user's project memberships with role
-  * POST /api/me/machine    — get-or-mint a machine_id for a fingerprint
-  * POST /api/me/heartbeat  — get-or-mint a session_id for identity tuple
-
-The tests run against the FastAPI TestClient with firestore_client mocked
-through in-memory dicts so they don't need a real Firestore connection.
-"""
-
 import os
 import sys
 
@@ -22,14 +10,10 @@ os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
 import firestore_client
 
-# ---------------------------------------------------------------------------
-# In-memory mocks (kept minimal — only the functions the new endpoints call)
-# ---------------------------------------------------------------------------
-
 _projects: dict[str, dict] = {}
-_machines: dict[tuple[str, str], str] = {}  # (user_id, fingerprint) → machine_id
-_sessions_by_tuple: dict[tuple[str, str, int], str] = {}  # tuple → sid
-_session_records: dict[str, dict] = {}  # sid → record
+_machines: dict[tuple[str, str], str] = {}
+_sessions_by_tuple: dict[tuple[str, str, int], str] = {}
+_session_records: dict[str, dict] = {}
 
 
 def reset_state():
@@ -122,11 +106,8 @@ firestore_client.get_or_mint_session_by_tuple = mock_get_or_mint_session_by_tupl
 from fastapi.testclient import TestClient
 import app as app_module
 
-# Disable auth so we can inject the user dict via dependency override.
 app_module._auth_enabled = False
 
-# Override require_auth to return a fixed user. The endpoint code reads
-# user["sub"] so we must populate that.
 async def _mock_require_auth():
     return {"sub": "user-alice", "email": "alice@example.com"}
 
@@ -134,23 +115,13 @@ async def _mock_require_auth():
 client = TestClient(app_module.app)
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(autouse=True)
 def _reset():
-    # Re-apply firestore_client mocks every test in case another test module
-    # (e.g. tests/test_api.py) has replaced them via its own autouse fixture.
-    # See tests/test_api.py:reset_store for the same pattern + rationale.
     firestore_client.list_projects = mock_list_projects
     firestore_client.get_project = mock_get_project
     firestore_client.save_project = mock_save_project
     firestore_client.get_or_mint_machine = mock_get_or_mint_machine
     firestore_client.get_or_mint_session_by_tuple = mock_get_or_mint_session_by_tuple
-    # Install dependency override at test time so we don't leak into other
-    # test modules (e.g. test_api.py expects the default require_auth path).
     app_module.app.dependency_overrides[app_module.require_auth] = _mock_require_auth
     reset_state()
     yield
@@ -256,7 +227,6 @@ def test_me_heartbeat_returns_same_sid_for_same_tuple():
 
 
 def test_me_heartbeat_distinct_sid_for_distinct_parent_pid():
-    """Multi-bclaude in same cwd: different terminals → different parent_pids."""
     _projects["proj-a"] = {
         "name": "P", "owner": "user-alice", "members": [],
     }
@@ -271,7 +241,6 @@ def test_me_heartbeat_distinct_sid_for_distinct_parent_pid():
 
 
 def test_me_heartbeat_distinct_sid_for_distinct_machine():
-    """Cross-machine: different machine_ids → different sids."""
     _projects["proj-a"] = {
         "name": "P", "owner": "user-alice", "members": [],
     }
@@ -284,7 +253,6 @@ def test_me_heartbeat_distinct_sid_for_distinct_machine():
 
 
 def test_me_heartbeat_rejects_non_member():
-    """Membership boundary: non-member cannot materialise sessions."""
     _projects["proj-secret"] = {
         "name": "Secret", "owner": "user-bob",
         "members": [{"user_id": "user-carol", "role": "editor"}],
@@ -298,16 +266,8 @@ def test_me_heartbeat_rejects_non_member():
 
 
 def test_me_heartbeat_rejects_ownerless_project():
-    """ms-158 / e-5773: an ownerless project must NOT fall open here.
-
-    Before the fix the inline check read ``if owner and ...`` — a project with
-    no owner short-circuited past the membership guard, so any signed-in user
-    (here user-alice, who is not a member) could mint session records into it.
-    This is the same fail-open relic e-5757 closed in ``_get_role``; deny by
-    default: a non-member of an ownerless project is rejected.
-    """
     _projects["proj-orphan"] = {
-        "name": "Orphan", "members": [],  # no "owner" field at all
+        "name": "Orphan", "members": [],
     }
     r = client.post("/api/me/heartbeat", json={
         "project_id": "proj-orphan",
@@ -316,8 +276,6 @@ def test_me_heartbeat_rejects_ownerless_project():
     })
     assert r.status_code == 403
 
-    # A member of an ownerless project is still allowed (parity with _get_role:
-    # the members loop wins before the ownerless branch).
     _projects["proj-orphan-mem"] = {
         "name": "Orphan2",
         "members": [{"user_id": "user-alice", "role": "editor"}],

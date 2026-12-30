@@ -1,10 +1,3 @@
-"""ms-159 / e-6246 — the attention filter/sort (lib/attention).
-
-Pins AC4's contract: `beacon attention` keeps only awaiting_human / blocked /
-terminated:failed, folds running / idle / unknown / clean-terminated, and orders
-the survivors by state_since oldest-first (longest wait at the top).
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -15,8 +8,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import attention  # noqa: E402
-import bus_liveness  # noqa: E402
+import attention
+import bus_liveness
 
 
 def _iso(dt):
@@ -80,7 +73,6 @@ class TestFilterAttention:
                  _iso(now - datetime.timedelta(minutes=30))),
         ]
         out = attention.filter_attention(rows)
-        # Longest wait first.
         assert [r["session_id"] for r in out] == ["oldest", "middle", "recent"]
 
     def test_rows_without_state_since_sort_last(self):
@@ -98,7 +90,6 @@ class TestFilterAttention:
         assert attention.filter_attention(None) == []
 
     def test_stable_order_on_equal_state_since(self):
-        # Ties broken by session_id for a deterministic total order.
         same = _iso(_now() - datetime.timedelta(minutes=10))
         rows = [
             _row("zeta", bus_liveness.STATE_AWAITING_HUMAN, same),
@@ -122,8 +113,6 @@ class TestFormatWait:
 
 
 class TestCmdAttention:
-    """The CLI shell (lib/cmd_attention): fetch → filter → render."""
-
     @pytest.fixture
     def wired(self, monkeypatch):
         import cmd_attention
@@ -151,25 +140,19 @@ class TestCmdAttention:
 
         monkeypatch.setattr(cmd_attention, "_get_api_client", lambda: (FakeClient(), {}))
         monkeypatch.setattr(cmd_attention, "_resolve_bus_project_id", lambda cfg: "proj")
-        # Empty identity ⇒ scope=self matches all rows (these tests pin the
-        # 要対応 filter, not the scope filter; don't let real local creds hide rows).
         monkeypatch.setattr(cmd_attention, "_read_credentials_for_identity",
                             lambda: ("", ""))
         return cmd_attention
 
     def test_human_output_filters_and_sorts(self, wired, capsys, monkeypatch):
-        # C+A "who is waiting on me" is now the --attention-only view (ms-159
-        # e-6293 demoted 要対応 from the default to a filter over the roster).
         monkeypatch.setenv("BEACON_ATTENTION_ALL_PROJECTS", "1")
         monkeypatch.setenv("BEACON_ATTENTION_ATTENTION_ONLY", "1")
         monkeypatch.setenv("BEACON_JSON", "")
         wired.cmd_attention()
         out = capsys.readouterr().out
         assert "2 件" in out
-        # awaiting_human kept; running/idle/unknown folded.
         assert "sv-old" in out and "sv-new" in out
         assert "sv-run" not in out and "sv-idle" not in out and "sv-unknown" not in out
-        # oldest-first ordering.
         assert out.index("sv-old") < out.index("sv-new")
 
     def test_json_output_is_filtered_rows(self, wired, capsys, monkeypatch):

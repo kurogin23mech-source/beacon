@@ -1,19 +1,3 @@
-"""Tests for the per-session occupation model (ms-81 e-1918).
-
-Pins the SPEC AC #4 / #12 / #15 / #16 contracts at the core layer:
-
-- Claiming an unoccupied MS returns ``previous_claim is None`` and stores
-  the new claim on ``ms["occupation"]``.
-- Re-claiming an MS that's already held by a different session returns
-  the previous claim (= caller's responsibility to warn — block is
-  explicitly rejected per SPEC §3-3).
-- Releasing a claim removes ``ms["occupation"]`` without touching
-  ``status`` (= the "active のまま専有解除" principle).
-- ``milestone_record_occupation_event`` appends to a project-level
-  ``worktree_sessions`` log shaped for the e-1921 audit tab; the event
-  type vocabulary is locked down so future readers don't drift.
-"""
-
 import os
 import sys
 
@@ -55,8 +39,6 @@ class TestOccupationClaim:
         _ms, prev = core.milestone_claim_occupation(
             data, "ms-1", session_id="sv-b", machine="win"
         )
-        # Caller (= CLI) is expected to warn here and let user decide,
-        # rather than block. Returning the previous claim is the signal.
         assert prev is not None
         assert prev["session_id"] == "sv-a"
 
@@ -80,8 +62,6 @@ class TestOccupationRelease:
         assert "occupation" not in ms
 
     def test_release_does_not_touch_status(self):
-        # The core SPEC principle: occupation release leaves the MS phase
-        # alone. An active MS stays active so the next session can grab it.
         data = _project()
         core.milestone_claim_occupation(data, "ms-1", session_id="sv-a")
         ms, _ = core.milestone_release_occupation(data, "ms-1")
@@ -128,8 +108,6 @@ class TestWorktreeSessionsLog:
             )
 
     def test_takeover_event(self):
-        # Per SPEC §3 a re-claim against a stale session is recorded as a
-        # takeover event for the audit log.
         data = _project()
         core.milestone_record_occupation_event(
             data, ms_id="ms-1", event_type="takeover",
