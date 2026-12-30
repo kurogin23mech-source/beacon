@@ -498,7 +498,7 @@ def assemble_review_context(review_type, *, origin_id, origin_content,
                             diff_text, mode, target_ref, gaps=None,
                             known_judge_types=None, external_references=None,
                             implementer_model="", artifact=None,
-                            origin_provenance=None, head_sha=""):
+                            origin_provenance=None, head_sha="", followup=None):
     """Assemble the review-kernel bundle handed to an independent judge subagent.
 
     This is the *structural* enforcement of reviewer independence (ms-119
@@ -582,6 +582,7 @@ def assemble_review_context(review_type, *, origin_id, origin_content,
         "external_references": list(external_references or []),
         "implementer_model": implementer_model or "",
         "gaps": list(gaps or []),
+        **({"followup": followup} if followup else {}),
     }
 
 

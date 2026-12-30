@@ -1955,6 +1955,44 @@ def _pr_diff_collection(pr: str, pr_repo: str, gaps: list) -> tuple:
     return argv, target_ref, resolved, head_sha
 
 
+def _narrow_to_followup(review_type: str, *, pr: str, pr_repo: str, head_sha: str,
+                        full_diff: str, gaps: list) -> tuple:
+    import review_followup
+    if os.environ.get("BEACON_REVIEW_FULL", "") == "1":
+        return full_diff, None
+
+    def whole(reason):
+        gaps.append(f"2 回目以降のレビューですが、PR 全体の差分を渡します: {reason}。")
+        return full_diff, None
+
+    try:
+        previous = review_followup.fetch_latest_review(
+            review_type=review_type, pr=pr, pr_repo=pr_repo)
+    except Exception as exc:
+        gaps.append(f"前回のレビューの記録を読めないので、PR 全体の差分を渡します ({exc})。")
+        return full_diff, None
+    if not previous:
+        return full_diff, None
+    if not head_sha:
+        return whole("いまの版が分かりません")
+    if previous["previous_sha"] == head_sha:
+        return whole("前回と同じ版です")
+    try:
+        base_sha, _head = gh_port.pr_base_head(pr, pr_repo)
+        argv, reason = review_followup.followup_diff_argv(
+            previous_sha=previous["previous_sha"], head_sha=head_sha, base_sha=base_sha)
+    except Exception as exc:
+        return whole(f"前回の版との差分を取れません ({exc})")
+    if not argv:
+        return whole(reason)
+    if not previous["findings_known"]:
+        gaps.append("前回の指摘の中身が記録に無いので、直ったかを確かめられません。差分だけを見てください。")
+    diff_text = _collect_change_diff(argv, f"前回の版 {previous['previous_sha'][:12]} からの差分", gaps)
+    return diff_text, {"previous_sha": previous["previous_sha"],
+                       "previous_findings": previous["previous_findings"],
+                       "contract": review_followup.FOLLOWUP_CONTRACT}
+
+
 def _git_ok(argv: list) -> tuple:
     """git を best-effort で叩き ``(成功か, stdout)`` を返す (失敗は静かに潰す)。"""
     try:
@@ -2466,6 +2504,11 @@ def cmd_review_context():
     target_id = os.environ.get("BEACON_TARGET_ID", "").strip()
     mode = os.environ.get("BEACON_MODE", "diff").strip() or "diff"
 
+    if os.environ.get("BEACON_REVIEW_FULL", "") == "1" and not pr:
+        print("Error: --full は --pr と一緒に使ってください (2 回目以降のレビューで、"
+              "前回からの差分でなく PR 全体を見る指定です)。", file=sys.stderr)
+        sys.exit(1)
+
     gaps = []
 
     # ms-119 / e-4005: 目的達成 evidence generation. Unlike ax / philosophy
@@ -2569,6 +2612,7 @@ def cmd_review_context():
     # --- artifact collection: mechanical, no interpretation ---
     diff_text = ""
     artifact = None
+    followup = None
     if mode == "full-surface":
         # ms-119 / e-3987: probe the command surface (help / representative error
         # / exit code) instead of a diff, so the AX judge audits the whole
@@ -2596,6 +2640,9 @@ def cmd_review_context():
                 pr, pr_repo, gaps)
             diff_text = _collect_change_diff(argv, target_ref, gaps,
                                              empty_is_error=True)
+            diff_text, followup = _narrow_to_followup(
+                review_type, pr=pr, pr_repo=pr_repo, head_sha=_head_sha,
+                full_diff=diff_text, gaps=gaps)
         elif diff_ref:
             target_ref = diff_ref
             # ms-119 / e-4096: -U25 widens the diff context so surrounding code
@@ -2663,6 +2710,7 @@ def cmd_review_context():
         artifact=artifact,
         external_references=external_references,
         origin_provenance=origin_provenance,
+        followup=followup,
     )
     # **発行した差分を刻む** (ms-119、独立 AX レビュー 6 周目 silent)。
     # ここで刻んだ sha が `review done` の既定の供給源になる。刻まないと done は
@@ -3032,15 +3080,19 @@ def cmd_review_batch_context():
         type_gaps = list(shared_gaps)
         origin_id, origin_content, origin_provenance = _origin_for_batch_descriptor(
             registry.get(rtype, {}), type_gaps)
+        type_diff, followup = _narrow_to_followup(
+            rtype, pr=pr, pr_repo=_repo, head_sha=_head_sha,
+            full_diff=diff_text, gaps=type_gaps)
         bundle = review_spine.assemble_review_context(
             rtype, origin_id=origin_id, origin_content=origin_content,
-            diff_text=diff_text, mode="diff", target_ref=target_ref,
+            diff_text=type_diff, mode="diff", target_ref=target_ref,
             head_sha=_head_sha,
             gaps=type_gaps,
             known_judge_types=set(review_spine.judge_run_review_types().keys()),
             implementer_model=implementer_model,
             external_references=external_references,
-            origin_provenance=origin_provenance)
+            origin_provenance=origin_provenance,
+            followup=followup)
         # 束でも 1 種別ずつ刻む (ms-119)。同じ差分を 2 種別へ渡すので同じ sha が
         # 2 つの住所に入るが、あとで片方だけ再発行されたときに、もう片方が
         # 新しい sha を拾わないために種別ごとに分ける。
@@ -4730,6 +4782,7 @@ def _record_review_adjudication_decision(review_type: str, pr_number: str,
     from commands_shared import (best_effort_decision_write, _is_cloud_mode,
                                  _get_api_client, ADJUDICATION_DISPOSITIONS,
                                  decided_by_for_review)
+    from review_followup import finding_evidence
     with best_effort_decision_write(
             f"review-adjudication for PR #{pr_number} ({review_type})",
             recovery_hint="re-run `beacon review done` with the same flags — the gate "
@@ -4811,7 +4864,8 @@ def _record_review_adjudication_decision(review_type: str, pr_number: str,
             # 置き場の役割分担: 台帳 = いまの状態 / decision arm = 経緯。
             "evidence": ([f"review:{review_type}", f"{ref_kind}:{pr_number}"]
                          + ([f"repo:{pr_repo}"] if pr_repo else [])
-                         + ([f"sha:{reviewed_sha}"] if reviewed_sha else [])),
+                         + ([f"sha:{reviewed_sha}"] if reviewed_sha else [])
+                         + finding_evidence(adjudications, no_findings=no_findings)),
         })
 
 
@@ -7996,7 +8050,7 @@ def _help_registry():
         {"command": "beacon target approve <entry-id>", "flags": ["--rationale <text>", "--reason <text>"], "description": "Approve a pending target transition (= executes the transition; --reason alias of --rationale, e-3906)"},
         {"command": "beacon target reject <entry-id>", "flags": ["--rationale <text>", "--reason <text>"], "description": "Reject a pending target transition (= transition does NOT execute; --reason alias of --rationale, e-3906)"},
         {"command": "beacon target list", "flags": ["--target <id>", "--pending", "--json"], "description": "List target transition-approval requests"},
-        {"command": "beacon review context [--batch] --type <ax|philosophy|attainment|...> (--pr <n> [--repo <owner/name>] | --diff-ref <base...head> | --target <ms-XX|op-X>) [--origin-doc <doc-id>] [--judge-model <m>] [--mode diff|full-surface]", "flags": [], "description": "Emit the review-kernel bundle (原典 + mechanical diff only) for an independent judge subagent (ms-119 e-3947; see /beacon-review-run)。--repo は --pr の番号がどのリポジトリのものかを指す (省略時は cwd のリポジトリ; ms-166 e-6971)。artifact 源は 1 つだけ指す — `--pr` / `--diff-ref` は 1 変更、`--target` は close 節目の target 全体 (whole-target、思想レビュー専用; ms-119 e-4196)。`--batch` は節目の全種別を 1 回で出す (--pr と --repo だけを取る; e-4125)。以前この行は --target / --judge-model / --batch を**受け取るのに出していなかった**ので、裏取りに --help を見た AI が「この旗は無い」と誤解した (ms-119 e-7438 周回の独立 AX レビュー)"},
+        {"command": "beacon review context [--batch] --type <ax|philosophy|attainment|...> (--pr <n> [--repo <owner/name>] | --diff-ref <base...head> | --target <ms-XX|op-X>) [--origin-doc <doc-id>] [--judge-model <m>] [--mode diff|full-surface] [--full]", "flags": [], "description": "--pr で、同じ種別のレビューが前にも記録されていれば、前回の版からの差分と前回の指摘だけを渡す (main を取り込んだ分は除く)。前回の版からたどれないときは理由を gaps に出して全体を渡す。--full はいつも PR 全体を渡す。Emit the review-kernel bundle (原典 + mechanical diff only) for an independent judge subagent (ms-119 e-3947; see /beacon-review-run)。--repo は --pr の番号がどのリポジトリのものかを指す (省略時は cwd のリポジトリ; ms-166 e-6971)。artifact 源は 1 つだけ指す — `--pr` / `--diff-ref` は 1 変更、`--target` は close 節目の target 全体 (whole-target、思想レビュー専用; ms-119 e-4196)。`--batch` は節目の全種別を 1 回で出す (--pr と --repo だけを取る; e-4125)。以前この行は --target / --judge-model / --batch を**受け取るのに出していなかった**ので、裏取りに --help を見た AI が「この旗は無い」と誤解した (ms-119 e-7438 周回の独立 AX レビュー)"},
         # ms-166 e-6918: done / skip を単一ソースに載せる。載っていなかったため
         # `beacon review done --help` が「`beacon review --help` を見よ」と案内し、
         # その `review --help` は context の 1 行しか出さない **閉じたループ** に
