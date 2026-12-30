@@ -116,7 +116,8 @@ def test_an_adjudication_summary_also_opens_the_gate(tmp_path, selector):
     proj = _project(tmp_path, target=target)
 
     r = _run(proj, "done", "--type", "ax", *selector,
-             "--adjudication-summary", "high 1 件を採用")
+             "--adjudication-summary", "high 1 件を採用",
+             "--adjudications", '[{"finding": "空の値で落ちる", "disposition": "accepted"}]')
 
     assert r.returncode == 0, r.stderr
 

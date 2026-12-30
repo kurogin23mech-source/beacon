@@ -1973,10 +1973,6 @@ def _narrow_to_followup(review_type: str, *, pr: str, pr_repo: str, head_sha: st
         return full_diff, None
     if not previous:
         return full_diff, None
-    if not head_sha:
-        return whole("いまの版が分かりません")
-    if previous["previous_sha"] == head_sha:
-        return whole("前回と同じ版です")
     try:
         base_sha, _head = gh_port.pr_base_head(pr, pr_repo)
         argv, reason = review_followup.followup_diff_argv(
@@ -4755,7 +4751,8 @@ def _record_review_adjudication_decision(review_type: str, pr_number: str,
                                          pr_repo: str = "",
                                          ref_kind: str = "pr",
                                          no_findings: bool = False,
-                                         reviewed_sha: str = "") -> None:
+                                         reviewed_sha: str = "",
+                                         carried: list = ()) -> None:
     """ms-166 e-5971 — weld the finding-level review adjudication onto the decision
     arm at the SAME choke point that clears the review gate (``beacon review done``),
     so recording a review structurally captures WHAT was decided about its findings —
@@ -4865,7 +4862,8 @@ def _record_review_adjudication_decision(review_type: str, pr_number: str,
             "evidence": ([f"review:{review_type}", f"{ref_kind}:{pr_number}"]
                          + ([f"repo:{pr_repo}"] if pr_repo else [])
                          + ([f"sha:{reviewed_sha}"] if reviewed_sha else [])
-                         + finding_evidence(adjudications, no_findings=no_findings)),
+                         + (list(carried)
+                            or finding_evidence(adjudications, no_findings=no_findings))),
         })
 
 
@@ -5071,6 +5069,7 @@ def cmd_review_done():
     _adj_summary = os.environ.get("BEACON_REVIEW_ADJUDICATION_SUMMARY", "").strip()
     _adjudications = _adjudications_from_env()
     _no_findings = os.environ.get("BEACON_REVIEW_NO_FINDINGS", "") == "1"
+    _unchanged = os.environ.get("BEACON_REVIEW_UNCHANGED", "") == "1"
     # 引数の両立規則は **1 箇所** (commands_shared.decide_review_done_argument_error)
     # が持つ。5 つの規則とその由来 (どれも「黙って捨てて成功を名乗っていた」実害から
     # 足された) はあちらの docstring に在る。ここに並べていた頃はこの関数が 273 行に
@@ -5085,7 +5084,7 @@ def cmd_review_done():
         pr_repo=pr_repo,
         reviewed_sha=os.environ.get("BEACON_REVIEWED_SHA", "").strip(),
         adj_summary=_adj_summary, adjudications=_adjudications,
-        no_findings=_no_findings,
+        no_findings=_no_findings, unchanged=_unchanged,
         usage_line=_registry_usage_line("review done"))
     if _argerr:
         for _line in _argerr["lines"]:
@@ -5132,6 +5131,20 @@ def cmd_review_done():
     _reviewed_sha = _shares["sha"]
     _sha_source = _shares["source"]
     _sha_error = _shares["sha_error"]
+    _carried = []
+    if _unchanged:
+        import review_followup
+        try:
+            _carried = review_followup.carried_findings(
+                review_type=review_type, pr=pr_number, pr_repo=pr_repo, head_sha=_reviewed_sha,
+                base_sha=gh_port.pr_base_head(pr_number, pr_repo)[0], run_diff=_run_diff_command)
+        except Exception as exc:
+            print(f"Error: --unchanged では記録できません: {exc}。何も記録していません。\n"
+                  f"  `beacon review context --type {review_type} --pr {pr_number}` で bundle を作り、"
+                  f"judge に見せてから記録してください。", file=sys.stderr)
+            sys.exit(1)
+        _adj_summary = "PR に変更が無いので judge を起動せず、前回の指摘と採否を引き継いだ"
+        print(f"前回の指摘 {sum(e.startswith('finding:') for e in _carried)} 件を引き継ぎます (judge は起動していません)。")
     _owed_before = _pr_open_review_nudge_pending_types(pr_number, pr_repo)
     # 「既に台帳に在るか」も **この実行が書く前に** 見る。後で見ると、この実行自身の
     # 記録で必ず真になり、下の「義務が無かったので非 0 で終える」分岐が死ぬ
@@ -5149,7 +5162,7 @@ def cmd_review_done():
     # decision arm に 1 行載せる (= 省略で記録が消える形を無くした)。
     _record_review_adjudication_decision(
         review_type, pr_number, _adj_summary, _adjudications, pr_repo,
-        no_findings=_no_findings, reviewed_sha=_reviewed_sha)
+        no_findings=_no_findings, reviewed_sha=_reviewed_sha, carried=_carried)
     # ms-166 e-6899: 実施した事実を作業フォルダ横断の台帳に足す。これを足すのは
     # トリガーファイルを消した **後** で、かつ remaining を数える **前**。
     # fork で打ったときに親からも実施済みとして見えるようにするのが目的。
@@ -8056,7 +8069,7 @@ def _help_registry():
         # その `review --help` は context の 1 行しか出さない **閉じたループ** に
         # なっていた (案内に従うと情報が無い場所に着く)。
         {"command": "beacon review status --pr <n> [--repo <owner/name>] [--json]", "flags": [], "description": "独立レビューの関門がいま何を要求しているかを **副作用なしで** 読む (ms-119 e-6859)。必須種別・いまの差分 (head) に対して実施済みの種別・まだ要る種別・差し引いた根拠 (旧形式の記録 / 理由付き免除) を出す。まだ **止めている** 種別が在れば exit 2 (`owed` は生の内訳で、merge/close 済みの PR では非空でも何も止めないので、読むのは `blocking` か終了コード)。`beacon trigger check` は促し (トリガーファイルの有無) の面で関門ではないため、関門の状態を確かめるにはこちらを使う"},
-        {"command": "beacon review done --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) (--adjudication-summary <text> | --adjudications <json> | --no-findings) [--reviewed-sha <sha>]", "flags": [], "description": "レビュー実施を記録する (ms-119 e-4060)。--pr 側は approve/merge の関門を解消する。" + TARGET_REVIEW_RECORD_EFFECT + " (ms-119 e-7439)。記録は **どの差分に対する実施か** を持つ — 既定は gh に聞いた「いまの PR head」で、`--reviewed-sha` で明示できる。実施後にコミットを積むとその種別は再度「要る」側に戻る (ms-119 e-6859: 以前は PR 単位だったので、judge が見ていない差分に対して関門が緑になった)。対象は --pr か --target のどちらか一方 — PR を作らない作業にも打てる (ms-166 e-6918)。採否の記録は **必須** — findings があれば --adjudication-summary / --adjudications で decision arm に構造記録し、0 件だったなら --no-findings と明示する。どちらも無いと関門は開かない (ms-166 e-6997: 採否を省けば黙って開く形だったため、「0 件だった」と「書き忘れた」が記録で区別できなかった)"},
+        {"command": "beacon review done --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) (--adjudication-summary <text> | --adjudications <json> | --no-findings | --unchanged) [--reviewed-sha <sha>]", "flags": [], "description": "レビュー実施を記録する (ms-119 e-4060)。--pr で指摘があったときは --adjudications が要る (各要素に finding と disposition)。次の回の judge に前回の指摘として渡る。--unchanged は、前回から PR の変更が無いとき (main を取り込んだだけなど) に、judge を起動せず前回の指摘を引き継ぐ。変更があれば断る。--pr 側は approve/merge の関門を解消する。" + TARGET_REVIEW_RECORD_EFFECT + " (ms-119 e-7439)。記録は **どの差分に対する実施か** を持つ — 既定は gh に聞いた「いまの PR head」で、`--reviewed-sha` で明示できる。実施後にコミットを積むとその種別は再度「要る」側に戻る (ms-119 e-6859: 以前は PR 単位だったので、judge が見ていない差分に対して関門が緑になった)。対象は --pr か --target のどちらか一方 — PR を作らない作業にも打てる (ms-166 e-6918)。採否の記録は **必須** — findings があれば --adjudication-summary / --adjudications で decision arm に構造記録し、0 件だったなら --no-findings と明示する。どちらも無いと関門は開かない (ms-166 e-6997: 採否を省けば黙って開く形だったため、「0 件だった」と「書き忘れた」が記録で区別できなかった)"},
         {"command": "beacon review skip --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) --reason <text>", "flags": ["--json"], "description": "人間が意図的にレビューを省く一級経路。--reason 必須で監査ログ (.beacon/review-skips.jsonl) に理由を残す (ms-119 e-4124)"},
         {"command": "beacon task add <desc>", "flags": ["-m <ms-id>"], "description": "Add a task to a milestone"},
         {"command": "beacon task done <entry-id>", "flags": ["--reason <text>", "--acknowledge", "--ac-verdict <n:verdict[:根拠]>", "--ac-waive <text>", "-p <progress>", "--outcome <text>"], "description": "Mark task as done. 終端遷移なので監査エントリ (--reason か --acknowledge) が要る (ms-166 e-6893)。受入条件が在るなら節ごとの判定 (--ac-verdict を節の数だけ、または --ac-waive) も要る (ms-166 e-6898)。--outcome は「何が得られたか」"},

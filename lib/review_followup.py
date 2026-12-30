@@ -57,6 +57,37 @@ def fetch_latest_review(*, review_type: str, pr: str, pr_repo: str) -> Optional[
     return latest_review(result.get("decisions") or [], review_type=review_type, pr=pr, pr_repo=pr_repo)
 
 
+def carried_findings(*, review_type: str, pr: str, pr_repo: str, head_sha: str, base_sha: str,
+                     run_diff) -> list:
+    previous = fetch_latest_review(review_type=review_type, pr=pr, pr_repo=pr_repo)
+    if not previous:
+        raise ValueError("この PR の、この種別の前回のレビューの記録がありません")
+    argv, reason = followup_diff_argv(
+        previous_sha=previous["previous_sha"], head_sha=head_sha, base_sha=base_sha)
+    if not argv:
+        raise ValueError(reason)
+    diff, _dropped, error = run_diff(argv, tolerate_failure=True)
+    if error:
+        raise ValueError(f"前回の版との差分を取れません ({error})")
+    if diff.strip():
+        raise ValueError("前回レビューした版から、PR に変更があります")
+    return finding_evidence(previous["previous_findings"],
+                            no_findings=previous["findings_known"] and not previous["previous_findings"])
+
+
+def adjudication_error(adjudications: list) -> str:
+    from commands_shared import ADJUDICATION_DISPOSITIONS
+    if not adjudications:
+        return "指摘の中身がありません"
+    for number, item in enumerate(adjudications, 1):
+        if not isinstance(item, dict) or not str(item.get("finding") or "").strip():
+            return f"{number} 件目に finding (どこで何が起きるか) がありません"
+        if item.get("disposition") not in ADJUDICATION_DISPOSITIONS:
+            return (f"{number} 件目の disposition が {item.get('disposition')!r} です "
+                    f"({' / '.join(ADJUDICATION_DISPOSITIONS)} のどれかにしてください)")
+    return ""
+
+
 def _git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60)
 
@@ -66,6 +97,10 @@ def _has_commit(sha: str) -> bool:
 
 
 def followup_diff_argv(*, previous_sha: str, head_sha: str, base_sha: str) -> tuple:
+    if not head_sha:
+        return None, "いまの版が分かりません"
+    if previous_sha == head_sha:
+        return None, "前回と同じ版です"
     missing = [s for s in (previous_sha, head_sha, base_sha) if not _has_commit(s)]
     if missing:
         _git("fetch", "--quiet", "--no-tags", "origin", *missing)

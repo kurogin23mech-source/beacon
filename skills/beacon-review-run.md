@@ -178,8 +178,8 @@ target-close のペア (思想 + 目的達成) は judge-run と人間ゲート�
 差分に無い問題は拾えない。PR 全体を見直したいと人が言ったときだけ `--full` を付ける。
 
 - `artifact.content` が空なら、前回から PR の変更は無い (main を取り込んだだけなど)。
-  その種別は judge を起動せず、Step P で `--no-findings` を付けて記録する。
-  `followup.previous_findings` に直していない accepted があれば、記録する前にユーザーに伝える
+  その種別は judge を起動せず、`beacon review done --type <種別> --pr <n> --unchanged` で
+  記録する (`--no-findings` は使わない)。前回の指摘は次の回に引き継がれる
 - 前回の版からたどれないときは `followup` が無く、`gaps` に理由が出て、全体の差分が入る
 
 ### Step 3: 判定サブエージェントを起動する (独立性の構造保証)
@@ -416,12 +416,11 @@ beacon review done --type <ax|maintainability> --pr <n> \
   --adjudications '[{"finding":"<judge の言葉で: どこで何が起きるか>","disposition":"accepted|declined|deferred","rationale":"<なぜ>"}]'
 ```
 
-**findings が 1 件でもあれば `--adjudications` を付ける。** `finding` の文は、次の回の judge に
-「前回の指摘」として渡る。総括だけだと、直ったかを次の judge が確かめられない。`rationale` は
-judge に渡らない。
+**findings が 1 件でもあれば `--adjudications` が要る** (総括だけだとコマンドが断る)。`finding` の
+文は、次の回の judge に「前回の指摘」として渡る。`rationale` は渡らない。
 
-**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudication-summary` /
-`--adjudications`) か、**findings が 0 件だったことの明示** (`--no-findings`) が
+**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudications`、target のレビューなら
+`--adjudication-summary` でもよい) か、**findings が 0 件だったことの明示** (`--no-findings`) が
 無いと、`beacon review done` は関門を開けずに非 0 で終わる。
 
 ```bash

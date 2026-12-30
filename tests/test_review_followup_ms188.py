@@ -170,6 +170,85 @@ def test_an_untraceable_version_falls_back_to_the_whole_pr_and_says_why(cli, cap
     assert any("PR 全体の差分を渡します" in g for g in bundle["gaps"])
 
 
+def test_the_same_version_gets_the_whole_pr(cli, capsys):
+    cli.records[0]["evidence"][3] = "sha:" + cli.head
+    bundle = _batch(capsys)["ax"]
+    assert "WHOLE PR" in bundle["artifact"]["content"] and "followup" not in bundle
+    assert any("前回と同じ版" in g for g in bundle["gaps"])
+
+
+def test_an_unknown_head_gets_the_whole_pr(cli, capsys, monkeypatch):
+    monkeypatch.setattr(commands, "resolve_pr_head", lambda pr, repo: ("", "", "no head"))
+    bundle = _batch(capsys)["ax"]
+    assert "WHOLE PR" in bundle["artifact"]["content"] and "followup" not in bundle
+
+
+def test_the_judge_is_told_when_previous_findings_are_missing(cli, capsys):
+    del cli.records[0]["evidence"][4:]
+    bundle = _batch(capsys)["ax"]
+    assert bundle["followup"]["previous_findings"] == []
+    assert any("前回の指摘の中身が記録に無い" in g for g in bundle["gaps"])
+
+
+@pytest.fixture
+def done(cli, monkeypatch, tmp_path_factory):
+    ledger = tmp_path_factory.mktemp("ledger")
+    monkeypatch.setattr(commands_shared, "_review_done_dir", lambda: (str(ledger), True))
+    monkeypatch.setattr(commands, "_ci_flip_review_gate_success", lambda *a, **k: None)
+    client = types.SimpleNamespace(
+        list_decisions=lambda *a, **k: {"decisions": cli.records},
+        record_decision=lambda _pid, body: cli.records.append({**body, "created_at": str(len(cli.records) + 1)}))
+    monkeypatch.setattr(commands_shared, "_get_api_client", lambda: (client, {"project_id": "p"}))
+    monkeypatch.setenv("BEACON_REVIEW_TYPE", "ax")
+    monkeypatch.setenv("BEACON_PR_NUMBER", "42")
+    for name in ("BEACON_REVIEW_NO_FINDINGS", "BEACON_REVIEW_UNCHANGED", "BEACON_REVIEW_ADJUDICATIONS",
+                 "BEACON_REVIEW_ADJUDICATION_SUMMARY"):
+        monkeypatch.delenv(name, raising=False)
+
+    def run(**env):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("BEACON_REVIEWED_SHA", _git(cli.repo.path, "rev-parse", "HEAD"))
+        try:
+            commands.cmd_review_done()
+        except SystemExit as exc:
+            return exc.code
+        return 0
+    return types.SimpleNamespace(run=run, cli=cli, ledger=ledger)
+
+
+def test_unchanged_carries_the_open_findings_to_the_next_judge(done):
+    path = done.cli.repo.path
+    _git(path, "reset", "-q", "--hard", done.cli.repo.reviewed)
+    _git(path, "switch", "-q", "main")
+    _commit(path, "others.txt", "others\n")
+    _git(path, "switch", "-q", "work")
+    _git(path, "merge", "-q", "--no-edit", "main")
+    done.run(BEACON_REVIEW_UNCHANGED="1")
+    assert len(done.cli.records) == 2
+    latest = rf.latest_review(done.cli.records, review_type="ax", pr="42", pr_repo=REPO)
+    assert latest["previous_sha"] == _git(path, "rev-parse", "HEAD")
+    assert latest["previous_findings"] == [{"finding": "直すべき指摘", "disposition": "accepted"}]
+
+
+def test_unchanged_is_refused_when_the_pr_changed(done, capsys):
+    assert done.run(BEACON_REVIEW_UNCHANGED="1") == 1
+    assert "PR に変更があります" in capsys.readouterr().err
+    assert len(done.cli.records) == 1 and not list(done.ledger.iterdir())
+
+
+@pytest.mark.parametrize("env", [
+    {"BEACON_REVIEW_ADJUDICATION_SUMMARY": "3 件採用"},
+    {"BEACON_REVIEW_ADJUDICATIONS": '[{"id": "AX-1", "disposition": "accepted"}]'},
+    {"BEACON_REVIEW_ADJUDICATIONS": '[{"finding": "落ちる", "disposition": "fixed"}]'},
+    {"BEACON_REVIEW_UNCHANGED": "1", "BEACON_REVIEW_NO_FINDINGS": "1"},
+])
+def test_records_that_would_lose_the_findings_are_refused(done, env, capsys):
+    assert done.run(**env) == 1
+    assert "Error" in capsys.readouterr().err
+    assert len(done.cli.records) == 1 and not list(done.ledger.iterdir())
+
+
 def test_unreadable_records_fall_back_to_the_whole_pr_and_say_why(cli, capsys, monkeypatch):
     def boom():
         raise RuntimeError("offline")
