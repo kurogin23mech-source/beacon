@@ -365,6 +365,8 @@ from commands_shared import (
     post_review_gate_mark,
     review_gate_ci_description,
     HUMAN_WAIVER_SIGNALS,
+    LOCAL_GATE_WAIVER_SIGNALS,
+    waivers_without_a_human,
     _review_skip_gate_record,
     review_gate_mark_refusal,
     format_review_sha_unpinned_warning,
@@ -2889,7 +2891,8 @@ def cmd_review_skip():
               "そのものです。", file=sys.stderr)
         sys.exit(1)
 
-    if _review_skip_gate_record()["signal"] == "ai-session-unguarded":
+    gate = _review_skip_gate_record()
+    if gate["signal"] not in LOCAL_GATE_WAIVER_SIGNALS:
         print(
             "Error: レビューの免除 (review skip) は人間の判断です。人間と申告して"
             "いないセッションからは打てません (ms-119 e-7472)。\n"
@@ -2923,13 +2926,19 @@ def cmd_review_skip():
         _skip_repo = pr_repo or _resolve_review_pr_repo("", [])
         _ob = pr_review_obligations(pr_number, _skip_repo)
         _skip_sha = _ob.get("head_sha") or ""
-        owed = _nudge_present or (
-            bool(_ob.get("resolved")) and _ob.get("pr_state") == "OPEN"
-            and review_type in review_blocking_types(_ob))
+        if not _ob.get("resolved"):
+            print(f"Error: PR #{pr_number} のいまの版を確かめられないので、免除を記録していません "
+                  f"({_ob.get('head_error') or '版が空です'})。\n"
+                  "  免除は、そのときの版にだけ効きます。PR 番号と --repo、GitHub の認証を"
+                  "確かめて打ち直してください。", file=sys.stderr)
+            sys.exit(1)
+        _confirms_earlier_waiver = (gate["signal"] in HUMAN_WAIVER_SIGNALS
+                                    and review_type in waivers_without_a_human(_ob))
+        owed = _nudge_present or (_ob.get("pr_state") == "OPEN" and (
+            review_type in review_blocking_types(_ob) or _confirms_earlier_waiver))
     else:
         owed = _target_review_due_has_binding(target_id, review_type)
 
-    gate = _review_skip_gate_record()
     ref_kind = "pr" if pr_number else "target"
     ref = pr_number or target_id
     record = review_spine.build_review_skip_record(
@@ -2956,22 +2965,16 @@ def cmd_review_skip():
     if pr_number:
         _push_refusal = ""
         if gate["signal"] not in HUMAN_WAIVER_SIGNALS:
-            if gate["signal"] == "human-session-unverified":
-                _missing = []
-                if not gate.get("stdin_tty"):
-                    _missing.append("端末からの操作ではない")
-                if gate.get("ai_runtime_marker"):
-                    _missing.append("AI 実行環境の目印がある")
-                _push_refusal = (
-                    "  (ゲートの印は押していません: 人間と申告されていますが裏付けが"
-                    f"ありません ({' / '.join(_missing) or '材料不足'}、signal="
-                    "human-session-unverified)。人間が端末から直接打ち直すか、"
-                    "BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を明示してください)")
-            else:
-                _push_refusal = (
-                    "  (ゲートの印は押していません: 人間の判断だと裏付けられていない"
-                    f"免除だからです (signal={gate['signal']})。免除で GitHub の"
-                    "必須チェックを通すのは人間の判断に限ります)")
+            _missing = []
+            if not gate.get("stdin_tty"):
+                _missing.append("端末からの操作ではない")
+            if gate.get("ai_runtime_marker"):
+                _missing.append("AI 実行環境の目印がある")
+            _push_refusal = (
+                "  (ゲートの印は押していません: 人間と申告されていますが裏付けが"
+                f"ありません ({' / '.join(_missing) or '材料不足'}、signal="
+                f"{gate['signal']})。人間が端末から直接打ち直すか、"
+                "BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を明示してください)")
         elif not owed:
             _push_refusal = (
                 "  (ゲートの印は押していません: 一致する review-due が無く、"

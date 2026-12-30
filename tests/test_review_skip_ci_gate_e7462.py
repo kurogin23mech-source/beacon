@@ -211,3 +211,36 @@ def test_the_manual_push_hint_carries_the_waiver_description(world, monkeypatch)
     _code, _out, err = _skip()
     hint = [ln for ln in err.splitlines() if "手で押す" in ln]
     assert hint and "--desc" in hint[0] and "免除" in hint[0], err
+
+
+def test_a_confirmed_retry_replaces_an_unverified_waiver(world, monkeypatch):
+    monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "1")
+    monkeypatch.setattr(cs, "_stdin_is_a_terminal", lambda: False)
+    _skip()
+    assert not _gate_pushes(world), world
+    monkeypatch.setenv("BEACON_REVIEW_SKIP_USER_OVERRIDE", "1")
+    code, _out, err = _skip()
+    assert code == 0, err
+    assert _gate_pushes(world), world
+    assert _skip()[0] == 3
+
+
+def test_a_waiver_without_a_known_head_is_refused_and_leaves_the_nudge(
+        world, monkeypatch, tmp_path):
+    for mod in (cs, commands):
+        monkeypatch.setattr(mod, "resolve_pr_head",
+                            lambda pr, repo="": ("", "", "gh の認証が切れています"))
+    code, out, err = _skip()
+    assert code == 1 and "gh の認証が切れています" in err, (out, err)
+    assert not (tmp_path / "skips.jsonl").exists()
+    assert any((tmp_path / "triggers").iterdir())
+
+
+def test_a_signal_nobody_listed_is_refused_and_not_counted(world, monkeypatch, tmp_path):
+    ci = {"signal": "ci-session", "session_kind": "ci"}
+    monkeypatch.setattr(commands, "_review_skip_gate_record", lambda: ci)
+    code, _out, _err = _skip()
+    assert code == 2
+    (tmp_path / "skips.jsonl").write_text(json.dumps(
+        {"ref": "3", "review_type": "ax", "skipped_at_sha": SHA, "gate": ci}) + "\n")
+    assert cs.read_pr_review_skips("3", "o/r") == []

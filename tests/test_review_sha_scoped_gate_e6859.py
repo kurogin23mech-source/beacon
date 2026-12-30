@@ -67,9 +67,11 @@ def test_an_unknown_head_credits_nothing_pinned():
 
 
 def test_a_reason_bearing_skip_is_credited_only_for_the_head_it_was_made_on():
-    same = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=HEAD)
+    same = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD,
+                             "signal": "human-session"}], head=HEAD)
     assert same["owed"] == ["maintainability"]
-    assert same["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+    assert same["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD,
+                                "signal": "human-session"}]
     assert same["stale_skipped"] == []
 
     moved = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
@@ -154,7 +156,8 @@ def test_a_corrupt_skip_line_does_not_erase_the_rest(tmp_path, monkeypatch):
               encoding="utf-8") as f:
         f.write("{ not json\n")
         f.write(json.dumps({"review_type": "ax", "ref_kind": "pr", "ref": "42",
-                            "repo": "o/r"}, ensure_ascii=False) + "\n")
+                            "repo": "o/r", "gate": {"signal": "human-session"}},
+                           ensure_ascii=False) + "\n")
     assert [g["review_type"] for g in cs.read_pr_review_skips("42", "o/r")] == ["ax"]
 
 
@@ -679,7 +682,7 @@ def test_the_reader_drops_skips_that_must_not_count_as_waivers(tmp_path, monkeyp
     ]
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     got = sorted(x["review_type"] for x in cs.read_pr_review_skips("5", "o/r"))
-    assert got == ["attainment", "philosophy"], got
+    assert got == ["attainment"], got
 
 
 def test_the_block_error_explains_why_a_waived_type_is_owed_again():

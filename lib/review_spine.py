@@ -430,14 +430,16 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
         if isinstance(s, dict):
             rtype = str(s.get("review_type") or "").strip()
             at = str(s.get("skipped_at_sha") or "").strip()
+            signal = str(s.get("signal") or "")
         else:
-            rtype, at = str(s or "").strip(), ""
+            rtype, at, signal = str(s or "").strip(), "", ""
         if not rtype or rtype not in req or rtype in _already:
             continue
         if any(x["review"] == rtype for x in skipped_out):
             continue
         if head_known and at and at == head:
-            skipped_out.append({"review": rtype, "skipped_at_sha": at})
+            skipped_out.append({"review": rtype, "skipped_at_sha": at,
+                                "signal": signal})
             stale_skip_by_type.pop(rtype, None)
         else:
             stale_skip_by_type.setdefault(rtype, at)

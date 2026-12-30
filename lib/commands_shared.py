@@ -2247,6 +2247,10 @@ def _review_skips_log_path() -> str:
     return os.path.join(os.path.dirname(get_project_file()), "review-skips.jsonl")
 
 
+HUMAN_WAIVER_SIGNALS = ("human-session", "user-override")
+LOCAL_GATE_WAIVER_SIGNALS = HUMAN_WAIVER_SIGNALS + ("human-session-unverified",)
+
+
 def read_pr_review_skips(pr_number: str, pr_repo: str = "") -> list:
     pr_number = str(pr_number or "").strip()
     if not pr_number:
@@ -2278,12 +2282,12 @@ def read_pr_review_skips(pr_number: str, pr_repo: str = "") -> list:
                 if rec.get("waived_obligation") is False:
                     continue
                 _gate = rec.get("gate") if isinstance(rec.get("gate"), dict) else {}
-                if str(_gate.get("signal") or "") == "ai-session-unguarded":
+                if str(_gate.get("signal") or "") not in LOCAL_GATE_WAIVER_SIGNALS:
                     continue
                 latest[rtype] = {
                     "review_type": rtype,
                     "skipped_at_sha": str(rec.get("skipped_at_sha") or "").strip(),
-                    "signal": str((rec.get("gate") or {}).get("signal") or ""),
+                    "signal": str(_gate["signal"]),
                     "reason": str(rec.get("reason") or ""),
                     "actor": str(rec.get("actor") or ""),
                     "at": str(rec.get("at") or rec.get("recorded_at") or ""),
@@ -2393,9 +2397,6 @@ def pr_review_obligations(pr_number: str, pr_repo: str = "", *,
     return out
 
 
-HUMAN_WAIVER_SIGNALS = ("human-session", "user-override")
-
-
 def _review_skip_gate_record() -> dict:
     override = os.environ.get("BEACON_REVIEW_SKIP_USER_OVERRIDE", "") == "1"
     _prov = None
@@ -2420,17 +2421,15 @@ def review_gate_mark_refusal(obligations: dict) -> str:
     head = str(obligations.get("head_sha") or "")
     if not head:
         return "どの版に付けるかを確かめられません"
-    waived = {s.get("review") for s in obligations.get("skipped") or []}
-    records = {r["review_type"]: r for r in read_pr_review_skips(
-        obligations.get("pr_number", ""), obligations.get("pr_repo", ""))} if waived else {}
-    for review_type in sorted(waived):
-        record = records.get(review_type) or {}
-        if record.get("signal") not in HUMAN_WAIVER_SIGNALS:
-            return f"{review_type} の免除に、人間が決めたという合図がありません"
-        if record.get("skipped_at_sha") != head:
-            return (f"{review_type} の免除は別の版 ({(record.get('skipped_at_sha') or '不明')[:12]}) に"
-                    f"対するもので、いまの版 ({head[:12]}) はだれも見ていません")
+    unconfirmed = waivers_without_a_human(obligations)
+    if unconfirmed:
+        return f"{', '.join(unconfirmed)} の免除に、人間が決めたという合図がありません"
     return ""
+
+
+def waivers_without_a_human(obligations: dict) -> list:
+    return sorted(s["review"] for s in obligations.get("skipped") or []
+                  if s.get("signal") not in HUMAN_WAIVER_SIGNALS)
 
 
 REVIEW_GATE_MARK_TIMEOUT = 150

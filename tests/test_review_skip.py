@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 BEACON = ROOT / "bin" / "beacon"
 LIB = ROOT / "lib"
+HEAD = "a" * 40
 sys.path.insert(0, str(LIB))
 import review_spine
 
@@ -46,6 +47,18 @@ def _run(proj_dir, args, env_extra=None):
         capture_output=True, text=True, cwd=str(proj_dir), timeout=30, env=env)
 
 
+def _run_with_pr_head(proj_dir, args, env_extra):
+    fake = proj_dir / "fake-bin"
+    fake.mkdir(exist_ok=True)
+    gh = fake / "gh"
+    gh.write_text('#!/bin/sh\n'
+                  'case "$1 $2" in "pr view") ;; *) exit 1 ;; esac\n'
+                  f"printf '%s' '{json.dumps({'headRefOid': HEAD, 'state': 'OPEN'})}'\n")
+    gh.chmod(0o755)
+    return _run(proj_dir, args, {**env_extra, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                 "PYTEST_CURRENT_TEST": "", "BEACON_TEST_MODE": ""})
+
+
 def _seed_pr_review_due(proj_dir, review_type, pr):
     trig = proj_dir / ".beacon" / "triggers"
     trig.mkdir(parents=True, exist_ok=True)
@@ -64,7 +77,7 @@ def test_skip_requires_reason(proj):
 
 def test_skip_records_audit_and_clears_trigger(proj):
     _seed_pr_review_due(proj, "ax", "42")
-    r = _run(proj, ["review", "skip", "--type", "ax", "--pr", "42",
+    r = _run_with_pr_head(proj, ["review", "skip", "--type", "ax", "--pr", "42",
                     "--reason", "docs-only PR, no interface change"],
              {"BEACON_SESSION_KIND": "human"})
     assert r.returncode == 0, r.stderr
@@ -76,6 +89,7 @@ def test_skip_records_audit_and_clears_trigger(proj):
     assert rec["reason"] == "docs-only PR, no interface change"
     assert rec["gate"]["signal"] == "human-session-unverified"
     assert rec["gate"]["stdin_tty"] is False
+    assert rec["skipped_at_sha"] == HEAD
 
 
 def test_ai_session_skip_is_refused(proj):
@@ -90,7 +104,7 @@ def test_ai_session_skip_is_refused(proj):
 
 def test_user_override_signal_recorded(proj):
     _seed_pr_review_due(proj, "ax", "9")
-    r = _run(proj, ["review", "skip", "--type", "ax", "--pr", "9",
+    r = _run_with_pr_head(proj, ["review", "skip", "--type", "ax", "--pr", "9",
                     "--reason", "user waived it"],
              {"BEACON_SESSION_KIND": "", "BEACON_REVIEW_SKIP_USER_OVERRIDE": "1"})
     assert r.returncode == 0, r.stderr
@@ -116,7 +130,7 @@ def test_unknown_type_is_rejected(proj):
 
 
 def test_skip_of_non_owed_review_warns_and_exits_nonzero(proj):
-    r = _run(proj, ["review", "skip", "--type", "ax", "--pr", "999",
+    r = _run_with_pr_head(proj, ["review", "skip", "--type", "philosophy", "--pr", "999",
                     "--reason", "nothing here"], {"BEACON_SESSION_KIND": "human"})
     assert r.returncode == 3
     assert "一致する review-due が見つかりません" in r.stderr
