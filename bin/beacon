@@ -526,7 +526,7 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" review_status ;;
             done)
                 shift 2
-                _rd_type="" _rd_pr="" _rd_summary="" _rd_adj="" _rd_repo="" _rd_target="" _rd_nofind="" _rd_sha=""
+                _rd_type="" _rd_pr="" _rd_summary="" _rd_adj="" _rd_repo="" _rd_target="" _rd_nofind="" _rd_sha="" _rd_unchanged=""
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --type)                 _need_flag_value "$#" "$1"; _rd_type="$2";    shift 2 ;;
@@ -547,6 +547,7 @@ case "${1:-}" in
                         # 「書き忘れた」が記録上まったく同じだった。省略を許さず、
                         # 0 件ならそう宣言してもらう (値を取らない旗)。
                         --no-findings)          _rd_nofind="1";                                shift ;;
+                        --unchanged)            _rd_unchanged="1";                             shift ;;
                         # ms-119 e-6859: **どの差分に対する実施か** を明示する。
                         # 既定は gh に聞いた「いまの PR head」。judge に渡した
                         # bundle が古い head のものだったときに、正直にその sha を
@@ -573,6 +574,7 @@ case "${1:-}" in
                     BEACON_REVIEW_ADJUDICATION_SUMMARY="$_rd_summary" \
                     BEACON_REVIEW_ADJUDICATIONS="$_rd_adj" \
                     BEACON_REVIEW_NO_FINDINGS="$_rd_nofind" \
+                    BEACON_REVIEW_UNCHANGED="$_rd_unchanged" \
                     BEACON_REVIEWED_SHA="$_rd_sha" \
                     python3 "$COMMANDS_PY" review_done ;;
             skip)

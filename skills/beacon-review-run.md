@@ -170,6 +170,18 @@ target-close のペア (思想 + 目的達成) は judge-run と人間ゲート�
 - kernel が原典 / diff を取れずエラー終了したら、そのエラーをユーザーに提示して
   中止 (原典無しの思想レビューは無効)。
 
+#### 2 回目以降のレビュー (bundle に `followup` があるとき)
+
+同じ種別のレビューが前にも記録されている PR では、bundle は **前回の版からの差分** と
+**前回の指摘** だけを運ぶ (ms-188)。main を取り込んだ分は含まれない。judge が何を見るかは
+`followup.contract` に書いてあるので、bundle をそのまま渡せばよい。1 回目が見逃した、
+差分に無い問題は拾えない。PR 全体を見直したいと人が言ったときだけ `--full` を付ける。
+
+- `artifact.content` が空なら、前回から PR の変更は無い (main を取り込んだだけなど)。
+  その種別は judge を起動せず、`beacon review done --type <種別> --pr <n> --unchanged` で
+  記録する (`--no-findings` は使わない)。前回の指摘は次の回に引き継がれる
+- 前回の版からたどれないときは `followup` が無く、`gaps` に理由が出て、全体の差分が入る
+
 ### Step 3: 判定サブエージェントを起動する (独立性の構造保証)
 
 **ここが核心**。**Agent tool** で **新しいサブエージェント** を起動する。これは
@@ -182,7 +194,7 @@ target-close のペア (思想 + 目的達成) は judge-run と人間ゲート�
    - AX → `cat "$(beacon _install-root)/skills/ax-review/SKILL.md"`
    - 思想 → `cat "$(beacon _install-root)/skills/philosophy-review/SKILL.md"`
 2. **kernel bundle**: Step 2 の JSON をそのまま (origin = 原典本文、artifact =
-   差分、independence_contract、mode)。
+   差分、independence_contract、mode、2 回目以降なら followup)。
 3. **出力指示**: 「instrument skill が定める JSON スキーマだけを返せ。散文の前置き
    を付けるな」。
 
@@ -401,11 +413,14 @@ PR レビュー (`/review` / `/code-review`) の中で「この変更の AX は�
 # 判断した「今直す / 記録して後で / 却下」がそのまま各 finding の disposition。
 beacon review done --type <ax|maintainability> --pr <n> \
   --adjudication-summary "<採否の総括 1 行 (例: ax 4件中3件採用・1件却下)>" \
-  --adjudications '[{"finding":"<id/要約>","disposition":"accepted|declined|deferred","rationale":"<なぜ>"}]'
+  --adjudications '[{"finding":"<judge の言葉で: どこで何が起きるか>","disposition":"accepted|declined|deferred","rationale":"<なぜ>"}]'
 ```
 
-**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudication-summary` /
-`--adjudications`) か、**findings が 0 件だったことの明示** (`--no-findings`) が
+**findings が 1 件でもあれば `--adjudications` が要る** (総括だけだとコマンドが断る)。`finding` の
+文は、次の回の judge に「前回の指摘」として渡る。`rationale` は渡らない。
+
+**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudications`、target のレビューなら
+`--adjudication-summary` でもよい) か、**findings が 0 件だったことの明示** (`--no-findings`) が
 無いと、`beacon review done` は関門を開けずに非 0 で終わる。
 
 ```bash

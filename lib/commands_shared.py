@@ -4859,7 +4859,7 @@ def decide_review_done_argument_error(*, review_type: str, pr_number: str,
                                       target_id: str, pr_repo: str,
                                       reviewed_sha: str, adj_summary: str,
                                       adjudications: list, no_findings: bool,
-                                      usage_line: str) -> dict:
+                                      usage_line: str, unchanged: bool = False) -> dict:
     """``review done`` の **引数の両立規則** を 1 箇所で決める。純粋。
 
     ``{}`` なら引数は妥当。妥当でなければ ``{"lines": [...]}`` を返す
@@ -4907,6 +4907,12 @@ def decide_review_done_argument_error(*, review_type: str, pr_number: str,
             "「その差分」が存在しません。"]}
     if not review_type or not (pr_number or target_id):
         return {"lines": ["Usage: " + usage_line]}
+    if unchanged:
+        if target_id or no_findings or adj_summary or adjudications:
+            return {"lines": [
+                "Error: --unchanged は --pr とだけ使えます (前回の指摘と採否をそのまま引き継ぐ"
+                "指定なので、新しい採否や --no-findings、--target とは一緒に使えません)。"]}
+        return {}
     if no_findings and (adj_summary or adjudications):
         return {"lines": [
             "Error: --no-findings は「findings が 0 件だった」の明示なので、"
@@ -4917,10 +4923,20 @@ def decide_review_done_argument_error(*, review_type: str, pr_number: str,
             "Error: 採否 (adjudication) が未記録のままでは関門を開けません "
             "(ms-166 e-6997)。judge の findings をどう採否したかは、最も監査が"
             "要る AI の判断です。次のどちらかを付けて再実行してください:\n"
-            "  findings があった: --adjudication-summary \"<総括 1 行>\" "
-            "[--adjudications '<json>']\n"
+            "  findings があった: --adjudications '<json>' "
+            "(--target なら --adjudication-summary \"<総括 1 行>\" だけでもよい)\n"
             "  findings が 0 件だった: --no-findings\n"
             "関門はまだ開いていません (この呼び出しは何も変えていません)。"]}
+    if pr_number and not no_findings:
+        import review_followup
+        reason = review_followup.adjudication_error(adjudications)
+        if reason:
+            return {"lines": [
+                f"Error: PR のレビューの採否には --adjudications が要ります: {reason}。\n"
+                "  --adjudications '[{\"finding\":\"<どこで何が起きるか>\","
+                "\"disposition\":\"accepted|declined|deferred\",\"rationale\":\"<なぜ>\"}]'\n"
+                "  次の回の judge に「前回の指摘」として渡るので、総括だけでは直ったかを確かめられません。\n"
+                "関門はまだ開いていません (この呼び出しは何も変えていません)。"]}
     return {}
 
 

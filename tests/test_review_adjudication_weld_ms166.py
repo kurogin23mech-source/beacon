@@ -63,7 +63,7 @@ def test_採否をdecisionに溶接する(monkeypatch):
     assert rec["decided_by"] == "autonomous-AI"               # AI session
     # PR/review-type linkage は evidence の実 link 参照に載る (related schema は
     # pr_number を持たず server が silent に落とすため — dogfood で発見)。
-    assert rec["evidence"] == ["review:ax", "pr:702"]
+    assert rec["evidence"] == ["review:ax", "pr:702", "finding:accepted:M1", "finding:declined:AX-2"]
     assert "related" not in rec
 
 
