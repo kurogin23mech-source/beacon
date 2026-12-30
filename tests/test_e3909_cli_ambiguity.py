@@ -1,14 +1,3 @@
-"""ms-120 / e-3909: disambiguate polymorphic / read-write-ambiguous CLI shapes.
-
-Covers the four sub-parts:
-  1. opportunity judge — the trailing positional is validated per verb
-     (retry / terminal require it) instead of being an opaque positional.
-  2. opportunity transition-date — <date> and --clear are mutually exclusive.
-  3. opportunity rename — a post-creation title-edit path now exists.
-  4. meeting list — <opp-id> optional (global list, symmetric with other list
-     verbs); meeting `ended` (read) renamed to `list-ended` to stop colliding
-     with the write verb `end` (alias kept, warns).
-"""
 from __future__ import annotations
 
 import json
@@ -22,14 +11,10 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "lib"))
 
-import sales_entities as se  # noqa: E402
-import commands  # noqa: E402
-from beacon_cli import dispatch, main as main_mod  # noqa: E402
+import sales_entities as se
+import commands
+from beacon_cli import dispatch, main as main_mod
 
-
-# ---------------------------------------------------------------------------
-# Part 3 — opportunity rename (entity layer)
-# ---------------------------------------------------------------------------
 
 def test_opportunity_set_title_renames():
     data = se.build_sales_project("S", "obj")
@@ -51,10 +36,6 @@ def test_opportunity_set_title_rejects_unknown():
         se.opportunity_set_title(data, "opp-nope", "x")
 
 
-# ---------------------------------------------------------------------------
-# commands.py layer (project fixture)
-# ---------------------------------------------------------------------------
-
 @pytest.fixture
 def sales_project(tmp_path, monkeypatch):
     data = se.build_sales_project("S", "obj")
@@ -70,12 +51,10 @@ def sales_project(tmp_path, monkeypatch):
     return {"opp_id": opp_id}
 
 
-# Part 1 — judge positional validated per verb
-
 def test_judge_retry_requires_date(sales_project, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_OPP_ID", sales_project["opp_id"])
     monkeypatch.setenv("BEACON_JUDGE_DECISION", "retry")
-    monkeypatch.setenv("BEACON_JUDGE_ARG", "")  # missing the required new date
+    monkeypatch.setenv("BEACON_JUDGE_ARG", "")
     with pytest.raises(SystemExit) as exc:
         commands.cmd_opportunity_judge()
     assert exc.value.code == 1
@@ -85,14 +64,12 @@ def test_judge_retry_requires_date(sales_project, monkeypatch, capsys):
 def test_judge_terminal_requires_phase(sales_project, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_OPP_ID", sales_project["opp_id"])
     monkeypatch.setenv("BEACON_JUDGE_DECISION", "terminal")
-    monkeypatch.setenv("BEACON_JUDGE_ARG", "")  # missing the required terminal phase
+    monkeypatch.setenv("BEACON_JUDGE_ARG", "")
     with pytest.raises(SystemExit) as exc:
         commands.cmd_opportunity_judge()
     assert exc.value.code == 1
     assert "terminal" in capsys.readouterr().err
 
-
-# Part 3 — rename via command
 
 def test_cmd_opportunity_rename(sales_project, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_OPP_ID", sales_project["opp_id"])
@@ -105,27 +82,20 @@ def test_cmd_opportunity_rename(sales_project, monkeypatch, capsys):
     assert se.find_opportunity(reloaded, sales_project["opp_id"])["title"] == "renamed deal"
 
 
-# Part 4 — meeting list global (no opp-id)
-
 def test_meeting_list_without_opp_lists_all(sales_project, monkeypatch, capsys):
-    # Add a second opportunity + a meeting on each, then list globally.
     data = json.loads((Path(".beacon") / "project.json").read_text())
     opp2_id = se.opportunity_add(data, "deal two")
     se.meeting_schedule(data, sales_project["opp_id"], "2026-08-01T10:00")
     se.meeting_schedule(data, opp2_id, "2026-08-02T10:00")
     (Path(".beacon") / "project.json").write_text(json.dumps(data, ensure_ascii=False))
 
-    monkeypatch.setenv("BEACON_MTG_OPP", "")   # no scope → all opportunities
+    monkeypatch.setenv("BEACON_MTG_OPP", "")
     monkeypatch.setenv("BEACON_JSON", "1")
     commands.cmd_meeting_list()
     out = json.loads(capsys.readouterr().out)
     assert out["opportunity"] is None
     assert len(out["meetings"]) == 2
 
-
-# ---------------------------------------------------------------------------
-# Windows dispatch parity
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def captured_call(monkeypatch):
@@ -161,7 +131,7 @@ def test_dispatch_transition_date_exclusive(project_dir, no_bash, captured_call,
     ])
     assert rc == 2
     assert "排他" in capsys.readouterr().err
-    assert captured_call["cmd"] is None  # never reached commands.py
+    assert captured_call["cmd"] is None
 
 
 def test_dispatch_opportunity_rename_routes(project_dir, no_bash, captured_call):
@@ -175,7 +145,6 @@ def test_dispatch_meeting_list_ended_and_alias(project_dir, no_bash, captured_ca
     rc = main_mod.main(["meeting", "list-ended"])
     assert rc == 0
     assert captured_call["cmd"][-1] == "meeting_ended"
-    # `ended` alias still routes, with a deprecation nudge.
     rc = main_mod.main(["meeting", "ended"])
     assert rc == 0
     assert "list-ended" in capsys.readouterr().err

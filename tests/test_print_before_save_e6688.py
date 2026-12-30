@@ -1,22 +1,3 @@
-"""A success line must not precede the write that makes it true (ms-160 e-6688).
-
-Observed 2026-09-29 while working on e-5981: ``beacon task done e-5981``
-printed ``Done: [e-5981] ...`` on stdout, printed the lost-update abort on
-stderr, and exited 1 — yet the task stayed ``todo``. ``save_project`` aborts
-correctly; the bug was ordering. In a terminal the two streams interleave, so
-the completion line is what the reader keeps, and the next step proceeds on a
-write that never happened.
-
-Pinned here:
-  1. behaviour — when the write aborts, nothing that claims success reaches
-     stdout, and the exit code is non-zero;
-  2. the checker is clean on the tree as it stands;
-  3. test-the-test — restoring the original (print-then-save) order makes the
-     checker report it. A checker nobody has seen fail proves nothing;
-  4. precision — the shapes that must NOT be reported, so the checker does not
-     get muted for crying wolf.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -43,8 +24,6 @@ def _checker():
     return mod
 
 
-# --- 1. behaviour: an aborted write prints no success line ------------------
-
 @pytest.fixture
 def project(tmp_path):
     beacon = tmp_path / ".beacon"
@@ -61,13 +40,6 @@ def project(tmp_path):
 
 
 def test_aborted_write_prints_no_success_line_and_exits_nonzero(project, monkeypatch, capsys):
-    """Drive cmd_task_done with a store whose save raises the lost-update
-    ConflictError, exactly as the cloud guard does, and check BOTH halves of
-    the acceptance condition: nothing claiming success on stdout, non-zero exit.
-
-    stdout and stderr are asserted separately — a terminal interleaves them
-    (which is how the success line got believed), a captured stream does not.
-    """
     monkeypatch.chdir(project)
     import commands_shared
     import cmd_task
@@ -102,9 +74,6 @@ def test_aborted_write_prints_no_success_line_and_exits_nonzero(project, monkeyp
 
 
 def test_successful_write_still_reports_completion(project, monkeypatch, capsys):
-    """The fix must not silence the normal path: when the write lands, the
-    completion line is still printed (a guard that breaks the feature is worse
-    than the bug)."""
     monkeypatch.chdir(project)
     import cmd_task
     monkeypatch.setenv("BEACON_ENTRY_ID", "e-1")
@@ -116,15 +85,12 @@ def test_successful_write_still_reports_completion(project, monkeypatch, capsys)
     assert data["milestones"][0]["entries"][0]["status"] == "done"
 
 
-# --- 2 & 3. the checker: clean now, and red on the original ordering --------
-
 def test_checker_is_clean_on_the_tree():
     mod = _checker()
     assert mod.collect() == [], mod.collect()
 
 
 def test_checker_reports_the_original_task_done_ordering(tmp_path):
-    """test-the-test: reconstruct the shipped bug and confirm it is reported."""
     mod = _checker()
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -154,17 +120,6 @@ def test_checker_is_satisfied_once_the_print_moves_below_the_save(tmp_path):
     '''), encoding="utf-8")
     assert mod.collect(lib) == []
 
-
-# --- 4. the full catch/quiet matrix -----------------------------------------
-#
-# Both independent reviews of PR #777 reproduced the same blind spot: the first
-# version treated "a save exists somewhere inside this compound statement" as
-# "the write happened", so a save in one arm of an `if`, inside a `try` whose
-# handler swallows the abort, or inside a loop that may not iterate, all made
-# the checker wave through an unconditional success print. The try/except shape
-# is structurally the e-6688 bug itself. Every shape below is pinned so neither
-# half of the guard's accuracy — what it catches, and what it leaves alone —
-# can regress silently.
 
 MUST_REPORT = {
     "the historical bug: print then save":
@@ -302,9 +257,6 @@ def test_checker_does_not_cry_wolf(tmp_path, name):
 
 
 def test_scope_is_stated_in_the_success_message():
-    """The guard checks lib/ and the save_project primitive only. An unscoped
-    'OK' would read as a repo-wide guarantee it does not provide — the gap both
-    reviews of PR #777 raised."""
     r = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check-print-before-save.py")],
         capture_output=True, text=True)
@@ -314,8 +266,6 @@ def test_scope_is_stated_in_the_success_message():
 
 
 def test_unparseable_file_is_reported_not_treated_as_clean(tmp_path):
-    """A file the checker cannot read must not read as 'no problems' — the
-    failure mode a guard is least able to notice about itself (ms-160 e-6349)."""
     mod = _checker()
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -324,11 +274,7 @@ def test_unparseable_file_is_reported_not_treated_as_clean(tmp_path):
     assert hits and "parsed" in hits[0][3], hits
 
 
-# --- the real call sites, read from the shipped source ----------------------
-
 def test_task_done_prints_completion_after_the_save_in_both_paths():
-    """Both arms of cmd_task_done (plain done, and the PR-merge arm) must save
-    before they report. Read structurally, not by eyeballing line numbers."""
     tree = ast.parse((ROOT / "lib" / "cmd_task.py").read_text(encoding="utf-8"))
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.FunctionDef) and n.name == "cmd_task_done")
@@ -354,18 +300,6 @@ def test_task_done_prints_completion_after_the_save_in_both_paths():
         assert any(s < lineno for s in saves), (
             f"{text!r} at line {lineno} is printed before any save: {saves}")
 
-# --- 5. ALLOW の stale 検出 (親レビュー PR #777) -----------------------------
-#
-# 広めに allowlist を取る doctrine (「false positive は 1 行で済むが false
-# negative は壊れるまで気づかれない」) が成り立つ前提は、**その行が今も必要だと
-# 誰かが保証していること**。stale 検出はその保証を人間の記憶から機械へ移す側で、
-# doctrine と対になっている。姉妹ガード
-# check-cli-help-drift.collect_help_flag_drift が同じ理由で同じ検査を持つ。
-#
-# 実際、この検査を入れた瞬間に ALLOW 7 行のうち 5 行が既に死んでいた (経路解析を
-# 厳密化した時点で、それらの print はもう検出されなくなっていた)。死んだ行は
-# 同じ (ファイル, 関数, 文頭) に対する次の退行を黙って免除する。
-
 def test_no_stale_allow_entries_today():
     hits, stale = _checker().collect(with_stale=True)
     assert stale == [], (
@@ -374,9 +308,6 @@ def test_no_stale_allow_entries_today():
 
 
 def test_stale_check_reports_an_entry_that_matches_nothing(monkeypatch, tmp_path):
-    """親レビューの明示的な要求: stale 検出自身が stale な行で赤くなることを
-    実測する。これを確かめないと『stale 検出はあるが何も検出しない』形になりうる
-    (このガードが防ごうとしている失敗そのもの)。"""
     mod = _checker()
     dummy = ("cmd_nonexistent.py", "cmd_never_defined", "Done: ")
     monkeypatch.setitem(mod.ALLOW, dummy, "a deliberately stale row")
@@ -386,8 +317,6 @@ def test_stale_check_reports_an_entry_that_matches_nothing(monkeypatch, tmp_path
 
 
 def test_stale_check_does_not_flag_an_entry_that_is_still_exempting(tmp_path):
-    """逆向きの確認: 実際に print を免除している行は stale と報告されない。
-    そうでないと、生きている行を消させる方向に誤誘導する。"""
     mod = _checker()
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -408,8 +337,6 @@ def test_stale_check_does_not_flag_an_entry_that_is_still_exempting(tmp_path):
 
 
 def test_main_exits_nonzero_on_a_stale_entry_alone(monkeypatch):
-    """hits が 0 でも stale があれば CI は赤であること。stale だけ警告で通すと、
-    結局誰も消さない。"""
     mod = _checker()
     monkeypatch.setitem(mod.ALLOW,
                         ("cmd_nonexistent.py", "cmd_never_defined", "Done: "),

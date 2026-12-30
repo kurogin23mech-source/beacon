@@ -1,19 +1,3 @@
-"""Cross-project session directory endpoint (ms-54 / e-1587).
-
-GET /api/me/sessions answers "what bclaude sessions of mine are alive across
-ALL my projects right now" — the cross-project counterpart of the project-
-scoped /api/projects/{pid}/sessions endpoint. /beacon-dm-send and op-6
-watchdog rely on this to skip the cd-into-each-project dance.
-
-These tests lock in:
-  * sessions from multiple projects are aggregated and tagged with project_id
-    + project_name, so the dm picker can route bus send --project <pid>
-  * projects the user is neither owner nor member of are excluded
-  * archived projects are excluded
-  * live_only / healthy_only / machine / agent filters compose across projects
-  * sort order is last_active desc across the aggregate (not per-project)
-"""
-
 from __future__ import annotations
 
 import copy
@@ -30,14 +14,8 @@ os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
 import firestore_client
 
-# Per-project in-memory mirror of the sessions subcollection. Same shape as
-# test_bus_directory's mock so the seeded rows go through the same code path
-# inside the endpoint (list_sessions → _compute_poll_health → filter).
 _sessions_store: dict[str, list[dict]] = {}
 
-# In-memory project registry. Each entry: project_id → {name, owner, members,
-# archived}. list_projects(user_id=...) below applies the same membership rule
-# as firestore_client.list_projects.
 _projects_store: dict[str, dict] = {}
 
 
@@ -74,8 +52,8 @@ firestore_client.get_project = lambda pid: _projects_store.get(pid) or {
 firestore_client.save_project = lambda pid, data: None
 
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+from fastapi.testclient import TestClient
+import app as app_module
 
 app_module._auth_enabled = False
 app_module._start_watcher = lambda project_id: None
@@ -86,18 +64,12 @@ client = TestClient(app_module.app)
 
 @pytest.fixture(autouse=True)
 def reset_store():
-    _get_project = lambda pid: _projects_store.get(pid) or {  # noqa: E731
+    _get_project = lambda pid: _projects_store.get(pid) or {
         "name": "test", "milestones": []
     }
-    # e-3010 introduced ``store_router`` as the ``db`` indirection the app
-    # calls, and it binds ``firestore_client.list_*`` into its own namespace at
-    # import time. Patching only ``firestore_client`` leaves ``store_router.*``
-    # pointing at the real backend, so if another test module (e.g.
-    # test_ws_live_directory) imported store_router first, our endpoints hit
-    # live Firestore and 403. Bind the mock on both modules, best-effort.
     _mods = [firestore_client]
     try:
-        import store_router  # noqa: WPS433
+        import store_router
         _mods.append(store_router)
     except Exception:
         pass
@@ -140,7 +112,6 @@ def _seed_session(pid: str, sid: str, *, last_active: str,
     }
     if last_poll_at:
         sess["last_poll_at"] = last_poll_at
-    # e-2520 stable identity fields: cwd + the structural agent.kind.
     if cwd:
         sess["cwd"] = cwd
     if agent_kind:
@@ -148,14 +119,8 @@ def _seed_session(pid: str, sid: str, *, last_active: str,
     _sessions_store.setdefault(pid, []).append(sess)
 
 
-# In dev/non-auth mode require_auth returns {"sub": "dev"}; seed projects
-# owned by "dev" so the membership filter accepts them.
 DEV_UID = "dev"
 
-
-# ---------------------------------------------------------------------------
-# Aggregation
-# ---------------------------------------------------------------------------
 
 def test_aggregates_sessions_from_multiple_projects():
     _seed_project("p-alpha", "Alpha", owner=DEV_UID)
@@ -183,7 +148,6 @@ def test_each_row_carries_project_id_and_name():
 def test_sorted_by_last_active_desc_across_projects():
     _seed_project("p-alpha", "Alpha", owner=DEV_UID)
     _seed_project("p-beta", "Beta", owner=DEV_UID)
-    # Interleaved on purpose: alpha-old, beta-newest, alpha-newer.
     _seed_session("p-alpha", "alpha-old",
                   last_active="2026-06-12T00:00:01.000000Z")
     _seed_session("p-beta", "beta-newest",
@@ -196,10 +160,6 @@ def test_sorted_by_last_active_desc_across_projects():
         "beta-newest", "alpha-newer", "alpha-old",
     ]
 
-
-# ---------------------------------------------------------------------------
-# Membership boundary
-# ---------------------------------------------------------------------------
 
 def test_archived_projects_are_excluded():
     _seed_project("p-active", "Active", owner=DEV_UID)
@@ -225,10 +185,6 @@ def test_non_member_projects_are_excluded():
     assert sids == ["s-mine"]
 
 
-# ---------------------------------------------------------------------------
-# Filters (compose across projects)
-# ---------------------------------------------------------------------------
-
 def test_live_only_filter_applies_across_projects():
     _seed_project("p-a", "A", owner=DEV_UID)
     _seed_project("p-b", "B", owner=DEV_UID)
@@ -248,10 +204,8 @@ def test_healthy_only_filter_applies_across_projects():
     now = datetime.datetime.now(datetime.timezone.utc)
     fresh = _iso(now - datetime.timedelta(seconds=10))
     stale = _iso(now - datetime.timedelta(minutes=10))
-    # Project A: heartbeating bridge.
     _seed_session("p-a", "healthy-a",
                   last_active=fresh, last_poll_at=fresh)
-    # Project B: bridge poll loop is stale.
     _seed_session("p-b", "stale-b",
                   last_active=fresh, last_poll_at=stale)
 
@@ -271,10 +225,6 @@ def test_machine_filter_applies_across_projects():
     assert [r["session_id"] for r in rows] == ["mac-row"]
 
 
-# ---------------------------------------------------------------------------
-# poll_health stamping
-# ---------------------------------------------------------------------------
-
 def test_poll_health_is_attached_to_every_row():
     _seed_project("p-a", "A", owner=DEV_UID)
     _seed_session("p-a", "s-1", last_active="2026-06-12T00:00:01.000000Z")
@@ -284,17 +234,7 @@ def test_poll_health_is_attached_to_every_row():
     assert "bridge" in row
 
 
-# ---------------------------------------------------------------------------
-# e-2520 stable recipient identity resolve (cwd + agent_kind coarse key)
-# ---------------------------------------------------------------------------
-
 def test_cwd_and_agent_kind_filter_resolve_stable_identity():
-    """(machine, cwd, agent_kind) is the sid-independent identity key.
-
-    A sender targets "the codex in /work/beacon on mac1" and gets the live
-    session(s) for that tuple regardless of the ephemeral sid, so a bridge
-    restart / daemon re-mint no longer strands the sender on a dead sid.
-    """
     _seed_project("p-id", "IdProj", owner=DEV_UID)
     _seed_session("p-id", "codex-A1", machine="mac1", cwd="/work/beacon",
                   agent_kind="codex", last_active="2026-07-07T00:00:01.000000Z")
@@ -309,8 +249,6 @@ def test_cwd_and_agent_kind_filter_resolve_stable_identity():
         "/api/projects/p-id/sessions?cwd=/work/beacon&agent_kind=codex"
     ).json()
     sids = {r["session_id"] for r in rows}
-    # only the two codex sessions in /work/beacon — not the claude in the same
-    # cwd (different agent_kind), not the codex in a different cwd.
     assert sids == {"codex-A1", "codex-A2-remint"}
 
 
@@ -328,8 +266,6 @@ def test_cwd_filter_alone_spans_agent_kinds_in_that_dir():
 
 
 def test_no_identity_filters_still_returns_everything():
-    """Backward compat: the coarse-key params are opt-in; the no-arg call is
-    unchanged (ms-57 rescue / Web UI 'who is active')."""
     _seed_project("p-id", "IdProj", owner=DEV_UID)
     _seed_session("p-id", "codex-A1", machine="mac1", cwd="/work/beacon",
                   agent_kind="codex", last_active="2026-07-07T00:00:01.000000Z")

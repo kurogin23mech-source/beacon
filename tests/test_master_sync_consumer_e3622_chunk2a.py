@@ -1,16 +1,3 @@
-"""master-sync consumer の server 統合 test (ms-111 / e-3622 chunk2a).
-
-POST /api/projects/{id}/bus に kind=master_sync の event を投げたとき、server の
-post_bus_event hook が **認証済み送信者 (JWT sub) の org membership** を authz の真値源に
-して master を更新する / 弾くことを、in-memory harness (test_bus_visibility_e2275 と同型)
-で固定する。security の核 = payload の org_id を詐称しても、送信者が master の実 org の
-member でなければ apply されないこと (rename injection 防御)。
-
-pin する invariant:
-  1. 送信者が master の実 org の member → master name が更新される。
-  2. 送信者が別 org の member (payload org を詐称) → master は不変 (drop)。
-  3. 未知 master_account_id → 不変。
-"""
 from __future__ import annotations
 
 import copy
@@ -24,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import firestore_client  # noqa: E402
+import firestore_client
 
 PROJECT_ID = "test-master-sync"
 ORG_A = "org-A"
@@ -33,9 +20,7 @@ ORG_B = "org-B"
 _bus_store: dict[str, list[dict]] = {}
 _audit_store: dict[str, list[dict]] = {}
 _event_seq = [0]
-# master store: (entity, pk) -> record。server の store_router.master_* が触る in-memory。
 _master_store: dict[tuple, dict] = {}
-# user_id -> org dict のリスト (list_orgs_for_user のモック)。
 _user_orgs: dict[str, list[dict]] = {}
 
 
@@ -76,8 +61,6 @@ _PROJECT = {
     ],
 }
 
-# store_router snapshots `from firestore_client import ...` at app-import time,
-# so patch firestore_client BEFORE importing app (mirror test_bus_visibility).
 firestore_client.append_bus_event = _mock_append_bus_event
 firestore_client.append_bus_audit = _mock_append_bus_audit
 firestore_client.list_bus_events = lambda pid, since="", channel="", limit=100: []
@@ -95,12 +78,12 @@ firestore_client.master_get = _mock_master_get
 firestore_client.master_put = _mock_master_put
 firestore_client.master_scan = _mock_master_scan
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-import app as app_module  # noqa: E402
-import store_router as db_module  # noqa: E402
-import master_adapter  # noqa: E402
-import master_identity as mi  # noqa: E402
+import app as app_module
+import store_router as db_module
+import master_adapter
+import master_identity as mi
 
 app_module._start_watcher = lambda project_id: None
 app_module._stop_watcher = lambda project_id: None
@@ -136,10 +119,8 @@ def reset(monkeypatch):
     _user_orgs.clear()
     _event_seq[0] = 0
     master_adapter.reset_master_adapter()
-    # org membership: alice ∈ org-A、bob ∈ org-B。
     _user_orgs["uid-alice"] = [{"org_id": ORG_A}]
     _user_orgs["uid-bob"] = [{"org_id": ORG_B}]
-    # master account (macc-1) は org-A 所有、name=Acme。
     _master_store[("master_accounts", "macc-1")] = mi.new_master_account(
         "Acme", org_id=ORG_A, now="2026-07-27T01:00:00+00:00", master_account_id="macc-1")
     monkeypatch.setattr(app_module, "_auth_enabled", True)
@@ -172,21 +153,20 @@ def _master_name() -> str:
 
 
 def test_member_sender_applies_master_rename(monkeypatch):
-    _as(monkeypatch, "uid-alice")            # alice ∈ org-A = master の org
+    _as(monkeypatch, "uid-alice")
     _post_master_sync(spoof_org=ORG_A)
-    assert _master_name() == "Acme Inc."      # 適用された
+    assert _master_name() == "Acme Inc."
 
 
 def test_non_member_sender_with_spoofed_payload_org_is_rejected(monkeypatch):
-    """bob は org-B の member。payload に org_id=org-A を詐称しても弾かれる。"""
     _as(monkeypatch, "uid-bob")
-    _post_master_sync(spoof_org=ORG_A)        # payload org を master の org に詐称
-    assert _master_name() == "Acme"           # 認可されず不変 (rename injection 防御)
+    _post_master_sync(spoof_org=ORG_A)
+    assert _master_name() == "Acme"
 
 
 def test_non_member_even_with_own_org_in_payload_is_rejected(monkeypatch):
     _as(monkeypatch, "uid-bob")
-    _post_master_sync(spoof_org=ORG_B)        # bob の org を payload に入れても master は org-A
+    _post_master_sync(spoof_org=ORG_B)
     assert _master_name() == "Acme"
 
 
@@ -201,4 +181,4 @@ def test_unknown_master_id_is_noop(monkeypatch):
     resp = client.post(f"/api/projects/{PROJECT_ID}/bus", json=body,
                        headers={"Authorization": "Bearer t"})
     assert resp.status_code == 200
-    assert _master_name() == "Acme"           # 既存 master は無傷
+    assert _master_name() == "Acme"

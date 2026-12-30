@@ -1,11 +1,3 @@
-"""ms-136 e-4699 — scenario store tests (validate + save/load/list).
-
-Pins the deterministic asset gatekeeper: a generated scenario is validated
-against the held contract (both oracle provenance axes + categorized quality
-signals) before it becomes a diffable repo artifact. Uses tmp_path as repo_root
-so nothing touches the real scenarios/ tree.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +9,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
-import scenario_store as ss  # noqa: E402
+import scenario_store as ss
 
 
 def _valid_scenario():
@@ -44,18 +36,14 @@ def _valid_scenario():
     }
 
 
-# --- save / load round-trip + path layout -----------------------------------
-
 def test_save_writes_diffable_file_and_loads_back(tmp_path):
     sc = _valid_scenario()
     path = ss.save_scenario(sc, repo_root=tmp_path)
     assert path == tmp_path / "scenarios" / "ms-136" / path.name
     assert path.suffix == ".json"
-    # pretty + trailing newline = diff-friendly
     text = path.read_text(encoding="utf-8")
     assert text.endswith("\n")
     assert json.loads(text)["spec_ref"] == "y2gy76tVfnzKVfFy4elM"
-    # round-trips through validation
     loaded = ss.load_scenario(path)
     assert loaded["name"] == sc["name"]
 
@@ -63,13 +51,11 @@ def test_save_writes_diffable_file_and_loads_back(tmp_path):
 def test_regeneration_overwrites_same_slug(tmp_path):
     sc = _valid_scenario()
     p1 = ss.save_scenario(sc, repo_root=tmp_path)
-    sc["steps"][-1]["value"] = "counterpart"  # a changed oracle
+    sc["steps"][-1]["value"] = "counterpart"
     p2 = ss.save_scenario(sc, repo_root=tmp_path)
-    assert p1 == p2  # same slug → same file (a reviewable diff, not a dup)
+    assert p1 == p2
     assert ss.load_scenario(p2)["steps"][-1]["value"] == "counterpart"
 
-
-# --- save-time required fields ----------------------------------------------
 
 def test_missing_milestone_refused(tmp_path):
     sc = _valid_scenario()
@@ -85,8 +71,6 @@ def test_missing_spec_ref_refused(tmp_path):
         ss.save_scenario(sc, repo_root=tmp_path)
 
 
-# --- oracle provenance enforced at save time too ----------------------------
-
 def test_assert_missing_observation_basis_refused(tmp_path):
     sc = _valid_scenario()
     del sc["steps"][-1]["observation_basis"]
@@ -100,8 +84,6 @@ def test_assert_missing_spec_source_refused(tmp_path):
     with pytest.raises(ss.ScenarioError):
         ss.save_scenario(sc, repo_root=tmp_path)
 
-
-# --- quality_signals categorization (論点3) ----------------------------------
 
 def test_quality_signal_uncategorized_refused(tmp_path):
     sc = _valid_scenario()
@@ -120,8 +102,6 @@ def test_quality_signal_needs_rewrite_accepted(tmp_path):
     assert ss.load_scenario(path)["quality_signals"][0]["reason_type"] == \
         ss.QS_NEEDS_REWRITE
 
-
-# --- listing ----------------------------------------------------------------
 
 def test_list_scenarios_indexes_saved(tmp_path):
     ss.save_scenario(_valid_scenario(), repo_root=tmp_path)

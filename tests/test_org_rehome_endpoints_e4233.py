@@ -1,16 +1,3 @@
-"""Project re-home endpoint tests (ms-118 / e-4233).
-
-Pins the contract of:
-  * POST /api/projects/{project_id}/rehome — org 所属リンクだけ張り替える
-
-Headline invariants:
-  - **owner-only**: only the project owner can re-home (editor → 403).
-  - **target-org membership**: caller must belong to the destination org, and a
-    non-member / unknown org is 404 (= 存在を漏らさない).
-  - **identity + history preserved**: the saved project keeps project_id and
-    milestones; only ``org_id`` changes (= disclosure re-evaluates live off the
-    new org, no re-creation).
-"""
 from __future__ import annotations
 
 import copy
@@ -24,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # noqa: E402,F401
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+import firestore_client
+from fastapi.testclient import TestClient
+import app as app_module
 
 
 _orgs: dict[str, dict] = {}
@@ -121,8 +108,7 @@ def test_rehome_by_owner_and_org_member_ok():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["org_id"] == oid
-    assert body["previous_org_id"]  # personal org 導出値
-    # ★ identity + history preserved in the saved doc; only org_id changed.
+    assert body["previous_org_id"]
     saved = _project_saves["p1"]
     assert saved["project_id"] == "p1"
     assert saved["milestones"] == [{"id": "ms-1", "title": "keep"}]
@@ -131,23 +117,22 @@ def test_rehome_by_owner_and_org_member_ok():
 
 def test_rehome_by_non_owner_is_403():
     oid = _seed_org("u1")
-    # bob is an editor member of the project, and also a member of the org…
     _seed_project("p1", owner="u1")
     _projects["p1"]["members"] = [{"user_id": "bob", "role": "editor"}]
     _orgs[oid]["members"].append(
         {"user_id": "bob", "email": "bob@x", "role": "member"})
     _impersonate("bob")
     r = client.post("/api/projects/p1/rehome", json={"org_id": oid})
-    assert r.status_code == 403  # editor では re-home できない (owner-only)
+    assert r.status_code == 403
 
 
 def test_rehome_into_org_youre_not_member_of_is_404():
-    oid = _seed_org("u1")  # owned by u1, bob not a member
-    _seed_project("p1", owner="bob")  # bob owns the project…
+    oid = _seed_org("u1")
+    _seed_project("p1", owner="bob")
     _impersonate("bob")
     r = client.post("/api/projects/p1/rehome", json={"org_id": oid})
-    assert r.status_code == 404  # 所属していない org は存在を漏らさない
-    assert "p1" not in _project_saves  # 拒否時は project を書かない
+    assert r.status_code == 404
+    assert "p1" not in _project_saves
 
 
 def test_rehome_unknown_org_is_404():

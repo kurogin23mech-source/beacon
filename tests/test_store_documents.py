@@ -1,10 +1,3 @@
-"""ms-84 Phase 2 — LocalStore document read passthrough.
-
-Tests the rich-shape output of LocalStore.list_documents() and
-get_document() so that cmd_doc_list / cmd_doc_show / _spec_exists_for_ms
-can call Store directly instead of branching on _is_cloud_mode().
-"""
-
 import os
 import sys
 import tempfile
@@ -19,7 +12,6 @@ if LIB not in sys.path:
 
 @pytest.fixture
 def localstore_with_docs():
-    """Create a LocalStore over a tmp project with three documents."""
     from store_local import LocalStore
 
     td = tempfile.mkdtemp(prefix="ms84-localdocs-")
@@ -30,7 +22,6 @@ def localstore_with_docs():
     with open(pf, "w", encoding="utf-8") as f:
         f.write('{"milestones": []}')
 
-    # Doc 1: full frontmatter — SPEC for ms-84
     with open(os.path.join(docs_dir, "spec-ms-84.md"), "w", encoding="utf-8") as f:
         f.write(
             "---\n"
@@ -41,7 +32,6 @@ def localstore_with_docs():
             "---\n"
             "# SPEC for ms-84\n\nbody\n"
         )
-    # Doc 2: memo, no frontmatter beyond scope
     with open(os.path.join(docs_dir, "memo-1.md"), "w", encoding="utf-8") as f:
         f.write(
             "---\n"
@@ -49,7 +39,6 @@ def localstore_with_docs():
             "---\n"
             "# Just a memo\n\nbody\n"
         )
-    # Doc 3: trashed memo (soft-deleted)
     with open(os.path.join(docs_dir, "memo-trashed.md"), "w", encoding="utf-8") as f:
         f.write(
             "---\n"
@@ -82,7 +71,6 @@ def test_list_documents_returns_rich_shape(localstore_with_docs):
 
     memo = by_id["memo-1"]
     assert memo["scope"] == "memo"
-    # Optional fields stay absent when frontmatter does not declare them
     assert "milestone" not in memo
     assert "operation" not in memo
     assert "status" not in memo
@@ -113,7 +101,6 @@ def test_get_document_returns_empty_when_missing(localstore_with_docs):
 
 
 def test_list_documents_empty_when_no_docs_dir():
-    """A project with no documents/ directory yields []."""
     from store_local import LocalStore
 
     td = tempfile.mkdtemp(prefix="ms84-empty-")

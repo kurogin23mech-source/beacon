@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Beacon Codex bridge lifecycle CLI (= ms-93 / e-2508).
-
-`start` / `stop` / `restart` / `status` / `install-hook` / `uninstall-hook` /
-`uninstall` / `ensure-network` を 1 つの CLI に統合する。 Codex plugin の skill
-``beacon-codex-bridge`` から呼ばれる product path であり、 user が手で
-``nohup python3 scripts/codex-receive-loop.py &`` を打つ必要を消す。
-
-``ensure-network`` (= ms-93 / e-3000) は ``~/.codex/config.toml`` に
-``[sandbox_workspace_write] network_access = true`` を冪等に書き込み、 Codex
-sandbox 内から beacon cloud (= beacon-ai.dev) へ到達できるようにする。
-``install-hook`` / ``start`` からも自動で呼ばれる (= 受信 hook を入れる時点で
-cloud 到達性も揃える)。
-
-cwd-scoped lifecycle:
-
-- pidfile: ``<cwd>/.beacon/codex/receive-loop.pid``
-- log:     ``<cwd>/.beacon/codex/receive-loop.log``
-- session: ``<cwd>/.beacon/codex/receive-loop.session.json``
-
-すべて cwd 配下なので、 別 cwd で並走しても collision しない。 stale pidfile
-(= pid が dead) は ``start`` 時に自動 cleanup される。
-
-Hook install / uninstall は ``~/.codex/hooks.json`` を冪等に編集する。
-既に同 command の entry があれば no-op、 無ければ append。 uninstall は
-beacon の entry のみ pop し、 他 entry は触らない。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -40,30 +13,17 @@ from pathlib import Path
 
 
 def _codex_home() -> Path:
-    """Codex home directory.
-
-    Respects ``$CODEX_HOME`` (Codex CLI's own env var), falling back to
-    ``~/.codex``. ms-93 / e-3202: hardcoding ``~/.codex`` made an isolated
-    dogfood env (started with ``CODEX_HOME=/tmp/...``) falsely resolve the
-    REAL ``~/.codex`` — so ``status`` reported the developer's live daemon as
-    if it were the isolated one, and a clean-env dogfood was impossible.
-    """
     env = os.environ.get("CODEX_HOME", "").strip()
     if env:
         return Path(env).expanduser().resolve()
     return Path(os.path.expanduser("~/.codex"))
 
 
-# Codex hooks.json — under $CODEX_HOME (default ~/.codex).
 CODEX_HOOKS_PATH = _codex_home() / "hooks.json"
 HOOK_EVENT = "UserPromptSubmit"
 POST_TOOL_HOOK_EVENT = "PostToolUse"
-# Stable marker so we can detect "our" hook entry across upgrades.
 HOOK_SCRIPT_BASENAME = "codex-inbox-hook.py"
 POST_TOOL_HOOK_SCRIPT_BASENAME = "codex-post-tool-use-hook.py"
-# ms-160 e-5856: the remote-STOP kill-switch surface. A second PostToolUse
-# entry with matcher ``.*`` (every tool, not just Bash) so a STOP halts a
-# Codex session even mid autonomous loop.
 HALT_HOOK_SCRIPT_BASENAME = "codex-halt-check-hook.py"
 
 AGENTS_GUIDANCE_START = "<!-- BEACON_CODEX_PROJECT_RULES -->"
@@ -80,14 +40,6 @@ AGENTS_GUIDANCE = f"""{AGENTS_GUIDANCE_START}
 
 
 def _install_root() -> Path:
-    """Resolve the Beacon source checkout.
-
-    Resolution order:
-    1. ``BEACON_INSTALL_ROOT`` env var (= explicit override)
-    2. Script-relative: this file lives at
-       ``<beacon-root>/plugins/beacon/scripts/beacon-codex-bridge``,
-       so two levels up is the install root.
-    """
     env = os.environ.get("BEACON_INSTALL_ROOT", "").strip()
     if env:
         return Path(env).expanduser().resolve()
@@ -95,7 +47,6 @@ def _install_root() -> Path:
 
 
 def _beacon_bin() -> str:
-    """Resolve the ``beacon`` CLI used to discover wheel-bundled scripts."""
     env = os.environ.get("BEACON_BIN", "").strip()
     if env:
         return env
@@ -103,14 +54,6 @@ def _beacon_bin() -> str:
 
 
 def _bundled_script_dir() -> "Path | None":
-    """Ask the installed ``beacon`` CLI where its Codex daemon scripts live.
-
-    ms-93 e-3209: a ``codex plugin add`` install carries this bridge but NOT
-    the repo-root ``scripts/`` (they sit outside the copied plugin subtree).
-    A pipx/brew wheel ships them at ``beacon_cli/_bundled_scripts/``, which
-    the CLI reports via the hidden ``__codex-script-root__`` command. Returns
-    None when there is no ``beacon`` on PATH or it can't locate the scripts.
-    """
     try:
         out = subprocess.run(
             [_beacon_bin(), "__codex-script-root__"],
@@ -128,13 +71,6 @@ def _bundled_script_dir() -> "Path | None":
 
 
 def _resolve_script(install_root: Path, basename: str) -> "Path | None":
-    """Locate a repo-root script across dev checkout and wheel installs.
-
-    1. ``install_root/scripts/<basename>`` — git checkout / BEACON_INSTALL_ROOT
-    2. wheel bundle discovered via the ``beacon`` CLI (pipx/brew + codex plugin)
-
-    Returns None when neither location has the file.
-    """
     primary = install_root / "scripts" / basename
     if primary.is_file():
         return primary
@@ -163,7 +99,6 @@ def _session_file(cwd: Path) -> Path:
 
 
 def _read_pid(cwd: Path) -> int:
-    """Return the live pid recorded in the pidfile, or 0 if none/stale."""
     p = _pid_file(cwd)
     if not p.is_file():
         return 0
@@ -185,7 +120,6 @@ def _read_pid(cwd: Path) -> int:
 
 
 def _clean_stale_pidfile(cwd: Path) -> bool:
-    """If the pidfile points to a dead pid, remove it. Returns True if cleaned."""
     p = _pid_file(cwd)
     if not p.is_file():
         return False
@@ -199,12 +133,6 @@ def _clean_stale_pidfile(cwd: Path) -> bool:
 
 
 def _hook_command(install_root: Path, basename: str = HOOK_SCRIPT_BASENAME) -> str:
-    """Absolute command string Codex stores in ``hooks.json``.
-
-    ms-93 e-3209: resolve across dev checkout vs pipx/brew wheel. Falls back
-    to the git-style path when discovery is unavailable so idempotency /
-    uninstall matching (which keys on the basename) keeps working.
-    """
     script = _resolve_script(install_root, basename) or (
         install_root / "scripts" / basename
     )
@@ -212,7 +140,6 @@ def _hook_command(install_root: Path, basename: str = HOOK_SCRIPT_BASENAME) -> s
 
 
 def _hook_entry(install_root: Path, cwd: Path) -> dict:
-    """The Codex hook entry shape we write into ``hooks.json``."""
     return {
         "hooks": [
             {
@@ -225,7 +152,6 @@ def _hook_entry(install_root: Path, cwd: Path) -> dict:
 
 
 def _post_tool_hook_entry(install_root: Path, cwd: Path) -> dict:
-    """PostToolUse(Bash) entry for commit/push/deploy detection."""
     return {
         "matcher": "^Bash$",
         "hooks": [
@@ -241,13 +167,6 @@ def _post_tool_hook_entry(install_root: Path, cwd: Path) -> dict:
 
 
 def _halt_hook_entry(install_root: Path, cwd: Path) -> dict:
-    """PostToolUse(.*) entry for the remote-STOP halt check (= ms-160 e-5856).
-
-    Matcher ``.*`` (not ``^Bash$``) so the halt surfaces after EVERY tool
-    call — a loop of non-Bash tools must still be stoppable. Like the
-    commit-detection PostToolUse hook it runs in the session cwd and
-    discovers the Beacon root from there, so it carries no ``--cwd``.
-    """
     return {
         "matcher": ".*",
         "hooks": [
@@ -263,12 +182,6 @@ def _halt_hook_entry(install_root: Path, cwd: Path) -> dict:
 
 
 def _is_our_hook(entry: dict, basename: str = HOOK_SCRIPT_BASENAME) -> bool:
-    """Detect a beacon-owned hook entry across upgrades.
-
-    Match on the basename of the script file so absolute-path changes
-    (= different ``BEACON_INSTALL_ROOT`` between sessions) still resolve
-    to "ours" for uninstall / idempotency purposes.
-    """
     for h in (entry or {}).get("hooks", []) or []:
         cmd = str(h.get("command", ""))
         if basename in cmd:
@@ -305,12 +218,6 @@ def _save_hooks_json(data: dict) -> None:
 
 
 def _install_project_guidance(cwd: Path) -> tuple[str, str]:
-    """Install/update Beacon's managed section in ``<cwd>/AGENTS.md``.
-
-    This is the Codex-side counterpart of Claude Code's
-    ``beacon skill install`` → ``CLAUDE.md`` integration. Existing project
-    instructions remain byte-for-byte outside the managed marker pair.
-    """
     path = cwd / "AGENTS.md"
     try:
         current = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -349,32 +256,12 @@ def _install_project_guidance(cwd: Path) -> tuple[str, str]:
     return verdict, str(path)
 
 
-# ------------------------------------------------------------------ #
-# Codex sandbox network access (ms-93 / e-3000)
-#
-# Codex runs model-generated shell commands inside a ``workspace-write``
-# sandbox whose ``network_access`` defaults to false. That silently
-# breaks every beacon cloud call the Codex agent makes: DNS resolution of
-# ``beacon-ai.dev`` fails with ``socket.gaierror [Errno 8]`` and all cloud
-# API access dies (observed in the 2026-07-07 Codex dogfood). We
-# idempotently ensure ``[sandbox_workspace_write] network_access = true``
-# in the user-global Codex config so the sandboxed ``beacon`` CLI can
-# reach cloud. This is a dependency-free TOML edit (Python 3.9 has no
-# ``tomllib`` / ``tomli_w``) that preserves all existing config content.
-# ------------------------------------------------------------------ #
-
 CODEX_CONFIG_PATH = _codex_home() / "config.toml"
 _SANDBOX_TABLE = "sandbox_workspace_write"
 _NET_KEY = "network_access"
 
 
 def _table_of_line(line: str):
-    """Return the bare table name for a ``[table]`` header line.
-
-    Array-of-tables (``[[x]]``) returns a non-target sentinel so callers
-    treat it as a scope change away from our target table. Non-header
-    lines return ``None``.
-    """
     s = line.strip()
     if s.startswith("[[") and s.endswith("]]"):
         return "\x00array-of-tables"
@@ -384,10 +271,6 @@ def _table_of_line(line: str):
 
 
 def _bool_kv(line: str):
-    """For a ``key = value`` line, return ``(key, is_true)`` or ``None``.
-
-    Values here are booleans, so a bare ``#`` reliably marks a comment.
-    """
     body = line.split("#", 1)[0]
     if "=" not in body:
         return None
@@ -396,13 +279,6 @@ def _bool_kv(line: str):
 
 
 def _ensure_codex_network_access(config_path: Path = None):
-    """Idempotently ensure the Codex sandbox allows network access.
-
-    Returns ``(verdict, detail)`` where verdict is one of
-    ``already`` / ``inserted`` / ``updated`` / ``created`` / ``error``.
-    Best-effort: never raises. On unreadable/unwritable config it returns
-    ``("error", msg)`` so the caller can warn without failing the install.
-    """
     path = config_path or CODEX_CONFIG_PATH
     try:
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -411,10 +287,10 @@ def _ensure_codex_network_access(config_path: Path = None):
 
     lines = text.splitlines()
 
-    cur_table = None            # None = root scope
-    table_header_idx = -1       # index of the [sandbox_workspace_write] header
-    table_net_idx = -1          # network_access line inside that table
-    dotted_idx = -1             # root-scope `sandbox_workspace_write.network_access`
+    cur_table = None
+    table_header_idx = -1
+    table_net_idx = -1
+    dotted_idx = -1
     satisfied = False
     dotted_key = f"{_SANDBOX_TABLE}.{_NET_KEY}"
 
@@ -440,21 +316,17 @@ def _ensure_codex_network_access(config_path: Path = None):
         return "already", str(path)
 
     if table_net_idx >= 0:
-        # Flip the existing (false/other) line to true, preserving indent.
         raw = lines[table_net_idx]
         indent = raw[: len(raw) - len(raw.lstrip())]
         lines[table_net_idx] = f"{indent}{_NET_KEY} = true"
         verdict = "updated"
     elif table_header_idx >= 0:
-        # Table exists but no network_access line — insert after the header.
         lines.insert(table_header_idx + 1, f"{_NET_KEY} = true")
         verdict = "inserted"
     elif dotted_idx >= 0:
-        # Root dotted key present but false — flip to true.
         lines[dotted_idx] = f"{dotted_key} = true"
         verdict = "updated"
     else:
-        # Absent entirely — append a fresh table block.
         if lines and lines[-1].strip() != "":
             lines.append("")
         lines.append(f"[{_SANDBOX_TABLE}]")
@@ -473,7 +345,6 @@ def _ensure_codex_network_access(config_path: Path = None):
 
 
 def cmd_ensure_network() -> int:
-    """Standalone entry point for the network_access ensure (idempotent)."""
     verdict, detail = _ensure_codex_network_access()
     if verdict == "already":
         print(f"codex-config: sandbox network_access already enabled ({detail})")
@@ -491,7 +362,6 @@ def cmd_ensure_network() -> int:
 def _merge_hook_entry(
     data: dict, event: str, desired: dict, basename: str, cwd: Path,
 ) -> tuple[bool, str]:
-    """Merge one cwd-scoped Beacon hook. Return (changed, verdict)."""
     bucket = data["hooks"].setdefault(event, [])
     if not isinstance(bucket, list):
         raise RuntimeError(f"~/.codex/hooks.json `hooks.{event}` is not an array.")
@@ -499,8 +369,6 @@ def _merge_hook_entry(
         if not _is_our_hook(entry, basename):
             continue
         existing_cmd = (entry.get("hooks") or [{}])[0].get("command", "")
-        # UserPromptSubmit commands carry --cwd. PostToolUse runs in the
-        # session cwd and has one shared entry, so its basename is sufficient.
         same_scope = str(cwd) in existing_cmd if event == HOOK_EVENT else True
         if not same_scope:
             continue
@@ -513,11 +381,6 @@ def _merge_hook_entry(
 
 
 def cmd_install_hook(install_root: Path, cwd: Path) -> int:
-    """Idempotently merge UserPromptSubmit + PostToolUse into hooks.json.
-
-    Also ensures the Codex sandbox can reach beacon cloud (ms-93 / e-3000)
-    so cloud calls from inside Codex don't die on DNS resolution.
-    """
     guidance_verdict, guidance_detail = _install_project_guidance(cwd)
     if guidance_verdict == "error":
         print(f"agents-guidance: error: {guidance_detail}", file=sys.stderr)
@@ -575,7 +438,6 @@ def cmd_install_hook(install_root: Path, cwd: Path) -> int:
 
 
 def cmd_uninstall_hook(cwd: Path) -> int:
-    """Remove our UserPromptSubmit + PostToolUse entries."""
     if not CODEX_HOOKS_PATH.is_file():
         print("hook: ~/.codex/hooks.json not found (already absent)")
         return 0
@@ -600,10 +462,6 @@ def cmd_uninstall_hook(cwd: Path) -> int:
                 continue
             keep.append(entry)
         data["hooks"][event] = keep
-    # PostToolUse is intentionally shared across cwd values because Codex runs
-    # it in the active session cwd and the detector discovers the Beacon root
-    # from hook input. Remove it only after the final Beacon inbox entry is
-    # gone, preserving automation for other installed project bridges.
     inbox_bucket = data.get("hooks", {}).get(HOOK_EVENT, [])
     has_beacon_cwd = any(_is_our_hook(e) for e in inbox_bucket)
     if not has_beacon_cwd:
@@ -638,7 +496,6 @@ def cmd_start(
     pid = _read_pid(cwd)
     if pid:
         print(f"daemon: already running (pid={pid})")
-        # Still ensure the hook is installed (= idempotent contract).
         cmd_install_hook(install_root, cwd)
         return 0
     _clean_stale_pidfile(cwd)
@@ -686,18 +543,11 @@ def cmd_start(
     if app_server_url:
         daemon_argv.extend(["--app-server-url", app_server_url])
 
-    # ms-93 e-3209: point BEACON_INSTALL_ROOT at the root the daemon actually
-    # loads from (git repo root, or the beacon_cli package for a wheel), which
-    # is the parent of the resolved script's scripts/ dir. Using the raw
-    # install_root here would be wrong for a plugin-cache install (no lib/).
     daemon_root = daemon_script.parent.parent
     daemon_env = {**os.environ, "BEACON_INSTALL_ROOT": str(daemon_root)}
     if app_server:
-        # Env-var duplicate of the flag so a stale daemon argv (= old
-        # supervisor) can't silently flip the opt-in off on restart.
         daemon_env["BEACON_CODEX_APP_SERVER"] = "1"
     if armed:
-        # Same env-var safety for the autonomous reply opt-in.
         daemon_env["BEACON_CODEX_ARMED"] = "1"
     if codex_thread_id:
         daemon_env["BEACON_CODEX_THREAD_ID"] = codex_thread_id
@@ -708,7 +558,6 @@ def cmd_start(
     if app_server_url:
         daemon_env["BEACON_CODEX_APP_SERVER_URL"] = app_server_url
 
-    # Detach so the daemon survives the bridge's exit.
     proc = subprocess.Popen(
         daemon_argv,
         stdin=subprocess.DEVNULL,
@@ -717,7 +566,6 @@ def cmd_start(
         start_new_session=True,
         env=daemon_env,
     )
-    # Give the daemon a beat to write its pidfile + session pointer.
     for _ in range(20):
         time.sleep(0.1)
         new_pid = _read_pid(cwd)
@@ -753,25 +601,11 @@ def cmd_stop(cwd: Path) -> int:
     except PermissionError:
         print(f"daemon: cannot signal pid={pid} (permission denied)", file=sys.stderr)
         return 1
-    # Wait for the daemon's graceful close (heartbeat shutdown + pidfile unlink).
-    # 10s window: the shutdown path sends a final heartbeat to the server with
-    # shutdown=True (= network call) before unlinking the pidfile. 3s was
-    # sometimes too tight on slower networks, which made `restart` bail
-    # before `start` (ms-93 / e-2508 Codex re-dogfood FINDING #4, 2026-06-26).
     for _ in range(100):
         time.sleep(0.1)
         if _read_pid(cwd) == 0:
             print(f"daemon: stopped (pid={pid})")
             return 0
-    # Daemon didn't exit gracefully in 10s. A stuck shutdown path (e.g. the
-    # final shutdown=True heartbeat hanging on a slow / unreachable network,
-    # or app_server_client.stop() blocking) must not leave the old daemon and
-    # its pidfile alive: the subsequent `start` would see a live pid, no-op as
-    # "already running", and never apply the new config. That is exactly how a
-    # `bcodex` restart silently kept a stale pull-only daemon and dropped the
-    # app-server (wake) upgrade (ms-93 / e-3110). Escalate to SIGKILL so the
-    # stop is guaranteed. We forfeit the graceful shutdown=True server stamp,
-    # but the server's poll-health marks the sid stale within ~30s regardless.
     print(
         f"daemon: SIGTERM sent to pid={pid} did not exit in 10s; escalating to SIGKILL.",
         file=sys.stderr,
@@ -779,7 +613,6 @@ def cmd_stop(cwd: Path) -> int:
     try:
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
-        # Exited between the last poll and the SIGKILL — treat as a clean stop.
         _clean_stale_pidfile(cwd)
         print(f"daemon: stopped (pid={pid})")
         return 0
@@ -789,8 +622,6 @@ def cmd_stop(cwd: Path) -> int:
             file=sys.stderr,
         )
         return 1
-    # Wait for the kernel to reap the killed process, then clean the pidfile
-    # the dead daemon never got to unlink itself.
     for _ in range(20):
         time.sleep(0.1)
         if _read_pid(cwd) == 0:
@@ -811,20 +642,6 @@ def cmd_restart(
     app_server_sock: str = "",
     app_server_url: str = "",
 ) -> int:
-    """Stop the daemon, clean any leftover state, then start fresh.
-
-    Does NOT gate `start` on `cmd_stop`'s exit code. Even when stop's polling
-    window times out (= pidfile cleanup didn't catch up), the daemon may
-    have actually died — in that case `_clean_stale_pidfile` below removes
-    the stale entry and `cmd_start` can proceed. This was found via
-    ms-93 / e-2508 Codex re-dogfood FINDING #4 (2026-06-26): the previous
-    `if rc != 0: return rc` gate made `restart` silently bail when the
-    daemon had stopped but the pidfile lingered.
-
-    If the daemon is genuinely still alive after `cmd_stop` returns,
-    `cmd_start` will detect the live pidfile and no-op (= matching the
-    semantics of `start` on a running daemon).
-    """
     cmd_stop(cwd)
     _clean_stale_pidfile(cwd)
     return cmd_start(
@@ -839,7 +656,6 @@ def cmd_restart(
 
 
 def cmd_status(install_root: Path, cwd: Path) -> int:
-    # Hook status.
     hook_marker = "absent"
     try:
         data = _load_hooks_json()
@@ -853,14 +669,12 @@ def cmd_status(install_root: Path, cwd: Path) -> int:
         hook_marker = f"error ({exc})"
     print(f"hook:    {hook_marker}")
 
-    # Daemon status.
     pid = _read_pid(cwd)
     if pid:
         print(f"daemon:  running ✓ (pid={pid})")
     else:
         print("daemon:  not running")
 
-    # Session pointer.
     sf = _session_file(cwd)
     if sf.is_file():
         try:
@@ -882,7 +696,6 @@ def cmd_status(install_root: Path, cwd: Path) -> int:
     else:
         print("session: (no pointer file)")
 
-    # Inbox counts.
     inbox = cwd / ".beacon" / "codex" / "inbox"
     if inbox.is_dir():
         unread = len(list(inbox.glob("*.json")))
@@ -895,7 +708,6 @@ def cmd_status(install_root: Path, cwd: Path) -> int:
 
 
 def cmd_uninstall(install_root: Path, cwd: Path) -> int:
-    """Full local teardown: stop daemon + remove hook entry for this cwd."""
     rc_stop = cmd_stop(cwd)
     rc_hook = cmd_uninstall_hook(cwd)
     return rc_stop or rc_hook

@@ -1,15 +1,3 @@
-"""ms-146 e-5346: an already-declared target-class can gain new field
-declarations — additive only.
-
-WHY the additive-only shape is the subject of most of these tests: a declaration
-is not a schema over an empty database, it is a promise about records that
-already exist. Renaming a key orphans every value written under the old name;
-removing one orphans the values themselves. Both are data loss wearing the
-costume of an edit. So the tests pin (a) adding works on every arm, (b) the
-destructive verbs are refused BY NAME with the reason, and (c) a newly-required
-field does not retroactively invalidate older records — and says so.
-"""
-
 import json
 import os
 import sys
@@ -18,9 +6,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_target  # noqa: E402
-import target_descriptor as td  # noqa: E402
+import commands
+import cmd_target
+import target_descriptor as td
 
 
 def _class():
@@ -74,10 +62,6 @@ def _desc(proj_path):
     return data["target_classes"][0]
 
 
-# ---------------------------------------------------------------------------
-# Pure layer.
-# ---------------------------------------------------------------------------
-
 def test_add_field_appends_to_each_arm():
     d = _class()
     assert td.add_field(d, {"key": "a", "label": "A"},
@@ -93,14 +77,11 @@ def test_add_field_appends_to_each_arm():
     assert [f["key"] for f in td.base_fields(d)] == ["purpose", "a"]
     assert [f["key"] for f in td.work_item_fields(d)] == ["budget_h"]
     assert [f["key"] for f in td.evidence_fields(d)] == ["moved"]
-    # fields_at_phase merges base + that phase's own extension, in that order
     assert [f["key"] for f in td.fields_at_phase(d, "started")] \
         == ["purpose", "a", "enough_line"]
 
 
 def test_add_field_refuses_a_duplicate_key_on_the_same_arm():
-    """Re-declaring is a redefine in disguise: the new declaration would win for
-    readers while records written under the old one keep the old meaning."""
     d = _class()
     assert td.add_field(d, {"key": "purpose", "label": "again"}) != []
     assert len(td.base_fields(d)) == 1, "nothing may be written on refusal"
@@ -141,10 +122,6 @@ def test_records_missing_field_counts_targets_and_children():
                                     arm=td.FIELD_ARM_EVIDENCE) == 1
 
 
-# ---------------------------------------------------------------------------
-# CLI layer.
-# ---------------------------------------------------------------------------
-
 def test_cli_adds_a_required_work_item_field(proj, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_REQUIRED_WI_FIELDS",
@@ -153,7 +130,6 @@ def test_cli_adds_a_required_work_item_field(proj, monkeypatch, capsys):
     assert [f["key"] for f in td.work_item_fields(_desc(proj))] == ["budget_h"]
     out = capsys.readouterr().out
     assert "budget_h" in out and "[必須]" in out
-    # the retroactivity consequence is STATED, not discovered later
     assert "既存 1 件" in out and "遡って無効にはしません" in out
 
 
@@ -168,7 +144,6 @@ def test_cli_adds_a_phase_field(proj, monkeypatch, capsys):
 
 
 def test_cli_applies_all_or_nothing(proj, monkeypatch):
-    """A typo in the second flag must not leave the class half-updated."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_WI_FIELDS",
                        "budget_h:予算:number\nbad_one:X:blob\n")
@@ -208,7 +183,6 @@ def test_cli_refuses_an_unknown_class_and_names_the_declared_ones(
 
 
 def test_cli_refuses_an_empty_update(proj, monkeypatch):
-    """Nothing to add is a mistake, not a successful no-op."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     with pytest.raises(SystemExit) as e:
         cmd_target.cmd_target_class_update()
@@ -216,7 +190,6 @@ def test_cli_refuses_an_empty_update(proj, monkeypatch):
 
 
 def test_existing_records_survive_the_update(proj, monkeypatch):
-    """The whole point of e-5346: updating must not orphan what already exists."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_REQUIRED_WI_FIELDS", "budget_h:予算:number\n")
     cmd_target.cmd_target_class_update()

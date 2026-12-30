@@ -1,15 +1,3 @@
-"""Tests for ms-93 / e-2497 Codex receive-loop primitives.
-
-Pins the contract between the daemon (= scripts/codex-receive-loop.py)
-and the inbox hook (= scripts/codex-inbox-hook.py):
-
-- heartbeat survives transport errors without crashing the loop
-- poll_inbox_once persists events addressed to us, ignores others
-- a poll batch is deduped by the in-memory ``since`` watermark even
-  when the server ignores the ``since`` query param
-- inbox files live until the hook archives them (= no double-injection)
-"""
-
 import json
 import os
 import sys
@@ -22,14 +10,7 @@ import codex_receive_loop as crl
 import bus_protocol as bp
 
 
-# ------------------------------------------------------------------ #
-# Fake API client (one place, used by all the tests below)
-# ------------------------------------------------------------------ #
-
-
 class _FakeApi:
-    """Minimal stand-in with controllable get/put/post outcomes."""
-
     def __init__(self):
         self.put_calls = []
         self.post_calls = []
@@ -58,11 +39,6 @@ class _FakeApi:
         return {}
 
 
-# ------------------------------------------------------------------ #
-# Heartbeat
-# ------------------------------------------------------------------ #
-
-
 class TestHeartbeat:
     def test_returns_true_and_calls_put(self):
         api = _FakeApi()
@@ -89,9 +65,6 @@ class TestHeartbeat:
         assert ok is False
 
     def test_body_mirrors_bus_mjs_heartbeat_shape(self):
-        # Must match channel/bus-heartbeat.mjs::buildHeartbeatBody so the
-        # server's poll-health computation (e-1318) treats Codex like
-        # the Claude Code bridge.
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -115,11 +88,6 @@ class TestHeartbeat:
         assert body["shutdown"] is True
 
     def test_stamps_top_level_agent_kind_from_actor(self):
-        # e-3091 follow-up: the session doc's top-level ``agent.kind`` must be
-        # set (mirroring bus.mjs cold-start) so identity_resolve.agent_kind_of
-        # returns "codex" and resolve_stable_identity(agent_kind="codex")
-        # matches the Codex row. Derived from actor.agent_kind (the daemon
-        # always passes it).
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -129,8 +97,6 @@ class TestHeartbeat:
         assert body["agent"] == {"kind": "codex"}
 
     def test_no_top_level_agent_when_actor_lacks_agent_kind(self):
-        # actor.agent (a machine label) alone must NOT populate the structural
-        # top-level agent.kind — only the explicit agent_kind field does.
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -140,9 +106,6 @@ class TestHeartbeat:
         assert "agent" not in body
 
     def test_stamps_top_level_cwd_when_supplied(self):
-        # e-2516: the session doc must carry a top-level ``cwd`` (mirroring
-        # bus.mjs collectLayer1Where) so `beacon sessions --live` can show which
-        # working directory each Codex session runs in (multi-cwd disambiguation).
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -153,8 +116,6 @@ class TestHeartbeat:
         assert body["cwd"] == "/Users/x/repo"
 
     def test_no_cwd_field_when_not_supplied(self):
-        # Absent cwd must not inject an empty field (keeps the body clean and
-        # avoids overwriting a previously-stamped cwd with "").
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -164,7 +125,6 @@ class TestHeartbeat:
         assert "cwd" not in body
 
     def test_no_cwd_when_actor_absent(self):
-        # cwd rides the actor (cold-start / refresh) path, not every poll.
         api = _FakeApi()
         crl.heartbeat_to_server(
             api, project_id="p", session_id="s",
@@ -172,11 +132,6 @@ class TestHeartbeat:
         )
         _path, body = api.put_calls[0]
         assert "cwd" not in body
-
-
-# ------------------------------------------------------------------ #
-# Persist + ack
-# ------------------------------------------------------------------ #
 
 
 class TestPersistInboxEvent:
@@ -219,10 +174,6 @@ class TestAckEvent:
         assert api.post_calls == []
 
     def test_transport_failure_prints_stderr_warning(self, capsys):
-        # Codex 2026-06-26 dogfood (= Gx0VhYhthfqneAdp4XVS) found the
-        # silent ``except`` here was the false-negative source. Ensure
-        # the failure is observable on stderr without changing the
-        # fire-and-forget contract.
         api = _FakeApi()
         api.post_should_raise = True
         ok = crl.ack_event(
@@ -232,11 +183,6 @@ class TestAckEvent:
         assert ok is False
         captured = capsys.readouterr()
         assert "ack opened for evt-99 failed" in captured.err
-
-
-# ------------------------------------------------------------------ #
-# poll_inbox_once
-# ------------------------------------------------------------------ #
 
 
 class TestPollInboxOnce:
@@ -261,7 +207,6 @@ class TestPollInboxOnce:
         assert n == 1
         assert latest == "2026-06-25T10:00:00Z"
         assert (tmp_path / ".beacon" / "codex" / "inbox" / "evt-1.json").is_file()
-        # delivered ack POSTed.
         assert any(p[0].endswith("/ack") for p in api.post_calls)
 
     def test_drops_self_sent(self, tmp_path):
@@ -285,8 +230,6 @@ class TestPollInboxOnce:
         assert n == 0
 
     def test_dedupes_via_since_watermark(self, tmp_path):
-        # Server ignores ?since and returns the same event again — we
-        # must NOT persist it twice.
         api = _FakeApi()
         api.get_returns = [
             [self._event(event_id="evt-1", created_at="2026-06-25T10:00:00Z")],
@@ -301,7 +244,7 @@ class TestPollInboxOnce:
             api, project_id="proj-1", session_id="codex-1-abc",
             since=latest1, cwd=str(tmp_path),
         )
-        assert n2 == 0  # filtered by watermark
+        assert n2 == 0
 
     def test_empty_response_returns_zero(self, tmp_path):
         api = _FakeApi()
@@ -313,11 +256,6 @@ class TestPollInboxOnce:
         assert n == 0
 
     def test_on_kept_event_fires_for_persisted_events_only(self, tmp_path):
-        """ms-93 / e-2519 app-server wiring: callback only fires for kept
-        events (= post-filter, post-persist). Self-sent / wrong-recipient
-        / watermark-suppressed events must NOT trigger the autonomous
-        push path because they would have been silently injected into
-        the long-lived Codex turn worker."""
         api = _FakeApi()
         kept_event = self._event(event_id="evt-keep")
         self_sent = self._event(
@@ -336,9 +274,6 @@ class TestPollInboxOnce:
         assert seen == ["evt-keep"]
 
     def test_on_kept_event_exception_does_not_break_persistence(self, tmp_path):
-        """Pull-on-prompt path is authoritative; an autonomous-path
-        callback exception must not roll back the inbox file or skip
-        the rest of the events."""
         api = _FakeApi()
         evt_a = self._event(event_id="evt-a", created_at="2026-06-25T10:00:00Z")
         evt_b = self._event(event_id="evt-b", created_at="2026-06-25T10:01:00Z")
@@ -353,17 +288,11 @@ class TestPollInboxOnce:
             since="", cwd=str(tmp_path),
             on_kept_event=_raise_on_a,
         )
-        # Both events still persisted (= callback failures swallowed).
         assert n == 2
         assert (tmp_path / ".beacon" / "codex" / "inbox" / "evt-a.json").is_file()
         assert (tmp_path / ".beacon" / "codex" / "inbox" / "evt-b.json").is_file()
 
     def test_app_server_mode_can_skip_hook_inbox_persistence(self, tmp_path):
-        """App-server push mode must not race UserPromptSubmit hook archiving.
-
-        When ``persist_kept=False`` the kept event still reaches the callback,
-        but no top-level inbox file is created for the hook to read/archive.
-        """
         api = _FakeApi()
         api.get_returns = [[self._event(event_id="evt-push")]]
         seen = []
@@ -379,7 +308,6 @@ class TestPollInboxOnce:
         assert crl.list_inbox_events(cwd=str(tmp_path)) == []
 
     def test_app_server_failure_persists_hook_fallback(self, tmp_path):
-        """A failed autonomous dispatch must not consume the only DM copy."""
         api = _FakeApi()
         api.get_returns = [[self._event(event_id="evt-fallback")]]
 
@@ -414,10 +342,6 @@ class TestPollInboxOnce:
         return base
 
     def test_stop_signal_always_persists_and_never_dispatches(self, tmp_path):
-        """ms-160 e-5856: a remote STOP is a kill-switch — it must land in the
-        file inbox for the PostToolUse halt hook even in armed+app-server mode
-        (persist_kept=False), and must NEVER be handed to on_kept_event (the
-        loop we are halting must not 'answer' its own STOP as a reply turn)."""
         api = _FakeApi()
         api.get_returns = [[self._stop_event()]]
         seen = []
@@ -429,7 +353,7 @@ class TestPollInboxOnce:
         )
         assert n == 1
         assert latest == "2026-06-25T10:05:00Z"
-        assert seen == []  # a STOP is not a reply-worthy turn
+        assert seen == []
         inbox = crl.list_inbox_events(cwd=str(tmp_path))
         assert [row["event"]["event_id"] for row in inbox] == ["evt-stop"]
 
@@ -441,11 +365,6 @@ class TestPollInboxOnce:
             since="prev", cwd=str(tmp_path),
         )
         assert (latest, n) == ("prev", 0)
-
-
-# ------------------------------------------------------------------ #
-# Hook contract: list + archive
-# ------------------------------------------------------------------ #
 
 
 class TestInboxFileLifecycle:
@@ -472,7 +391,6 @@ class TestInboxFileLifecycle:
         archived = crl.archive_inbox_event(entries[0]["path"], cwd=str(tmp_path))
         assert archived is not None
         assert archived.parent.name == ".read"
-        # No longer visible to a fresh list.
         assert crl.list_inbox_events(cwd=str(tmp_path)) == []
 
     def test_archive_missing_file_returns_none(self, tmp_path):
@@ -482,11 +400,6 @@ class TestInboxFileLifecycle:
         assert result is None
 
     def test_archive_collision_is_idempotent(self, tmp_path):
-        # Codex 2026-06-26 blocker #4: daemon restart re-persisted the
-        # same event into the top-level inbox; the next hook archive
-        # collided with a stale ``.read/<event_id>.json`` and the file
-        # was lost. The new contract suffixes the conflicting dest so
-        # neither version is silently overwritten.
         crl.persist_inbox_event(
             {"event_id": "evt-1", "payload": {"text": "v1"}},
             cwd=str(tmp_path),
@@ -494,7 +407,6 @@ class TestInboxFileLifecycle:
         first_entry = crl.list_inbox_events(cwd=str(tmp_path))[0]
         crl.archive_inbox_event(first_entry["path"], cwd=str(tmp_path))
 
-        # Simulate daemon restart: same event_id reappears.
         crl.persist_inbox_event(
             {"event_id": "evt-1", "payload": {"text": "v2"}},
             cwd=str(tmp_path),
@@ -502,16 +414,12 @@ class TestInboxFileLifecycle:
         second_entry = crl.list_inbox_events(cwd=str(tmp_path))[0]
         archived = crl.archive_inbox_event(second_entry["path"], cwd=str(tmp_path))
         assert archived is not None
-        # No surviving top-level file (= no double inject next hook).
         assert crl.list_inbox_events(cwd=str(tmp_path)) == []
-        # Both versions preserved in .read/.
         read_dir = tmp_path / ".beacon" / "codex" / "inbox" / ".read"
         assert sum(1 for _ in read_dir.iterdir()) == 2
 
 
 class TestArchiveFiresOpenedAck:
-    """Codex 2026-06-26 silent drift #3 fix — opened ack on hook archive."""
-
     def test_archive_with_api_posts_opened(self, tmp_path):
         api = _FakeApi()
         crl.persist_inbox_event(
@@ -539,31 +447,25 @@ class TestArchiveFiresOpenedAck:
             cwd=str(tmp_path),
         )
         entry = crl.list_inbox_events(cwd=str(tmp_path))[0]
-        # No api kwarg → no network call; archive still succeeds.
         path = crl.archive_inbox_event(entry["path"], cwd=str(tmp_path))
         assert path is not None
 
 
 class TestPollInboxOnceDriftFixes:
-    """The three silent drifts from Codex 2026-06-26 dogfood."""
-
     def test_does_not_persist_dm_without_recipient(self, tmp_path):
-        # Codex blocker #1 root cause: dm channel + no recipient slipped
-        # through as a "broadcast" in the pre-protocol implementation.
         api = _FakeApi()
         api.get_returns = [[{
             "event_id": "evt-bc",
             "created_at": "2026-06-26T01:00:00Z",
             "channel": "dm",
             "sender_session_id": "other",
-            "payload": {"text": "broadcast"},  # no recipient_session_id
+            "payload": {"text": "broadcast"},
         }]]
         _latest, n = crl.poll_inbox_once(
             api, project_id="proj-1", session_id="codex-1-abc",
             since="", cwd=str(tmp_path),
         )
         assert n == 0
-        # delivered ack still fires (e-1348 rule), but not opened.
         assert any(p[0].endswith("/ack") for p in api.post_calls)
 
     def test_does_not_persist_channel_outside_allowlist(self, tmp_path):
@@ -583,39 +485,18 @@ class TestPollInboxOnceDriftFixes:
         assert n == 0
 
 
-# ------------------------------------------------------------------ #
-# should_persist_kept — inbox fallback vs blackhole (= ms-93 / e-3156)
-# ------------------------------------------------------------------ #
-
-
 class TestShouldPersistKept:
-    """The inbox fallback must survive UNLESS the app-server is present AND
-    armed. Regression guard for the non-armed app-server DM blackhole where a
-    kept DM was dispatched to a silent background turn and never surfaced to
-    the human (2026-07-10, reported by Codex)."""
-
     def test_no_app_server_pull_only_persists(self):
-        # Pure pull-on-prompt (no app-server): the inbox IS the only path.
         assert crl.should_persist_kept(has_app_server=False, armed=False) is True
 
     def test_no_app_server_armed_persists(self):
-        # armed without an app-server (= exec-worker path) still needs inbox.
         assert crl.should_persist_kept(has_app_server=False, armed=True) is True
 
     def test_app_server_not_armed_persists(self):
-        # THE BUG: non-armed app-server dispatched a silent turn and dropped
-        # the inbox → blackhole. Must now keep the inbox fallback.
         assert crl.should_persist_kept(has_app_server=True, armed=False) is True
 
     def test_app_server_armed_skips_inbox(self):
-        # Only here is the autonomous reply the surfacing path, so the inbox
-        # fallback is redundant (= preserve the pre-bug behavior).
         assert crl.should_persist_kept(has_app_server=True, armed=True) is False
-
-
-# ------------------------------------------------------------------ #
-# merge_allowed_channels (= channel/bus.mjs ALLOWED_CHANNELS parity, e-5804)
-# ------------------------------------------------------------------ #
 
 
 class TestMergeAllowedChannels:
@@ -627,9 +508,9 @@ class TestMergeAllowedChannels:
         env = {"BEACON_CHANNEL_ALLOWLIST": "dm, custom-a , custom-b"}
         got = crl.merge_allowed_channels(str(tmp_path), environ=env)
         assert "custom-a" in got and "custom-b" in got
-        assert got.count("dm") == 1  # dm is a default → not duplicated
+        assert got.count("dm") == 1
         for ch in bp.DEFAULT_ALLOWED_CHANNELS:
-            assert ch in got  # defaults preserved
+            assert ch in got
 
     def test_project_bus_auto_execute_channels_merged(self, tmp_path):
         beacon = tmp_path / ".beacon"
@@ -637,7 +518,7 @@ class TestMergeAllowedChannels:
         (beacon / "project.json").write_text(json.dumps(
             {"bus_auto_execute_channels": ["operation-trigger", "proj-x"]}))
         got = crl.merge_allowed_channels(str(tmp_path), environ={})
-        assert "proj-x" in got  # operation-trigger is already a default
+        assert "proj-x" in got
 
     def test_malformed_project_json_is_ignored(self, tmp_path):
         beacon = tmp_path / ".beacon"
@@ -647,8 +528,6 @@ class TestMergeAllowedChannels:
         assert got == bp.DEFAULT_ALLOWED_CHANNELS
 
     def test_superset_defaults_kept_even_if_env_omits_them(self, tmp_path):
-        # A session must not be able to opt OUT of the protocol defaults; env
-        # only ADDs (same posture as the stop-signal exemption).
         got = crl.merge_allowed_channels(
             str(tmp_path), environ={"BEACON_CHANNEL_ALLOWLIST": "only-this"})
         for ch in bp.DEFAULT_ALLOWED_CHANNELS:
@@ -672,7 +551,7 @@ class TestPollHonorsMergedAllowlist:
             "created_at": "2026-06-25T11:00:00Z",
             "channel": channel,
             "sender_session_id": "other-sid",
-            "payload": {"text": "hi"},  # no recipient stamp (broadcast-style)
+            "payload": {"text": "hi"},
         }
 
     def test_project_opted_channel_is_kept(self, tmp_path):
@@ -692,6 +571,6 @@ class TestPollHonorsMergedAllowlist:
         api.get_returns = [[self._event("random-ch")]]
         _latest, n = crl.poll_inbox_once(
             api, project_id="p", session_id="codex-1-abc",
-            since="", cwd=str(tmp_path),  # default allowlist, random-ch not in it
+            since="", cwd=str(tmp_path),
         )
         assert n == 0

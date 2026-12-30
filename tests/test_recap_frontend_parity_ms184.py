@@ -1,27 +1,3 @@
-"""ms-184 — `beacon recap` の旗 → env 写像が両フロントで一致することの試験.
-
-なぜ要るか
-==========
-`scripts/check-cli-help-drift.py` の旗パリティ (`REQUIRED_FLAG_PARITY`) は
-bash 側の `cmd_<verb>()` **関数**から旗を読む形なので、case arm として書かれた
-動詞 (`attention` / `session working` / `bus send` / そして `recap`) を
-**構造的に見られない**。そのスクリプト自身のコメントが、その形の動詞は専用の
-パリティ試験で留めると索引している。これがその `recap` 版。
-
-実測した穴 (独立 maintainability レビュー PR#803):
-`tests/test_recap_entrypath_ms184.py` の旗検査は、**Skill の例文に出てくる旗**
-しか突き合わせていなかった (= `--project` / `--since` / `--json` の 3 つ)。
-`--evidence` / `--limit` / `--from` / `--to` の 4 つは両フロントに正しく配線
-されてはいるが、**bash の `--evidence)` を消しても全部緑のまま通る**。
-覆われていたのは偶然 (Skill の散文が偶々その旗を使っていた) で、契約では
-なかった。この repo の動機づけ事故 (PR #74 で Windows の `session` /
-`channel install` が落ちた件) と同じ型。
-
-やり方は既存の作法に倣う: 両フロントを**同じ argv で実際に起動**し、
-`commands.py` へ渡す env を突き合わせる。旗の名前の有無ではなく写像を見るので、
-「宣言はあるが値が流れない」も捕まる。
-"""
-
 from __future__ import annotations
 
 import io
@@ -36,9 +12,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: commands.py を env 印字スタブに差し替える。recap は BEACON_RECAP_PROJECT /
-#: BEACON_SINCE / BEACON_FROM / BEACON_TO / BEACON_EVIDENCE / BEACON_LIMIT /
-#: BEACON_JSON を使うので、その前置きを拾う。
 _STUB = '''\
 import json, os, sys
 want = ("BEACON_RECAP_", "BEACON_SINCE", "BEACON_FROM", "BEACON_TO",
@@ -50,7 +23,6 @@ print(json.dumps({"subcmd": sys.argv[1], "env": keys}, ensure_ascii=False))
 
 @pytest.fixture
 def stub_tree(tmp_path):
-    """commands.py を env 印字スタブに差し替えた影の木 (実データには触れない)."""
     shutil.copytree(ROOT / "bin", tmp_path / "bin")
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -105,9 +77,6 @@ def _run_python(stub_tree, argv):
     return captured
 
 
-#: (argv, 期待される commands.py key, 期待される env の部分集合).
-#: **recap の全旗を 1 件以上の case で通す** — Skill の散文が偶々使う旗だけ、
-#: という偶然の覆いにしない。
 CASES = [
     (["recap", "targets", "--since", "yesterday"],
      "recap_targets", {"BEACON_SINCE": "yesterday"}),
@@ -132,7 +101,6 @@ CASES = [
                          ids=[" ".join(c[0]) for c in CASES])
 def test_both_frontends_hand_commands_py_the_same_env(stub_tree, argv, subcmd,
                                                       expected):
-    """同じ argv を両フロントに与え、commands.py へ渡る key と env を比べる."""
     bash = _bash_payload(_run_bash(stub_tree, argv))
     py = _run_python(stub_tree, argv)
 
@@ -150,25 +118,12 @@ def test_both_frontends_hand_commands_py_the_same_env(stub_tree, argv, subcmd,
             "Windows / pipx 利用者はこの旗が効かない")
 
 
-#: 旗のうち **env に流れない** もの = 拒否されるのが正しい挙動。被覆表から
-#: 黙って除外すると「覆われているつもり」が再発するので、どの試験が代わりに
-#: 留めているかを名前で索引する (スクリプト側コメントが case arm 動詞について
-#: やっているのと同じ作法)。
 REFUSED_FLAGS = {
     ("projects", "--project"): "test_both_frontends_refuse_project_on_projects",
 }
 
 
 def test_both_frontends_refuse_project_on_projects(stub_tree):
-    """`recap projects --project` は両フロントで拒否され、同じ誘導を出す.
-
-    `projects` は既に所有プロジェクト全体を見るので、`--project` はこの旗を
-    付けた人が「深さ」を欲しくて「幅」の動詞を打ったことを意味する。黙って
-    無視すると、名指ししたはずの 1 プロジェクトの答えに見える 12 件の掃引が
-    返る。Python 側はこの旗を**宣言**している (宣言しないと argparse の汎用
-    エラーになり理由も誘導も消える) ので、宣言と拒否が両方在ることを実駆動で
-    確かめる。
-    """
     argv = ["recap", "projects", "--project", "p-9"]
 
     bash = _run_bash(stub_tree, argv)
@@ -186,12 +141,6 @@ def test_both_frontends_refuse_project_on_projects(stub_tree):
 
 
 def test_every_declared_flag_is_exercised_by_a_case():
-    """CASES が recap の**全旗**を覆っていることを機械で確かめる.
-
-    これが無いと、旗を 1 本足した人が CASES に足し忘れても緑のままになり、
-    「覆われているつもりの偶然」が再発する (それがこの試験の起点)。
-    母集団は Python のパーサ宣言から導出する (手書きの一覧にしない)。
-    """
     src = (ROOT / "beacon_cli" / "dispatch.py").read_text(encoding="utf-8")
     declared: dict = {}
     for sub in ("targets", "projects"):
@@ -221,7 +170,6 @@ def test_every_declared_flag_is_exercised_by_a_case():
             "env に流れない旗なら REFUSED_FLAGS に、どの試験が留めるかを"
             "名前付きで索引すること")
 
-    # 索引した試験が実在することも確かめる (索引が腐ると黙った免除になる)
     here = set(globals())
     for (sub, flag), test_name in REFUSED_FLAGS.items():
         assert test_name in here, (

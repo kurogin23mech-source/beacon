@@ -1,35 +1,3 @@
-"""「judge に渡した差分」の印が作業フォルダをまたいで見えること (ms-119 e-7527)。
-
-**何が起きていた** (2026-11-18 実測): ``review done`` の既定の sha は 3 段
-(明示 > judge に渡した差分の印 > gh の「いまの PR head」)。段の順は正しかったが、
-2 段目の印の置き場が ``_get_triggers_dir()`` (= チェックアウトごとに別) だった。
-worktree で ``review context`` を発行し、本体で ``review done`` を打つと印が
-見つからず 3 段目に落ち、judge が一度も読んでいない差分に「実施済み」が付いた。
-PR #811 で実際にそうなり、本体の ``.beacon/triggers/`` に印は 0 件だった。
-
-この module は **本物の git (主チェックアウト + linked worktree)** で測る。
-置き場の解決を差し替えて測ると、差し替えた関数が「共有」を名乗るだけで緑になり、
-本物の ``git rev-parse --git-common-dir`` が worktree 間で同じ値を返すことを
-誰も確かめない (= この課題が塞いだ型の偽の緑)。
-
-固定する契約 (e-7527 の受入条件)
--------------------------------
-1. worktree で発行 → 本体で done: judge に渡した sha が記録される
-2. 逆向き (本体で発行 → worktree で done) も成り立つ
-3. 印が本当に無いときは「いまの head」に落ち、落ちたことが出力に出る
-4. 置き場を分裂した形 (cwd の triggers) に戻すと 1 / 2 が赤くなる
-   —— これは本 module の 1 / 2 の試験そのものが担う (変異は手で実測済み、
-   PR 本文に記録)
-
-作業フォルダごとの印から sha を決める契約 (担う試験は下の「どの印を使うか」
-「片付け」節。推し量りを持たない 3 つの規則 —— _settle_issued_sha の docstring):
-
-5. 別の作業フォルダの再発行が自分の印を黙って上書きしない
-6. 自分の印があればそれを使う。ただし他に自分より新しい別 sha の印があれば止まる。
-   自分の印が無く、他が 1 種類ならそれを使う。2 種類以上なら発行元と時刻を並べて止まる
-7. done は **使った印 1 件だけ** を片付ける (使っていない印は同じ sha でも消さない)
-"""
-
 import io
 import json
 import os
@@ -54,7 +22,6 @@ def _git(cwd, *args):
 
 @pytest.fixture
 def two_checkouts(tmp_path):
-    """主チェックアウトと linked worktree。それぞれ自分の ``.beacon/triggers`` を持つ。"""
     main = tmp_path / "main"
     main.mkdir()
     _git(main, "init", "-q", "-b", "main")
@@ -68,11 +35,6 @@ def two_checkouts(tmp_path):
 
 
 def _stand_in(monkeypatch, root):
-    """``root`` のチェックアウトで作業している状態にする。
-
-    cwd (git が共有置き場を答える根拠) と、作業記録ファイルの親 (旧い置き場) の
-    **両方** を移す。片方だけ移すと「本当は同じフォルダに居る」状態で測ることになる。
-    """
     monkeypatch.chdir(root)
     triggers = str(root / ".beacon" / "triggers")
     monkeypatch.setattr(cs, "_get_triggers_dir", lambda: triggers)
@@ -80,7 +42,6 @@ def _stand_in(monkeypatch, root):
 
 
 def _done_here(tmp_path, monkeypatch, root):
-    """``root`` で ``review done`` を 1 回打ち、(出力, 記録された sha) を返す。"""
     _stand_in(monkeypatch, root)
     monkeypatch.setattr(cs, "_review_done_dir",
                         lambda: (str(tmp_path / "ledger"), True))
@@ -108,10 +69,6 @@ def _done_here(tmp_path, monkeypatch, root):
     return out.getvalue() + err.getvalue()
 
 
-# ---------------------------------------------------------------------------
-# 前提: 本物の git が worktree 間で同じ置き場を答えること
-# ---------------------------------------------------------------------------
-
 def test_both_checkouts_resolve_the_same_place(two_checkouts, monkeypatch):
     main, wt = two_checkouts
     _stand_in(monkeypatch, main)
@@ -124,10 +81,6 @@ def test_both_checkouts_resolve_the_same_place(two_checkouts, monkeypatch):
     assert str(main / ".beacon") not in from_main, (
         "置き場が作業記録ファイルの隣 (チェックアウトごとに別) のまま")
 
-
-# ---------------------------------------------------------------------------
-# 受入条件 1 / 2: 双方向
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("issue_in, done_in", [("wt", "main"), ("main", "wt")])
 def test_a_stamp_issued_in_one_checkout_is_read_in_the_other(
@@ -142,23 +95,16 @@ def test_a_stamp_issued_in_one_checkout_is_read_in_the_other(
 
 def test_done_in_main_records_what_the_worktree_handed_the_judge(
         two_checkouts, tmp_path, monkeypatch):
-    """**本体**: worktree で発行 → 本体で done → いまの head ではなく印の sha。"""
     main, wt = two_checkouts
     _stand_in(monkeypatch, wt)
     cs.write_issued_bundle_sha("811", "o/r", "ax", ISSUED)
     out = _done_here(tmp_path, monkeypatch, main)
-    # 見るのは「何を記録したか」の 1 行だけ。出力の続きは関門の状態として
-    # いまの head を正しく名指すので、全文に head が無いことを要求すると偽の赤になる。
     recorded = [ln for ln in out.splitlines() if "対象の差分:" in ln]
     assert recorded, out
     assert ISSUED[:12] in recorded[0], (
         "judge に渡した sha でなく別の sha が記録された:\n" + out)
     assert "judge に渡した bundle の差分" in recorded[0], out
 
-
-# ---------------------------------------------------------------------------
-# 受入条件 3: 印が本当に無いときは落ち、落ちたことを言う
-# ---------------------------------------------------------------------------
 
 def test_without_any_stamp_it_falls_back_and_says_why(
         two_checkouts, tmp_path, monkeypatch):
@@ -169,10 +115,6 @@ def test_without_any_stamp_it_falls_back_and_says_why(
     assert "印が見つからなかった" in recorded[0], (
         "gh に落ちたことが出力から読めない:\n" + out)
 
-
-# ---------------------------------------------------------------------------
-# 寿命: 別のフォルダで発行した印も、PR の解決で片付く
-# ---------------------------------------------------------------------------
 
 def test_a_stamp_from_the_other_checkout_is_swept_on_resolve(
         two_checkouts, monkeypatch):
@@ -187,10 +129,6 @@ def test_a_stamp_from_the_other_checkout_is_swept_on_resolve(
     assert not cs.issued_bundle_sha_paths("811")
 
 
-# ---------------------------------------------------------------------------
-# 移行: 修正前に cwd に書かれた印も、その cwd からは読める
-# ---------------------------------------------------------------------------
-
 def test_a_legacy_stamp_in_the_cwd_is_still_read(two_checkouts, monkeypatch):
     main, _wt = two_checkouts
     _stand_in(monkeypatch, main)
@@ -200,10 +138,6 @@ def test_a_legacy_stamp_in_the_cwd_is_still_read(two_checkouts, monkeypatch):
         f.write(ISSUED + "\n")
     assert cs.issued_bundle_sha("811", "o/r", "ax") == ISSUED
 
-
-# ---------------------------------------------------------------------------
-# git の外: 共有が取れなければ cwd の triggers (= 従来どおり)
-# ---------------------------------------------------------------------------
 
 def test_outside_git_it_stays_in_the_cwd_triggers(tmp_path, monkeypatch):
     triggers = tmp_path / "triggers"
@@ -216,19 +150,11 @@ def test_outside_git_it_stays_in_the_cwd_triggers(tmp_path, monkeypatch):
 
 
 
-# ---------------------------------------------------------------------------
-# どの印を使うか: 推し量らない 3 つの規則 (_settle_issued_sha の docstring)
-#
-# 時刻で決まる規則があるので、印の時刻は os.utime で明示する (同じ秒に 2 回書くと
-# 前後が決まらず、試験が環境で揺れる)。
-# ---------------------------------------------------------------------------
-
 OTHER = "5" * 40
 THIRD = "6" * 40
 
 
 def _stamp(monkeypatch, root, sha, at, repo="o/r"):
-    """``root`` の作業フォルダとして sha の印を書き、時刻を ``at`` に固定する。"""
     _stand_in(monkeypatch, root)
     cs.write_issued_bundle_sha("811", repo, "ax", sha)
     path = cs._issued_bundle_sha_path("811", repo, "ax")
@@ -243,7 +169,6 @@ def _recorded_sha_line(out):
 
 def test_a_reissue_in_the_other_checkout_does_not_overwrite(
         two_checkouts, monkeypatch):
-    """別の作業フォルダの発行が、自分の印を黙って上書きしない。"""
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     _stamp(monkeypatch, main, OTHER, 2000)
@@ -252,7 +177,6 @@ def test_a_reissue_in_the_other_checkout_does_not_overwrite(
 
 
 def test_rule1_own_mark_wins_when_nothing_newer_elsewhere(two_checkouts, monkeypatch):
-    """規則 1: 自分の印があり、他に自分より新しい別 sha が無ければ自分の印。"""
     main, wt = two_checkouts
     _stamp(monkeypatch, main, OTHER, 1000)
     _stamp(monkeypatch, wt, ISSUED, 2000)
@@ -262,7 +186,6 @@ def test_rule1_own_mark_wins_when_nothing_newer_elsewhere(two_checkouts, monkeyp
 
 def test_rule1_stops_when_a_newer_different_mark_exists_elsewhere(
         two_checkouts, monkeypatch):
-    """規則 1 の但し書き: 他に自分より新しい別 sha があれば止まる。"""
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     _stamp(monkeypatch, main, OTHER, 2000)
@@ -273,22 +196,16 @@ def test_rule1_stops_when_a_newer_different_mark_exists_elsewhere(
 
 def test_rule1_reissue_of_an_already_done_sha_is_used(
         two_checkouts, tmp_path, monkeypatch):
-    """done 済みと同じ sha を自分が発行し直した印も、新しければそのまま使う。
-
-    以前の版は「done 記録済みの sha」を候補から外していたので、この生きた印が
-    外れて別の作業フォルダの印が黙って記録された (切り出し後の独立 AX、高確度)。
-    """
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
-    _done_here(tmp_path, monkeypatch, wt)            # ISSUED を記録 (印は片付く)
-    _stamp(monkeypatch, main, OTHER, 2000)           # 親が別の head で発行
-    _stamp(monkeypatch, wt, ISSUED, 3000)            # fork が同じ sha で再発行
+    _done_here(tmp_path, monkeypatch, wt)
+    _stamp(monkeypatch, main, OTHER, 2000)
+    _stamp(monkeypatch, wt, ISSUED, 3000)
     out = _done_here(tmp_path, monkeypatch, wt)
     assert ISSUED[:12] in _recorded_sha_line(out), out
 
 
 def test_rule2_the_only_mark_elsewhere_is_used(two_checkouts, tmp_path, monkeypatch):
-    """規則 2 (e-7527 本来の経路): 自分の印が無く、他が 1 種類ならそれを使う。"""
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     out = _done_here(tmp_path, monkeypatch, main)
@@ -297,7 +214,6 @@ def test_rule2_the_only_mark_elsewhere_is_used(two_checkouts, tmp_path, monkeypa
 
 def test_rule3_two_shas_elsewhere_stop_with_paths_and_times(
         two_checkouts, tmp_path, monkeypatch):
-    """規則 3: 自分の印が無く、他が 2 種類以上なら止まり、発行元と時刻を並べる。"""
     main, wt = two_checkouts
     third = tmp_path / "wt2"
     _git(main, "worktree", "add", "-q", "-b", "wt2", str(third))
@@ -307,16 +223,11 @@ def test_rule3_two_shas_elsewhere_stop_with_paths_and_times(
     out = _done_here(tmp_path, monkeypatch, main)
     assert "記録しません" in out and not _recorded_sha_line(out), out
     assert str(wt) in out and str(third) in out, out
-    assert "古い発行" in out, out          # 同時発行と断定しない
+    assert "古い発行" in out, out
 
 
 def test_a_worktree_without_a_triggers_folder_is_not_treated_as_gone(
         two_checkouts, tmp_path, monkeypatch):
-    """生死を推し量らない: triggers フォルダの無い作業フォルダの印も外さず止まる。
-
-    以前の版は「発行元の triggers フォルダが無い = 消えた」と読んで、生きた
-    作業フォルダの印を黙って候補から外した (切り出し後の独立 AX、高確度)。
-    """
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     os.rename(str(wt / ".beacon" / "triggers"), str(wt / ".beacon" / "t-moved"))
@@ -326,17 +237,8 @@ def test_a_worktree_without_a_triggers_folder_is_not_treated_as_gone(
         cs.issued_bundle_sha("811", "o/r", "ax")
 
 
-# ---------------------------------------------------------------------------
-# 片付け: done は使った印 1 件だけを消す
-# ---------------------------------------------------------------------------
-
 def test_done_consumes_the_mark_it_used_in_another_checkout(
         two_checkouts, tmp_path, monkeypatch):
-    """別の作業フォルダの印を使った done は、その印を片付ける。
-
-    以前の版は自分の印しか消さなかったので、worktree で発行 → 本体で done の
-    印が残り、2 巡目以降に食い違いで止まった (切り出し後の独立 AX、高確度)。
-    """
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     _done_here(tmp_path, monkeypatch, main)
@@ -348,17 +250,15 @@ def test_done_consumes_the_mark_it_used_in_another_checkout(
 
 def test_done_does_not_consume_a_mark_it_did_not_use(
         two_checkouts, tmp_path, monkeypatch):
-    """同じ sha でも、使っていない別の作業フォルダの印は消さない (AX 4 周目)。"""
     main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     _stamp(monkeypatch, main, ISSUED, 2000)
-    _done_here(tmp_path, monkeypatch, main)          # 自分 (main) の印を使う
+    _done_here(tmp_path, monkeypatch, main)
     shas_left = {m["sha"] for m in cs.issued_bundle_candidates("811", "o/r", "ax").values()}
-    assert shas_left == {ISSUED}, shas_left          # wt の印は残る
+    assert shas_left == {ISSUED}, shas_left
 
 
 def test_an_explicit_sha_leaves_the_marks_alone(two_checkouts, tmp_path, monkeypatch):
-    """--reviewed-sha で明示した done は印を使っていないので、何も消さない。"""
     _main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000)
     monkeypatch.setenv("BEACON_REVIEWED_SHA", OTHER)
@@ -369,7 +269,6 @@ def test_an_explicit_sha_leaves_the_marks_alone(two_checkouts, tmp_path, monkeyp
 
 
 def _done_here_explicit(tmp_path, monkeypatch, root, sha):
-    """``_done_here`` と同じだが ``--reviewed-sha`` を明示する。"""
     real_delenv = monkeypatch.delenv
 
     def _keep(name, raising=True):
@@ -385,7 +284,6 @@ def _done_here_explicit(tmp_path, monkeypatch, root, sha):
 
 def test_done_consumes_its_own_repoless_and_legacy_marks(
         two_checkouts, tmp_path, monkeypatch):
-    """リポジトリ名無しの印、旧い置き場の印も、使えば片付く (保守性 4 周目 / 切り出し後)。"""
     _main, wt = two_checkouts
     _stamp(monkeypatch, wt, ISSUED, 1000, repo="")
     _done_here(tmp_path, monkeypatch, wt)
@@ -414,7 +312,6 @@ def test_a_legacy_stamp_is_swept_on_resolve(two_checkouts, monkeypatch):
 
 
 def test_sweep_continues_past_a_file_it_cannot_remove(two_checkouts, monkeypatch):
-    """1 件の削除失敗 (権限等) で残りを黙って取り残さない。"""
     main, _wt = two_checkouts
     _stand_in(monkeypatch, main)
     monkeypatch.setattr(cs, "forget_review_done_across_worktrees",
@@ -435,7 +332,6 @@ def test_sweep_continues_past_a_file_it_cannot_remove(two_checkouts, monkeypatch
 
 def test_an_unknown_sha_source_is_named_not_disguised(
         two_checkouts, tmp_path, monkeypatch):
-    """供給源の表に無い値は「表示文が未定義」と名乗る (gh の文面に化けない)。"""
     main, _wt = two_checkouts
     monkeypatch.setattr(
         commands, "resolve_reviewed_sha_for_done",

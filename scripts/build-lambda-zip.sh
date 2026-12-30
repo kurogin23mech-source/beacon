@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-#
-# Build Lambda deployment zip for the Beacon FastAPI app (e-1542).
-#
-# 何をするか:
-#   1. dist/lambda-stage/ にクリーンなビルド領域を作る
-#   2. server/requirements-lambda.txt の依存を manylinux 用にインストール
-#      (= Mac で build しても Lambda の Amazon Linux で動くバイナリを取る)
-#   3. server/ と lib/ をステージ領域にコピー
-#   4. dist/beacon-lambda.zip に zip 圧縮
-#
-# 使い方:
-#   ./scripts/build-lambda-zip.sh                 # Python 3.12, x86_64
-#   PYTHON_VERSION=3.11 ./scripts/build-lambda-zip.sh
-#
-# 出力:
-#   dist/beacon-lambda.zip   ← terraform から lambda_zip_path で参照する
-#
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,21 +32,10 @@ $PIP install \
   --quiet
 
 echo "→ copying server/ and lib/"
-# Zip layout (= Lambda /var/task の中身):
-#   server/app.py
-#   server/lambda_handler.py
-#   server/...
-#   lib/core.py
-#   lib/...
-#
-# server/ をサブディレクトリのまま残す理由: server/_libpath.py (= lib/ への道を
-# 知る唯一の持ち主) が `server/../lib = lib/` を解決する前提で書かれているため、
-# この相対関係を保つ。Lambda 側の handler 設定は `server.lambda_handler.handler`。
 mkdir -p "$STAGE_DIR/server" "$STAGE_DIR/lib"
 cp -R server/. "$STAGE_DIR/server/"
 cp -R lib/. "$STAGE_DIR/lib/"
 
-# bytecode / cache を削って zip を小さくする
 find "$STAGE_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 find "$STAGE_DIR" -type f -name "*.pyc" -delete 2>/dev/null || true
 

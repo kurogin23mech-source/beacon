@@ -10,12 +10,6 @@ import (
 	"time"
 )
 
-// processRunning は、その名前のプロセスが動いているかを返す。
-//
-// 「いま動いているか」は、記録の更新時刻だけでは分からない (数分前に終わった
-// セッションと、開いたまま止まっているセッションが区別できない)。
-//
-// 一覧の取得は毎回やると重いので、短い間だけ覚えておく。
 func processRunning(name string) bool {
 	names := runningProcessNames()
 	return names[strings.ToLower(name)]
@@ -34,7 +28,6 @@ func runningProcessNames() map[string]bool {
 		return procCache
 	}
 	out := map[string]bool{}
-	// tasklist は Windows に標準で入っている。追加の部品を持ち込まない。
 	raw, err := exec.Command("tasklist", "/fo", "csv", "/nh").Output()
 	if err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
@@ -52,11 +45,6 @@ func runningProcessNames() map[string]bool {
 	return out
 }
 
-// processAlive は、その番号のプロセスが動いているかを返す。
-//
-// 台帳に載っているセッションが本当に生きているかを見る。台帳は終了時に必ず
-// 消えるとは限らないので、載っていることだけを根拠にすると「もう居ないもの」を
-// 動作中として並べてしまう。
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -88,17 +76,11 @@ var (
 	alivePidsAt time.Time
 )
 
-// boardProcessPIDs は、この機械で動いている beacon-view の番号を返す
-// (自分自身は含まない)。非 Windows 版と同じ役目 — 意図は process_other.go の
-// 同名関数の説明を参照。
 func boardProcessPIDs(selfPID int) []int {
-	// tasklist は Windows に標準で入っている。追加の部品を持ち込まない。
 	raw, err := exec.Command("tasklist", "/fo", "csv", "/nh").Output()
 	if err != nil {
 		return nil
 	}
-	// CSV は `"名前","番号",...` の並びなので、前 2 列を取り出して
-	// 共通の解析 (parseBoardPIDs) が読める `番号 名前` の形に直す。
 	var b strings.Builder
 	for _, line := range strings.Split(raw2s(raw), "\n") {
 		cols := splitCSV2(strings.TrimSpace(line))
@@ -112,8 +94,6 @@ func boardProcessPIDs(selfPID int) []int {
 
 func raw2s(raw []byte) string { return string(raw) }
 
-// splitCSV2 は tasklist の行から前 2 列 (名前, 番号) を取り出す。
-// 引用符で囲まれた単純な CSV なので、専用の部品は持ち込まない。
 func splitCSV2(line string) []string {
 	var out []string
 	for _, part := range strings.Split(line, `","`) {

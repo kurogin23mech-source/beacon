@@ -1,28 +1,9 @@
 #!/bin/bash
-# beacon-postcompact.sh
-#
-# PostCompact hook: コンパクション直後の AI に「Tier 2 軽量オリエンテーション」
-# を inject する。フル /beacon-session-start は強制せず、AI が summary 内の
-# 具体ID/数値/決定を鵜呑みにせず正源を再 fetch するメンタルモデルで続行
-# できるようにする (e-565)。
-#
-# Hook type: PostCompact
-# Payload (stdin JSON):
-#   { "session_id": "...", "transcript_path": "...", ... }
-#
-# Output: systemMessage を含む JSON を stdout に出力する。
-# Claude Code はこれを context として AI に渡す。
-#
-# 自分が動作する条件:
-#   1. cwd (または親) に .beacon/project.json が存在する
-#   2. beacon CLI が呼べる
-# どちらも欠ければ静かに exit 0 する。
 
 set -euo pipefail
 
 log() { echo "[postcompact] $*" >&2; }
 
-# ─── beacon プロジェクト検出 ───────────────────────────────────────────────────
 find_beacon_root() {
   local dir="$1"
   while [ "$dir" != "/" ] && [ -n "$dir" ]; do
@@ -35,27 +16,17 @@ find_beacon_root() {
   return 1
 }
 
-# hook が呼ばれる cwd は claude code セッションの作業 dir。それを起点に上に遡る。
-# `|| true` を付けないと set -e のもとで non-zero exit がスクリプト全体を落とす。
 BEACON_ROOT=$(find_beacon_root "$(pwd)" || true)
 if [ -z "$BEACON_ROOT" ]; then
   exit 0
 fi
 
-# beacon CLI が無ければ何もしない (環境依存で fail-safe にする)
 if ! command -v beacon >/dev/null 2>&1; then
   log "beacon CLI not found — skipping"
   exit 0
 fi
 
 cd "$BEACON_ROOT"
-
-# ─── 軽量コンテキスト取得 ──────────────────────────────────────────────────────
-# 重い session-start 全体は走らせない。necessary minimum だけ取る:
-#  - active MS の id / title / progress
-#  - 直近 session note の先頭行 (= 見出し)
-# これらは「具体 ID と直近の判断」のアンカーとして使える。
-# 出力が壊れていても hook を fail させない (best-effort)。
 
 STATUS_JSON=$(beacon status --json 2>/dev/null || echo "")
 NOTES_JSON=$(beacon note list --json 2>/dev/null || echo "[]")
@@ -125,10 +96,6 @@ print("\n".join(lines))
 PYEOF
 )
 
-# ─── systemMessage の組み立て ──────────────────────────────────────────────────
-# 「具体ID/数値/決定は再 fetch せよ」のソフトな指示を埋め込む。フル session-start
-# 強制ではなく、AI 判断に任せる (SPEC 受入条件 4 通り)。
-
 if [ -z "$CONTEXT_TEXT" ]; then
   CONTEXT_TEXT="（beacon status の取得に失敗しました。/beacon-session-start で復元してください）"
 fi
@@ -145,7 +112,6 @@ $CONTEXT_TEXT
 - メモやサマリーで足りる範囲なら、そのまま作業を続けて構いません。
 EOM
 
-# ─── Claude への通知出力 ───────────────────────────────────────────────────────
 python3 - "$MESSAGE" <<'PYEOF'
 import json, sys
 output = {"systemMessage": sys.argv[1]}

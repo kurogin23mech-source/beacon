@@ -1,14 +1,3 @@
-"""Cross-language probe test for Beacon profile resolution.
-
-Pins the invariant that lib/profile.py (Python) and channel/profile-resolver.mjs
-(Node) return the same resolution for the same (profile state, cwd, env)
-inputs. This is the merge gate for ms-64 e-1459 — without this test, the
-two implementations can silently drift the way bus.mjs drifted from
-lib/auth.py before silent migration (incident e-1579).
-
-The test pattern mirrors ms-54 e-1306 (CLI ↔ Skill cross-language probe).
-"""
-
 from __future__ import annotations
 
 import json
@@ -41,7 +30,6 @@ def cwd(tmp_path: Path) -> Path:
 
 def _write_profile(beacon_home: Path, name: str, *, profile_json: dict | None = None,
                    credentials_json: dict | None = None) -> Path:
-    """Pre-populate a profile directory under beacon_home/profiles/<name>/."""
     pdir = beacon_home / "profiles" / name
     pdir.mkdir(parents=True, exist_ok=True)
     if profile_json is not None:
@@ -58,7 +46,6 @@ def _write_cwd_cloud(cwd: Path, cloud: dict) -> None:
 
 
 def _run_python_resolver(*, beacon_home: Path, cwd: Path, env_overrides: dict | None = None) -> dict:
-    """Invoke lib/profile.resolve_active_profile in a subprocess with a clean env."""
     env = {k: v for k, v in os.environ.items() if k not in {"BEACON_PROFILE", "BEACON_API_URL", "BEACON_AUTH_TOKEN"}}
     env["BEACON_HOME"] = str(beacon_home)
     env["PYTHONPATH"] = str(REPO_ROOT)
@@ -84,12 +71,10 @@ def _run_python_resolver(*, beacon_home: Path, cwd: Path, env_overrides: dict | 
 
 
 def _run_node_resolver(*, beacon_home: Path, cwd: Path, env_overrides: dict | None = None) -> dict:
-    """Invoke channel/profile-resolver.mjs resolveActiveProfile via node -e."""
     env = {k: v for k, v in os.environ.items() if k not in {"BEACON_PROFILE", "BEACON_API_URL", "BEACON_AUTH_TOKEN"}}
     env["BEACON_HOME"] = str(beacon_home)
     if env_overrides:
         env.update(env_overrides)
-    # Use file:// import URL so Node's ESM loader accepts an absolute path.
     resolver_url = NODE_RESOLVER.resolve().as_uri()
     script = (
         f"import('{resolver_url}').then(({{resolveActiveProfile}}) => {{\n"
@@ -111,7 +96,6 @@ def _run_node_resolver(*, beacon_home: Path, cwd: Path, env_overrides: dict | No
 
 
 def _assert_agree(*, beacon_home: Path, cwd: Path, env_overrides: dict | None = None) -> dict:
-    """Run both resolvers, assert they agree, return the shared result."""
     py_result = _run_python_resolver(beacon_home=beacon_home, cwd=cwd, env_overrides=env_overrides)
     js_result = _run_node_resolver(beacon_home=beacon_home, cwd=cwd, env_overrides=env_overrides)
     assert py_result == js_result, (
@@ -122,13 +106,7 @@ def _assert_agree(*, beacon_home: Path, cwd: Path, env_overrides: dict | None = 
     return py_result
 
 
-# ---------------------------------------------------------------------------
-# Test cases
-# ---------------------------------------------------------------------------
-
-
 def test_default_profile_no_env_no_cloud_json(beacon_home: Path, cwd: Path) -> None:
-    """Bare baseline: no env / no cwd cloud.json / no profile dir → 'default'."""
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
     assert result["name"] == "default"
     assert result["credentialsPath"] == str(beacon_home / "profiles" / "default" / "credentials.json")
@@ -136,7 +114,6 @@ def test_default_profile_no_env_no_cloud_json(beacon_home: Path, cwd: Path) -> N
 
 
 def test_env_beacon_profile_overrides(beacon_home: Path, cwd: Path) -> None:
-    """BEACON_PROFILE env beats cloud.json profile field."""
     _write_cwd_cloud(cwd, {"profile": "from-cloud-json"})
     result = _assert_agree(
         beacon_home=beacon_home, cwd=cwd,
@@ -146,7 +123,6 @@ def test_env_beacon_profile_overrides(beacon_home: Path, cwd: Path) -> None:
 
 
 def test_cwd_cloud_json_profile_field(beacon_home: Path, cwd: Path) -> None:
-    """cwd .beacon/cloud.json.profile is used when no env override."""
     _write_cwd_cloud(cwd, {"profile": "ga-aws"})
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
     assert result["name"] == "ga-aws"
@@ -154,18 +130,16 @@ def test_cwd_cloud_json_profile_field(beacon_home: Path, cwd: Path) -> None:
 
 
 def test_api_url_env_wins(beacon_home: Path, cwd: Path) -> None:
-    """BEACON_API_URL env wins over cwd cloud.json.api_url and profile.json.api_url."""
     _write_cwd_cloud(cwd, {"api_url": "https://from-cloud-json.example.com"})
     _write_profile(beacon_home, "default", profile_json={"api_url": "https://from-profile-json.example.com"})
     result = _assert_agree(
         beacon_home=beacon_home, cwd=cwd,
         env_overrides={"BEACON_API_URL": "https://from-env.example.com/"},
     )
-    assert result["apiUrl"] == "https://from-env.example.com"  # trailing slash stripped
+    assert result["apiUrl"] == "https://from-env.example.com"
 
 
 def test_api_url_cwd_cloud_wins_over_profile_json(beacon_home: Path, cwd: Path) -> None:
-    """cwd cloud.json.api_url wins over profile.json.api_url when no env."""
     _write_cwd_cloud(cwd, {"api_url": "https://from-cloud-json.example.com"})
     _write_profile(beacon_home, "default", profile_json={"api_url": "https://from-profile-json.example.com"})
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
@@ -173,14 +147,12 @@ def test_api_url_cwd_cloud_wins_over_profile_json(beacon_home: Path, cwd: Path) 
 
 
 def test_api_url_profile_json_used_when_no_cloud_no_env(beacon_home: Path, cwd: Path) -> None:
-    """profile.json.api_url is the last per-profile setting before the global default."""
     _write_profile(beacon_home, "default", profile_json={"api_url": "https://from-profile-json.example.com"})
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
     assert result["apiUrl"] == "https://from-profile-json.example.com"
 
 
 def test_named_profile_path(beacon_home: Path, cwd: Path) -> None:
-    """Non-default profile resolves credentials under profiles/<name>/."""
     _write_cwd_cloud(cwd, {"profile": "staging"})
     _write_profile(beacon_home, "staging", credentials_json={"token": "fake-staging-token"})
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
@@ -188,13 +160,11 @@ def test_named_profile_path(beacon_home: Path, cwd: Path) -> None:
 
 
 def test_backend_type_default_is_gcp(beacon_home: Path, cwd: Path) -> None:
-    """When profile.json is absent, backend_type defaults to 'gcp'."""
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
     assert result["backendType"] == "gcp"
 
 
 def test_backend_type_read_from_profile_json(beacon_home: Path, cwd: Path) -> None:
-    """profile.json.backend_type is propagated."""
     _write_cwd_cloud(cwd, {"profile": "ga-aws"})
     _write_profile(beacon_home, "ga-aws", profile_json={"backend_type": "aws"})
     result = _assert_agree(beacon_home=beacon_home, cwd=cwd)
@@ -202,7 +172,6 @@ def test_backend_type_read_from_profile_json(beacon_home: Path, cwd: Path) -> No
 
 
 def test_invalid_profile_name_in_env_rejected_by_both(beacon_home: Path, cwd: Path) -> None:
-    """Invalid profile name (uppercase) must raise on both sides."""
     env = {k: v for k, v in os.environ.items() if k not in {"BEACON_PROFILE", "BEACON_API_URL", "BEACON_AUTH_TOKEN"}}
     env["BEACON_HOME"] = str(beacon_home)
     env["BEACON_PROFILE"] = "Invalid-Uppercase"
@@ -229,13 +198,7 @@ def test_invalid_profile_name_in_env_rejected_by_both(beacon_home: Path, cwd: Pa
     assert "Invalid profile name" in js_proc.stderr
 
 
-# ---------------------------------------------------------------------------
-# loadToken: legacy fallback parity (default profile only)
-# ---------------------------------------------------------------------------
-
-
 def _read_token_python(*, beacon_home: Path, cwd: Path, env_overrides: dict | None = None) -> str:
-    """Read token via Python lib/auth.py _read_token (= what CLI uses)."""
     env = {k: v for k, v in os.environ.items() if k not in {"BEACON_PROFILE", "BEACON_API_URL", "BEACON_AUTH_TOKEN"}}
     env["BEACON_HOME"] = str(beacon_home)
     env["PYTHONPATH"] = str(REPO_ROOT)
@@ -294,14 +257,12 @@ def _read_token_node(*, beacon_home: Path, cwd: Path, env_overrides: dict | None
 
 
 def test_load_token_from_profile_credentials_default(beacon_home: Path, cwd: Path) -> None:
-    """Both sides read token from profiles/default/credentials.json when present."""
     _write_profile(beacon_home, "default", credentials_json={"token": "real-default-token"})
     assert _read_token_python(beacon_home=beacon_home, cwd=cwd) == "real-default-token"
     assert _read_token_node(beacon_home=beacon_home, cwd=cwd) == "real-default-token"
 
 
 def test_load_token_legacy_fallback_default_only(beacon_home: Path, cwd: Path) -> None:
-    """Default profile with no profile dir but legacy credentials → both fall back."""
     (beacon_home / "credentials.json").write_text(
         json.dumps({"token": "legacy-token"}), encoding="utf-8"
     )
@@ -310,18 +271,15 @@ def test_load_token_legacy_fallback_default_only(beacon_home: Path, cwd: Path) -
 
 
 def test_load_token_named_profile_no_legacy_fallback(beacon_home: Path, cwd: Path) -> None:
-    """A named profile that has no credentials.json must NOT fall back to legacy."""
     _write_cwd_cloud(cwd, {"profile": "staging"})
     (beacon_home / "credentials.json").write_text(
         json.dumps({"token": "legacy-token"}), encoding="utf-8"
     )
-    # Both sides should return empty, not 'legacy-token'.
     assert _read_token_python(beacon_home=beacon_home, cwd=cwd) == ""
     assert _read_token_node(beacon_home=beacon_home, cwd=cwd) == ""
 
 
 def test_load_token_env_var_wins(beacon_home: Path, cwd: Path) -> None:
-    """BEACON_AUTH_TOKEN env beats both the profile dir and the legacy fallback."""
     _write_profile(beacon_home, "default", credentials_json={"token": "profile-token"})
     (beacon_home / "credentials.json").write_text(
         json.dumps({"token": "legacy-token"}), encoding="utf-8"

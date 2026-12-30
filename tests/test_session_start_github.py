@@ -1,5 +1,3 @@
-"""scripts/session-start-github.py — PR と Issue の見落としを、黙らずに知らせる (ms-67 e-7599)。"""
-
 import importlib.util
 import os
 
@@ -19,7 +17,6 @@ def _entry(eid, number, status="in_review", review="pending", repo="o/r"):
 
 
 def _data(*entries):
-    # PR の記録はタスクの下に入ることもある
     return {"milestones": [{"id": "ms-1", "entries": [{"id": "e-0", "type": "task", "entries": list(entries)}]}]}
 
 
@@ -56,7 +53,6 @@ def test_waiting_for_review_only_when_open_on_github():
     assert "レビュー待ち" in text and "[e-1]" in text
     listed = text.split("⚠")[0]
     assert not any(eid in listed for eid in ("e-2", "e-9", "e-3"))
-    # 確かめられない途中の記録は、消さずに件数と id で知らせる
     assert "2 件" in text and "e-2" in text and "e-9" in text and "e-3" not in text
 
 
@@ -66,7 +62,6 @@ def test_waiting_is_still_shown_when_github_could_not_be_asked():
 
 
 def test_another_repository_is_kept_as_unchecked():
-    """今のリポジトリの一覧に無いだけの記録を、消したり、終わった扱いにしたりしない。"""
     text = _text(_data(_entry("e-1", 1, repo="o/other")), [_pr(1, "MERGED")])
     assert "未確認" in text and "[e-1]" in text and "(o/other)" in text
     assert "クローズ/マージ済み" not in text and mod.WAITING_HEADING not in text
@@ -87,7 +82,6 @@ def test_pr_sync_does_not_apply_another_repositorys_state():
     plan = {a["entry_id"]: a for a in mod.core.plan_pr_sync(
         data, [_pr(7, "MERGED"), _pr(8, "MERGED"), _pr(9, "MERGED")])}
     assert plan["e-1"]["action"] == "other_repo" and "O/Plugin" in plan["e-1"]["reason"]
-    # 大文字小文字の違いと、リポジトリが分からない記録は、これまでどおり合わせる
     assert plan["e-2"]["action"] == plan["e-3"]["action"] == "merge"
 
 
@@ -103,7 +97,6 @@ def test_another_repository_is_never_called_aligned(capsys):
 
 
 def test_every_unmatched_kind_can_still_repair_the_record_shape():
-    """別リポジトリの URL を当てずに、番号の形だけを揃える。"""
     entry = _entry("e-1", 7, repo="o/plugin")
     entry["meta"].update(url="7", pr_repo="o/plugin")
     act = mod.core.plan_pr_sync(_data(entry), [_pr(7, "MERGED")])[0]
@@ -176,7 +169,6 @@ def test_github_is_not_asked_where_it_is_not_used(project, capsys, urls):
     project.setattr(mod.gh_port, "issue_list", _raise(AssertionError("聞いた")))
     mod.main()
     assert capsys.readouterr().out == ""
-    # 記録で分かるレビュー待ちは、それでも出す
     project.setattr(mod, "_load_project", lambda: _data(_entry("e-1", 1)))
     mod.main()
     out = capsys.readouterr().out
@@ -185,7 +177,6 @@ def test_github_is_not_asked_where_it_is_not_used(project, capsys, urls):
 
 @pytest.mark.parametrize("url", ["git@github-work:o/r.git", "https://git.example.com/o/r", "ssh://git@ghe.corp:22/o/r"])
 def test_a_host_we_cannot_rule_out_is_asked_and_its_failure_is_said(project, capsys, url):
-    """SSH の別名でも gh は「GitHub ではない」と同じ文言で断る。黙ると見落としが無いように読める。"""
     project.setattr(mod, "_remote_urls", lambda: [url])
     project.setattr(mod.gh_port, "pr_list_all", _raise(RuntimeError(
         "none of the git remotes configured for this repository point to a known GitHub host")))
@@ -194,7 +185,6 @@ def test_a_host_we_cannot_rule_out_is_asked_and_its_failure_is_said(project, cap
 
 
 def test_gh_runs_at_the_project_root_like_the_commands_it_suggests(project, capsys, tmp_path):
-    """beacon issue import などはルートで動く。別のフォルダのリポジトリの番号を案内しない。"""
     seen = []
     project.setattr(mod.gh_port, "pr_list_all", lambda: seen.append(os.getcwd()) or [])
     mod.main()
@@ -227,7 +217,6 @@ def test_skill_calls_the_script_and_never_gh_directly(path):
 
 
 def test_review_nudges_read_open_prs_through_the_port(monkeypatch):
-    """促しの側も同じ port を通るので、GraphQL が使えない環境でも動く。"""
     import cmd_trigger
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.delenv("BEACON_TEST_MODE", raising=False)

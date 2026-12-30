@@ -1,12 +1,3 @@
-"""ms-8 e-85: trunk/branch routing + auto-version pure helpers.
-
-These exercises only touch the pure helpers in `server/trailnode.py` —
-no Firestore stub required. The Firestore-touching code (`_compute_route`,
-`_query_existing_versions`, `_query_latest_trunk_version`) is covered by
-end-to-end integration once the server is deployed; this file pins down
-the deterministic behaviour we rely on at the boundary.
-"""
-
 from __future__ import annotations
 
 import os
@@ -16,14 +7,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException
 
-import trailnode  # noqa: E402
-
-
-# ──────────────────────────────────────────────────────────────────────────
-# _parse_capability_ref
-# ──────────────────────────────────────────────────────────────────────────
+import trailnode
 
 
 def test_parse_ref_no_version_no_branch():
@@ -100,11 +86,6 @@ def test_parse_ref_rejects_missing_name():
     assert exc.value.status_code == 400
 
 
-# ──────────────────────────────────────────────────────────────────────────
-# _sanitize_branch_identity
-# ──────────────────────────────────────────────────────────────────────────
-
-
 def test_sanitize_branch_identity_simple_email():
     assert trailnode._sanitize_branch_identity("alice@example.com") == "alice"
 
@@ -121,8 +102,6 @@ def test_sanitize_branch_identity_replaces_dots_with_hyphens():
 
 
 def test_sanitize_branch_identity_collapses_runs_of_hyphens():
-    # `+` and `.` both become `-`, so consecutive non-alnum chars collapse
-    # into a single hyphen (no double-dash artifact).
     assert (
         trailnode._sanitize_branch_identity("alice+tag.x@example.com")
         == "alice-tag-x"
@@ -138,13 +117,7 @@ def test_sanitize_branch_identity_empty_email():
 
 
 def test_sanitize_branch_identity_all_invalid_chars():
-    # Local part is all special chars → result collapses to empty → "anon"
     assert trailnode._sanitize_branch_identity("...@example.com") == "anon"
-
-
-# ──────────────────────────────────────────────────────────────────────────
-# _compute_next_version_from_existing
-# ──────────────────────────────────────────────────────────────────────────
 
 
 def test_compute_next_version_empty_history():
@@ -173,8 +146,6 @@ def test_compute_next_version_ignores_other_dates():
 
 
 def test_compute_next_version_ignores_legacy_semver():
-    # Legacy SemVer versions sharing the namespace must not poison the N
-    # counter for the new ms-8 date.N stream.
     assert (
         trailnode._compute_next_version_from_existing(
             "2026-06-06", ["0.12.0", "0.11.1-rc.1"]
@@ -184,8 +155,6 @@ def test_compute_next_version_ignores_legacy_semver():
 
 
 def test_compute_next_version_max_not_count():
-    # If history is sparse (e.g. .1 and .5, with .2-.4 deleted) we pick
-    # max+1, not len()+1, so versions never collide.
     assert (
         trailnode._compute_next_version_from_existing(
             "2026-06-06", ["2026-06-06.1", "2026-06-06.5"]
@@ -195,8 +164,6 @@ def test_compute_next_version_max_not_count():
 
 
 def test_compute_next_version_skips_malformed_tail():
-    # A garbage tail (e.g. someone hand-edited Firestore) must not crash;
-    # it just doesn't contribute to the max.
     assert (
         trailnode._compute_next_version_from_existing(
             "2026-06-06", ["2026-06-06.broken", "2026-06-06.2"]
@@ -205,14 +172,7 @@ def test_compute_next_version_skips_malformed_tail():
     )
 
 
-# ──────────────────────────────────────────────────────────────────────────
-# _slug_for + _gcs_object_key_for
-# ──────────────────────────────────────────────────────────────────────────
-
-
 def test_slug_for_trunk_matches_legacy_shape():
-    # Trunk slug keeps the ms-6 layout so legacy reads (without a branch
-    # field) keep hitting the right document id by coincidence.
     assert (
         trailnode._slug_for("acme", "foo", None, "2026-06-06.1")
         == "acme__foo__2026-06-06.1"
@@ -220,16 +180,12 @@ def test_slug_for_trunk_matches_legacy_shape():
 
 
 def test_slug_for_branch_has_branch_marker():
-    # The `__b__` infix is the only thing distinguishing branch slugs from
-    # legacy 3-segment ones — must be present.
     slug = trailnode._slug_for("acme", "foo", "bob", "2026-06-06.1")
     assert slug == "acme__foo__b__bob__2026-06-06.1"
     assert "__b__" in slug
 
 
 def test_gcs_object_key_for_trunk_unchanged():
-    # Trunk artifacts must keep the pre-ms-8 path so legacy artifacts
-    # remain reachable without a migration step.
     assert (
         trailnode._gcs_object_key_for("acme", "foo", None, "2026-06-06.1")
         == f"{trailnode._GCS_PREFIX}acme/foo/2026-06-06.1.tar.gz"
@@ -241,11 +197,6 @@ def test_gcs_object_key_for_branch_uses_branches_subpath():
         trailnode._gcs_object_key_for("acme", "foo", "bob", "2026-06-06.1")
         == f"{trailnode._GCS_PREFIX}acme/foo/branches/bob/2026-06-06.1.tar.gz"
     )
-
-
-# ──────────────────────────────────────────────────────────────────────────
-# Regex guards (sanity)
-# ──────────────────────────────────────────────────────────────────────────
 
 
 def test_version_pattern_date_accepts_canonical_form():

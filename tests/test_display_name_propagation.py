@@ -1,26 +1,3 @@
-"""display_name end-to-end propagation tests (ms-78 / e-1909).
-
-Pins the four UC11-F5 follow-up acceptance criteria:
-
-  AC 1. Server-side actor resolution stamps ``meta.author`` with
-        ``{user_id, email, display_name}`` on commits, task creation,
-        task done, and task update.
-  AC 2. ``GET /api/me/profile`` reads + ``PATCH /api/me/profile`` writes
-        the caller's own display_name through the symmetric
-        Firestore / DynamoDB store router contract.
-  AC 3. Existing users without a display_name can be retroactively
-        prompted, and the prompt's dismissal contract is supported by
-        the profile endpoint's empty-string-clears semantics.
-  AC 4. ``core._clean_author`` keeps the persisted shape tight
-        (allowlist + empty drop), so the Web UI's renderName fallback
-        stays well-defined.
-
-The pure ``core`` paths are exercised against in-memory dicts (no I/O).
-The server endpoints are exercised through FastAPI's TestClient against
-an in-memory store_router mock — same pattern as
-``tests/test_invitation_api.py`` so we don't depend on Firestore /
-DynamoDB connectivity.
-"""
 from __future__ import annotations
 
 import copy
@@ -32,20 +9,15 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-# Route apply_operation through the in-memory mock so we don't need Firestore.
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import core  # noqa: E402
-import firestore_client  # noqa: E402
+import core
+import firestore_client
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
-import store_router  # noqa: E402
+from fastapi.testclient import TestClient
+import app as app_module
+import store_router
 
-
-# ---------------------------------------------------------------------------
-# In-memory mocks (mirrors test_invitation_api.py for isolation)
-# ---------------------------------------------------------------------------
 
 _store: dict[str, dict] = {}
 _users: dict[str, dict] = {}
@@ -66,8 +38,6 @@ def mock_get_user(user_id: str):
 
 def mock_update_user(user_id: str, updates: dict) -> bool:
     if user_id not in _users:
-        # /api/me/profile mints the user record up front; in tests where
-        # the user is pre-seeded the existing dict is updated in place.
         _users[user_id] = {"user_id": user_id}
     _users[user_id].update(updates)
     return True
@@ -79,7 +49,7 @@ def mock_get_or_create_user(user_id: str, email: str) -> dict:
     return copy.deepcopy(_users[user_id])
 
 
-app_module._auth_enabled = False  # mirrors test_invitation_api.py
+app_module._auth_enabled = False
 
 
 def _mock_load(project_id: str, user=None):
@@ -109,9 +79,6 @@ PROJECT_ID = "ms78-e1909-test"
 def _seed():
     _store.clear()
     _users.clear()
-    # In auth-disabled mode require_auth returns sub="dev", email="dev@local".
-    # Pre-seed "dev" with a display_name so commits / tasks stamped under that
-    # identity carry the display_name forward.
     _users["dev"] = {
         "user_id": "dev",
         "email": "dev@local",
@@ -136,13 +103,6 @@ def _seed():
 
 @pytest.fixture(autouse=True)
 def reset_state():
-    # Resolve the *current* module objects via sys.modules — earlier tests
-    # (e.g. test_log_commit_actor's fixture) `sys.modules.pop` the
-    # firestore_client module, so the reference we captured at module
-    # import time may be a stale duplicate. Always resolve fresh per
-    # fixture invocation so our monkeypatches land on the module
-    # ``apply_operation._apply_mock`` will see when it does
-    # ``import firestore_client``.
     import importlib
     fc_mod = sys.modules.get("firestore_client") or importlib.import_module(
         "firestore_client"
@@ -150,8 +110,6 @@ def reset_state():
     sr_mod = sys.modules.get("store_router") or importlib.import_module(
         "store_router"
     )
-    # Also make sure ``app`` (the FastAPI module) sees the same store_router
-    # — re-bind ``db`` if it points at a stale module.
     app_db = getattr(app_module, "db", None)
     if app_db is not None and app_db is not sr_mod:
         app_module.db = sr_mod
@@ -187,12 +145,7 @@ def reset_state():
         app_module.db = app_db
 
 
-# ===========================================================================
-# AC 4 / underlying helper: _clean_author shape contract
-# ===========================================================================
-
 def test_clean_author_strips_unknown_and_empty_keys():
-    """``_clean_author`` keeps only {user_id, email, display_name} and drops empties."""
     out = core._clean_author({
         "user_id": "u1",
         "email": "a@example.com",
@@ -220,11 +173,6 @@ def test_clean_author_returns_empty_for_non_dict():
     assert core._clean_author(None) == {}
     assert core._clean_author("alice") == {}
 
-
-# ===========================================================================
-# AC 1 (core layer): log_commit / task_add / task_done / task_update stamp
-# meta.author when given a server-resolved author dict.
-# ===========================================================================
 
 def _empty_project():
     return {
@@ -307,14 +255,12 @@ def test_task_done_stamps_done_by_user():
         "email": "carol@example.com",
         "display_name": "Carol",
     }
-    # And the legacy local-actor field still gets stamped.
     assert "done_by" in entry["meta"]
 
 
 def test_task_update_stamps_updated_by_user_only_when_changed():
     data = _empty_project()
     eid = core.task_add(data, "ms-1", "do work", allow_untriaged=True)
-    # No-op call: nothing changes → updated_by_user must NOT be stamped.
     core.task_update(
         data, eid,
         author={
@@ -328,7 +274,6 @@ def test_task_update_stamps_updated_by_user_only_when_changed():
     )
     assert "updated_by_user" not in entry.get("meta", {})
 
-    # Real change: description edit → updated_by_user gets stamped.
     core.task_update(
         data, eid, description="do something different",
         author={
@@ -346,11 +291,6 @@ def test_task_update_stamps_updated_by_user_only_when_changed():
         "display_name": "Dave",
     }
 
-
-# ===========================================================================
-# AC 1 (API layer): server endpoints resolve display_name from the user
-# record and thread it through to meta.author.
-# ===========================================================================
 
 def test_api_log_commit_threads_display_name_to_meta_author():
     r = client.post(
@@ -370,8 +310,6 @@ def test_api_log_commit_threads_display_name_to_meta_author():
     author = commit["meta"]["author"]
     assert author["user_id"] == "dev"
     assert author["email"] == "dev@local"
-    # display_name picked up from the pre-seeded user record (= the
-    # invite-accept persisted name).
     assert author["display_name"] == "Dev Person"
 
 
@@ -388,7 +326,6 @@ def test_api_create_entry_threads_display_name_to_meta_author():
 
 
 def test_api_log_commit_omits_display_name_when_user_has_none():
-    # Wipe display_name to simulate a legacy / unprompted user.
     _users["dev"]["display_name"] = ""
     r = client.post(
         f"/api/projects/{PROJECT_ID}/log",
@@ -403,13 +340,8 @@ def test_api_log_commit_omits_display_name_when_user_has_none():
     commit = _store[PROJECT_ID]["milestones"][0]["entries"][-1]
     author = commit["meta"]["author"]
     assert author["user_id"] == "dev"
-    # display_name absent (= falsy fallback path for renderName).
     assert "display_name" not in author
 
-
-# ===========================================================================
-# AC 2: /api/me/profile GET + PATCH symmetry
-# ===========================================================================
 
 def test_me_get_profile_returns_persisted_display_name():
     r = client.get("/api/me/profile")
@@ -427,49 +359,31 @@ def test_me_patch_profile_persists_display_name():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["display_name"] == "Renamed Person"
-    # Persisted on the user record (= visible to subsequent commits / GET).
     assert _users["dev"]["display_name"] == "Renamed Person"
     follow = client.get("/api/me/profile").json()
     assert follow["display_name"] == "Renamed Person"
 
 
-# ===========================================================================
-# AC 3: empty-string-clears semantics (= retroactive prompt's dismiss path)
-# ===========================================================================
-
 def test_me_patch_profile_empty_clears_display_name():
-    # Pre-condition: caller has a display_name set.
     assert _users["dev"]["display_name"] == "Dev Person"
     r = client.patch("/api/me/profile", json={"display_name": "  "})
     assert r.status_code == 200
     assert _users["dev"]["display_name"] == ""
-    # GET now reflects the cleared state — UI falls back to email.
     body = client.get("/api/me/profile").json()
     assert body["display_name"] == ""
     assert body["email"] == "dev@local"
 
 
 def test_me_patch_profile_mints_user_record_when_absent():
-    # Drop the pre-seeded "dev" record to simulate a freshly authenticated
-    # caller whose users/{id} doc has not been created yet.
     _users.clear()
     r = client.patch("/api/me/profile", json={"display_name": "Lazy Mint"})
     assert r.status_code == 200, r.text
     assert _users["dev"]["display_name"] == "Lazy Mint"
 
 
-# ===========================================================================
-# AC 1 + AC 4 together: full end-to-end loop through PATCH → next commit
-# carries the updated display_name. This is the user-visible path that
-# answers the e-1909 promise — "I change my name in Settings, and the next
-# commit's author column shows the new label".
-# ===========================================================================
-
 def test_display_name_update_propagates_into_next_commit_meta_author():
-    # 1. User updates their display_name.
     r1 = client.patch("/api/me/profile", json={"display_name": "Updated Dev"})
     assert r1.status_code == 200
-    # 2. They make a commit.
     r2 = client.post(
         f"/api/projects/{PROJECT_ID}/log",
         json={
@@ -480,6 +394,5 @@ def test_display_name_update_propagates_into_next_commit_meta_author():
         },
     )
     assert r2.status_code == 200, r2.text
-    # 3. Commit entry's meta.author reflects the **new** display_name.
     commit = _store[PROJECT_ID]["milestones"][0]["entries"][-1]
     assert commit["meta"]["author"]["display_name"] == "Updated Dev"

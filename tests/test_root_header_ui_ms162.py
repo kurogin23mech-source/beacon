@@ -1,26 +1,3 @@
-"""Web UI root-target header render test (ms-162 e-5835, 簡素化 fix).
-
-The dashboard has a portable header for the ROOT target — the apex target that
-holds every other target beneath it (ms-153 の root 合成,
-root_target.project_as_root_target). It composes the root-owned narrative
-(大目的 objective / 経緯 summary) with the arms rollup (work-item 源 / decision の
-承認形 / deliverable の産物).
-
-ms-162 fix (user 要望): the header NO LONGER renders (a) the work-item progress
-rollup (43% バー + 完遂/進行中) nor (b) the class-level deliverable 集約 union
-(application-map dump). Both cluttered the project top. The header is now just
-objective + arm chips + 直近の流れ. Per-target deliverable lives in the target
-detail sub-tab; the class-level union re-homes to a root deliverable tab later.
-
-`renderRootHeader(root)` is a pure function of one root object (like
-renderDecisionLog / renderTargetRow), so it lives in the SHARED region of
-server/static/index.html and desktop/dist inherits it via desktop/build.py. This
-test extracts it and exercises it under node with `esc` stubbed, so a regression
-in the view fails CI. It also pins the "空でも壊れない" contract.
-
-Skipped when node is not installed.
-"""
-
 import os
 import shutil
 import subprocess
@@ -39,7 +16,6 @@ def _extract_fn() -> str:
     with open(INDEX_HTML, encoding="utf-8") as f:
         html = f.read()
     start = html.index("function renderRootHeader(root")
-    # the pure fn ends at the next top-level comment block that follows it
     end = html.index("\nfunction ", start + 1)
     block = html[start:end]
     assert "root-header" in block, "renderRootHeader body not found"

@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — opportunity family (13 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag _guard_positional _require_audit_reason
 # requires-var: COMMANDS_PY BEACON_ACK_SENTINEL
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_opportunity_add() {
     ensure_project
@@ -59,8 +49,6 @@ cmd_opportunity_describe() {
 }
 
 cmd_opportunity_rename() {
-    # e-3909: post-creation title edit. Before this an opportunity's name was
-    # permanent (describe sets 背景, not the title). Parallels `milestone rename`.
     ensure_project
     local opp_id="" title=""
     while [[ $# -gt 0 ]]; do
@@ -111,14 +99,8 @@ cmd_opportunity_amount() {
         python3 "$COMMANDS_PY" opportunity_amount
 }
 
-# ms-176 e-6606: 商談そのものの期日を後から設定/クリアする (起票時しか入れられなかった)。
-# 前進ゲートの遷移日 (= 判定予定日、opportunity transition-date) とは別物。
 cmd_opportunity_deadline() {
     ensure_project
-    # ms-176 独立 AX レビュー (high): <YYYY-MM-DD> と --clear は「期日を設定する /
-    # クリアする」で意味が排他。両方渡したとき --clear が黙って勝つと、指定した日付が
-    # 無言で捨てられ AI は成功したと誤認する。姉妹コマンド transition-date が e-3909 で
-    # 同じ穴を塞いでいるので、同じ形 (別変数で受けて明示的に排他判定) に揃える。
     local opp_id="" pos_date="" clear_flag=""
     local _usage="Usage: beacon opportunity deadline <opp-id> (<YYYY-MM-DD> | --clear)   # 商談自身の期日 (前進ゲートの判定日 = transition-date とは別物)"
     while [[ $# -gt 0 ]]; do
@@ -137,7 +119,6 @@ cmd_opportunity_deadline() {
         echo "$_usage"
         exit 1
     fi
-    # --clear passes an empty date through (set_opportunity_deadline treats it as clear).
     BEACON_OPP_ID="$opp_id" BEACON_OPP_DEADLINE="$pos_date" \
         python3 "$COMMANDS_PY" opportunity_deadline
 }
@@ -165,7 +146,7 @@ cmd_opportunity_list() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json_flag="1"; shift ;;
-            --all)  all_flag="1"; shift ;;   # e-3586: 取消済も含めて全件出す
+            --all)  all_flag="1"; shift ;;
             -?*) _guard_flag "$1" ;;
             *)      shift ;;
         esac
@@ -196,9 +177,6 @@ cmd_opportunity_phase() {
 
 cmd_opportunity_transition_date() {
     ensure_project
-    # e-3909: <YYYY-MM-DD> と --clear は「遷移日を設定する / クリアする」で意味が
-    # 排他。旧実装は両者を同じ変数に流し込んでいたため、両方渡すと順序依存で
-    # 静かにどちらかが勝つ曖昧さがあった。別変数で受けて明示的に排他判定する。
     local opp_id="" pos_date="" note="" clear_flag=""
     local _usage="Usage: beacon opportunity transition-date <opp-id> (<YYYY-MM-DD> | --clear) [--note <text>]"
     while [[ $# -gt 0 ]]; do
@@ -220,24 +198,18 @@ cmd_opportunity_transition_date() {
         echo "$_usage"
         exit 1
     fi
-    # --clear passes an empty date through (set_transition_date treats it as clear).
     BEACON_OPP_ID="$opp_id" BEACON_TRANSITION_DATE="$pos_date" BEACON_PHASE_NOTE="$note" \
         python3 "$COMMANDS_PY" opportunity_transition_date
 }
 
 cmd_opportunity_anchor() {
     ensure_project
-    # e-5177: 前進ゲートの発火源 (anchor) に work-item (面談/活動/ナーチャリング)
-    # を結ぶ入口。既定フェーズ (先方検討中/合意済み) は面談 template を持たず
-    # auto-anchor が発火しないため、AI が非面談 work-item を明示的に結べる verb。
     local opp_id="" work_item=""
     local _usage="Usage: beacon opportunity anchor <opp-id> <work-item-id>  (work-item = mtg-/act-)"
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -?*)    _guard_positional "$1" "$_usage" ;;
             *)
-                # Reject a 3rd+ positional explicitly (last-wins would silently
-                # drop it) so bash matches the Python argparse front (review A1).
                 if [ -z "$opp_id" ]; then opp_id="$1"
                 elif [ -z "$work_item" ]; then work_item="$1"
                 else
@@ -297,9 +269,6 @@ cmd_opportunity_due() {
 
 cmd_opportunity_activity() {
     ensure_project
-    # ms-139 e-4950: 活動のライフサイクル動詞。先頭が done/cancel/update なら sub-verb、
-    # そうでなければ従来の add 形 (<opp-id> <desc>)。act-id は全 opp 横断で一意なので
-    # done/cancel/update は <act-id> だけで引ける。
     case "${1:-}" in
         done)    shift; cmd_opportunity_activity_done "$@"; return ;;
         cancel)  shift; cmd_opportunity_activity_cancel "$@"; return ;;
@@ -329,10 +298,6 @@ cmd_opportunity_activity() {
 }
 
 cmd_opportunity_activity_done() {
-    # ms-166 e-6600: 活動を終わらせるときは、dev の `task done` と同じ規則で
-    # 監査記入 (--reason) を要る形にした。--acknowledge は「理由を書かないと
-    # 決めた」を明示する逃げ道 (空文字で黙って通さない)。--outcome は「何が
-    # 得られたか」で、計画の文面は done 時点で古くなるので別に残す。
     local act_id="" reason="" outcome="" acknowledge=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -354,8 +319,6 @@ cmd_opportunity_activity_done() {
 }
 
 cmd_opportunity_activity_cancel() {
-    # ms-166 e-6600: 理由を必須にした (以前は未指定でも通り、取消された活動が
-    # 理由なしで並んでいた = 誤起票なのか意図的にやめたのか読み手に分からない)。
     local act_id="" reason="" outcome="" acknowledge=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -396,10 +359,6 @@ cmd_opportunity_activity_update() {
 }
 
 cmd_opportunity_contract() {
-    # ms-174 e-6434: 契約 (締結の有無を第一級で持つ Opportunity 専用 work-item) の
-    # ライフサイクル動詞。activity と同じく先頭 sub-verb で分岐する。契約は NDA /
-    # 覚書 / 業務委託 / 法人契約 を第一級で残し、成約ガード (e-6435) が「gating な
-    # 締結済み契約があるか」を読む。
     ensure_project
     case "${1:-}" in
         add)     shift; cmd_opportunity_contract_add "$@"; return ;;
@@ -507,7 +466,6 @@ cmd_opportunity_delete() {
         echo "Usage: beacon opportunity delete <opp-id> (--reason <text> | --acknowledge)"
         exit 1
     fi
-    # ms-166 e-6893/e-6895: 判断は python の 1 箇所。bash は転送のみ。
     BEACON_OPP_ID="$opp_id" BEACON_REASON="$reason" \
         BEACON_ACKNOWLEDGE="$acknowledge" \
         python3 "$COMMANDS_PY" opportunity_delete

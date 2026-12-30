@@ -1,4 +1,3 @@
-"""2 つの入口 (bin/beacon の bash と beacon_cli の Python) が commands.py に渡す環境変数を採る。"""
 import json
 import subprocess
 import sys

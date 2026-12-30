@@ -1,30 +1,3 @@
-"""Contract test: the CLI vs MCP budget gate asymmetry is INTENTIONAL (ms-100 e-3310).
-
-The autonomous-reply budget gate has two implementations that read/write the
-same ``.beacon/bus-budget.json``:
-
-  * CLI  — ``lib/cmd_bus._bus_budget_consume_one`` (a human typing ``beacon``)
-  * MCP  — ``channel/bus-budget.mjs consumeBusBudgetOne`` (the AI's reply tool)
-
-They deliberately DIVERGE on the *missing-file* case and AGREE on every armed
-case. The divergence is the whole point of armed mode (ms-100 SPEC
-``PVaNf6HYFjucgBS3lkQF``, "armed の本質"):
-
-  * missing file → **CLI allows** (a human's manual one-off DM should not
-    require ``grant`` first) but **MCP refuses** (the AI's autonomous replies
-    are default-OFF; sending requires an explicit budget grant).
-
-Because the two live in different languages, nothing structurally stops a
-future edit from silently aligning them — e.g. "simplifying" the CLI to also
-refuse on missing (which would break every manual ``beacon bus send``), or the
-MCP to allow on missing (which would let an un-granted AI send freely, the
-exact safety the gate exists to prevent). This test pins BOTH behaviors in one
-place so such a drift fails loudly, and documents that the difference is by
-design, not an oversight.
-
-The armed cases (total<=0 → allow, exhausted → refuse) MUST stay in lockstep;
-this test asserts that too.
-"""
 from __future__ import annotations
 
 import json
@@ -41,8 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import cmd_bus  # noqa: E402  (ms-127 e-4803: bus handlers live here)
+import commands
+import cmd_bus
 
 BUS_BUDGET_MJS = REPO_ROOT / "channel" / "bus-budget.mjs"
 
@@ -57,7 +30,6 @@ pytestmark = pytest.mark.skipif(
 
 
 def _mcp_consume(project_root: Path) -> dict:
-    """Drive the Node MCP gate (consumeBusBudgetOne) against a project root."""
     script = textwrap.dedent(f"""
         import {{ consumeBusBudgetOne }} from '{BUS_BUDGET_MJS.as_posix()}'
         const out = consumeBusBudgetOne(process.argv[1])
@@ -73,7 +45,6 @@ def _mcp_consume(project_root: Path) -> dict:
 
 
 def _cli_consume(project_root: Path, monkeypatch) -> tuple[bool, dict]:
-    """Drive the Python CLI gate (_bus_budget_consume_one) against a project."""
     beacon_dir = project_root / ".beacon"
     monkeypatch.setenv("BEACON_PROJECT_FILE", str(beacon_dir / "project.json"))
     monkeypatch.chdir(project_root)
@@ -98,12 +69,7 @@ def _write_budget(root: Path, *, total: int, used: int = 0) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# The intentional divergence: missing budget file
-# ---------------------------------------------------------------------------
-
 def test_missing_file_cli_allows_but_mcp_refuses(project_root, monkeypatch):
-    # No budget file exists.
     cli_allowed, _ = _cli_consume(project_root, monkeypatch)
     mcp = _mcp_consume(project_root)
 
@@ -116,16 +82,11 @@ def test_missing_file_cli_allows_but_mcp_refuses(project_root, monkeypatch):
         "are default-OFF. Aligning it to the CLI would remove armed mode's "
         "core safety."
     )
-    # State the contract explicitly so the failure message names the intent.
     assert cli_allowed != mcp["allowed"], (
         "the missing-file asymmetry (CLI allow / MCP refuse) is INTENTIONAL "
         "(ms-100 e-3310 / SPEC PVaNf6HYFjucgBS3lkQF) — do not unify"
     )
 
-
-# ---------------------------------------------------------------------------
-# The armed cases: MUST stay in lockstep
-# ---------------------------------------------------------------------------
 
 def test_exhausted_both_refuse(project_root, monkeypatch):
     _write_budget(project_root, total=1, used=1)
@@ -144,7 +105,6 @@ def test_zero_total_both_allow_without_decrement(project_root, monkeypatch):
 
 
 def test_armed_with_room_both_allow_and_decrement(project_root, monkeypatch):
-    # CLI consumes one slot (0->1); then the MCP consumes the next (1->2).
     _write_budget(project_root, total=3, used=0)
     cli_allowed, _ = _cli_consume(project_root, monkeypatch)
     assert cli_allowed is True

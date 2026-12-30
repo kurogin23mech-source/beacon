@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""Codex receive-loop daemon (= ms-93 / e-2497 phase 1 entry point).
-
-Runs continuously in the background while a Codex CLI session is open.
-Maintains a stable session_id, heartbeats to the server so the
-freshness threshold (3600s in lib/session.py) never expires, polls the
-bus inbox every few seconds, and persists incoming events for the
-inbox hook to inject on the next user prompt.
-
-This is the Codex equivalent of Claude Code's ``channel/bus.mjs``
-bridge — the responsibilities are the same but the delivery mechanism
-(file → hook, not MCP notification) is adapted to what Codex exposes.
-
-Usage:
-    BEACON_BIN=/abs/path/to/beacon python3 scripts/codex-receive-loop.py [--cwd /repo]
-
-Environment knobs:
-    BEACON_HEARTBEAT_SECS — heartbeat tick (default 5)
-    BEACON_POLL_SECS       — inbox poll tick (default 2)
-    BEACON_BUS_SENDER      — exported by this script for child CLI calls
-
-The daemon writes its pid to ``<cwd>/.beacon/codex/receive-loop.pid``
-so a second invocation can detect the existing instance and refuse
-gracefully (= avoid two daemons fighting for one sid).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -37,30 +12,11 @@ from pathlib import Path
 
 
 def _resolve_lib_dir(install_root: Path) -> Path:
-    """Return the directory to add to ``sys.path`` for ``import store`` etc.
-
-    ms-93 e-3209: source/editable installs keep lib at ``<root>/lib``; a
-    pipx/brew wheel remaps it to ``beacon_cli/_bundled_lib``. When this
-    daemon is spawned from the bundled ``_bundled_scripts/`` dir, its
-    self-resolved install_root is the ``beacon_cli`` package, so lib lives at
-    the ``_bundled_lib`` sibling.
-
-    The layout rule itself now lives in ``scripts/_install_paths.py`` (one
-    definition for every script under ``scripts/``); this stays as the name
-    four call sites in this file already use.
-    """
     from _install_paths import resolve_lib_dir
     return resolve_lib_dir(install_root)
 
 
 def _beacon_version(install_root: Path) -> str:
-    """Best-effort read of this install's beacon ``__version__`` (e-3135).
-
-    The daemon stamps this into its session pointer so a launcher / session-start
-    can detect "the running daemon is a different beacon version than the CLI"
-    (= the '別 daemon を見ている' skew Codex flagged). Reads the literal from
-    ``commands.py`` without importing it (heavy) and fails open to "".
-    """
     import re
     try:
         commands_py = _resolve_lib_dir(install_root) / "commands.py"
@@ -72,66 +28,41 @@ def _beacon_version(install_root: Path) -> str:
 
 
 def _import_modules(install_root: Path):
-    """Make ``lib`` importable, return (codex_session, codex_receive_loop,
-    api_client, bus_protocol)."""
     lib_dir = str(_resolve_lib_dir(install_root))
     if lib_dir not in sys.path:
         sys.path.insert(0, lib_dir)
-    import codex_session as cs  # noqa: E402
-    import codex_receive_loop as crl  # noqa: E402
-    import api_client as ac  # noqa: E402
-    import bus_protocol as bp  # noqa: E402
+    import codex_session as cs
+    import codex_receive_loop as crl
+    import api_client as ac
+    import bus_protocol as bp
     return cs, crl, ac, bp
 
 
 def _import_app_server_client(install_root: Path):
-    """Late import of the app-server client (= ms-93 / e-2519, opt-in).
-
-    Kept behind a function so the default daemon doesn't take an
-    unconditional import dependency on the spike module.
-    """
     plugin_scripts = str(install_root / "plugins" / "beacon" / "scripts")
     if plugin_scripts not in sys.path:
         sys.path.insert(0, plugin_scripts)
-    import beacon_codex_app_server_client as ac_mod  # noqa: E402
+    import beacon_codex_app_server_client as ac_mod
     return ac_mod
 
 
 def _import_exec_worker(install_root: Path):
-    """Late import of the exec-worker fallback (= ms-93 / e-2519 AC 2).
-
-    Kept behind a function for the same reason as the app-server client:
-    the default (unarmed) daemon takes no dependency on it.
-    """
     plugin_scripts = str(install_root / "plugins" / "beacon" / "scripts")
     if plugin_scripts not in sys.path:
         sys.path.insert(0, plugin_scripts)
-    import beacon_codex_exec_worker as ew_mod  # noqa: E402
+    import beacon_codex_exec_worker as ew_mod
     return ew_mod
 
 
 def _import_desktop_notify(install_root: Path):
-    """Late import of the desktop-notification fallback (= ms-93 / e-2519 AC 3)."""
     lib_dir = str(_resolve_lib_dir(install_root))
     if lib_dir not in sys.path:
         sys.path.insert(0, lib_dir)
-    import desktop_notify as dn  # noqa: E402
+    import desktop_notify as dn
     return dn
 
 
 def _load_cloud_config(cwd: Path) -> dict:
-    """Read ``<cwd>/.beacon/cloud.json`` + locate the auth token.
-
-    Required outputs: ``project_id``, ``api_url``, ``id_token``.
-
-    The token resolution mirrors the bus.mjs / CLI convention so the
-    receive loop works in any setup ``beacon auth login`` produces:
-
-    1. ``BEACON_AUTH_TOKEN`` env var (= explicit override)
-    2. ``<cwd>/.beacon/cloud.json`` ``id_token`` (= legacy local copy)
-    3. ``~/.beacon/credentials.json`` ``token`` (= default, post auth login)
-    4. The active profile's ``~/.beacon/profiles/<active>/credentials.json``
-    """
     path = cwd / ".beacon" / "cloud.json"
     if not path.is_file():
         raise RuntimeError(
@@ -152,7 +83,6 @@ def _load_cloud_config(cwd: Path) -> dict:
         candidates = [
             Path(os.path.expanduser("~/.beacon/credentials.json")),
         ]
-        # Active-profile path: best-effort, ignore IO errors.
         try:
             machine_path = Path(os.path.expanduser("~/.beacon/machine.json"))
             if machine_path.is_file():
@@ -193,14 +123,6 @@ def _pid_file(cwd: Path) -> Path:
 
 
 def _session_pointer_file(cwd: Path) -> Path:
-    """Cwd-level pointer to "the active receive-loop session".
-
-    Codex 2026-06-26 dogfood (= MbZWuaiLRms2U7XF9Pum) found the hook
-    cannot reach the session record via parent_pid because the hook
-    runs in a different shell than the daemon (= different parent_pid).
-    Publishing the sid + project + beacon_bin to a known cwd path lets
-    the hook discover them without any pid math.
-    """
     return cwd / ".beacon" / "codex" / "receive-loop.session.json"
 
 
@@ -215,11 +137,6 @@ def _write_session_pointer(cwd: Path, *, session_id: str, project_id: str,
                             app_server_proxy: bool = False,
                             app_server_url: str = "",
                             beacon_version: str = "") -> None:
-    """Publish the active session pointer for the hook to read.
-
-    ``beacon_version`` (e-3135) records which beacon version this daemon runs
-    as, so a launcher / session-start can warn on daemon-vs-CLI version skew.
-    """
     path = _session_pointer_file(cwd)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -242,16 +159,6 @@ def _now_iso_for_pointer() -> str:
 
 
 def _pid_alive(pid: int) -> bool:
-    """Cross-platform liveness probe (ms-133 / e-6591).
-
-    Delegates to ``lib/pid_liveness.py``. This used to be ``os.kill(pid, 0)``,
-    which on Windows TERMINATES the target: the daemon's own stale-pidfile
-    check would kill the daemon already running. ``lib`` is on ``sys.path`` by
-    the time ``main()`` reaches the pidfile check (``_import_modules`` runs
-    first), but the import is kept local and fail-open so an unexpected call
-    order degrades to "assume alive" (= refuse to start a second daemon)
-    instead of raising.
-    """
     try:
         from pid_liveness import pid_alive
     except Exception:
@@ -260,10 +167,6 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _check_existing_daemon(cwd: Path) -> int:
-    """Return the live pid of an existing daemon, or 0 if none.
-
-    A stale pid file (= process dead) is treated as none and overwritten.
-    """
     path = _pid_file(cwd)
     if not path.is_file():
         return 0
@@ -345,8 +248,6 @@ def main() -> int:
     )
     args = parser.parse_args()
     if not args.app_server:
-        # Env-var equivalent so the bridge CLI can flip the flag without
-        # threading argv through the lifecycle subprocess invocation.
         args.app_server = os.environ.get("BEACON_CODEX_APP_SERVER", "").strip() in (
             "1", "true", "yes", "on",
         )
@@ -355,9 +256,6 @@ def main() -> int:
             "1", "true", "yes", "on",
         )
     if args.armed and not args.app_server:
-        # e-2519 AC 2: armed no longer *requires* the app-server (D) path.
-        # Without --app-server, autonomous replies go through the exec-worker
-        # (B) fallback — a separate one-shot `codex exec` per DM. Keep armed on.
         sys.stderr.write(
             "codex-receive-loop: --armed without --app-server will use the "
             "exec-worker fallback (= a separate headless `codex exec` per DM "
@@ -402,7 +300,6 @@ def main() -> int:
 
     api = ac.ApiClient(api_url, token=id_token)
 
-    # Existing-daemon guard.
     existing_pid = _check_existing_daemon(cwd)
     if existing_pid and existing_pid != os.getpid():
         sys.stderr.write(
@@ -423,7 +320,6 @@ def main() -> int:
         cs.derive_stable_instance_key(str(cwd), os.getppid()),
     )
 
-    # Export for any child CLI calls the user makes alongside.
     os.environ["BEACON_BUS_SENDER"] = session.session_id
 
     _write_pid_file(cwd)
@@ -438,10 +334,6 @@ def main() -> int:
         beacon_version=_beacon_version(install_root),
     )
 
-    # ms-160 e-5804: merge the channel allowlist from defaults + env
-    # (BEACON_CHANNEL_ALLOWLIST) + project.json (bus_auto_execute_channels),
-    # mirroring channel/bus.mjs's ALLOWED_CHANNELS. Computed once at startup —
-    # cwd never changes mid-session, same as bus.mjs.
     allowed_channels = crl.merge_allowed_channels(str(cwd))
 
     print(
@@ -454,27 +346,8 @@ def main() -> int:
         flush=True,
     )
 
-    # App-server opt-in (= ms-93 / e-2519 SPEC §8-G option D MVP wiring).
-    # When ``--app-server`` is on we keep one ``codex app-server --stdio``
-    # child alive for the daemon's lifetime and forward each kept DM to
-    # it via ``BridgeAppServerClient.dispatch_dm``. The default pull-on-
-    # prompt path is untouched (= callback stays ``None``); only the
-    # autonomous push path is added. The armed-mode budget gate lives in
-    # a separate Skill (= e-2519 AC 6), so this wiring is intentionally
-    # naive about who is allowed to wake the bridge — production must
-    # combine it with the gate.
-    #
-    # Codex 2026-06-26 blocker #2: cold-start ``since=""`` flooded the
-    # inbox with weeks of broadcast traffic on the first poll. Pin the
-    # in-memory watermark to "now" so the first poll only catches new
-    # events; bus.mjs avoids this because it polls the per-recipient
-    # queue (server-filtered to DMs), but our endpoint returns broader
-    # history and the filter chain runs on our side.
     app_server_client = None
     ac_mod = None
-    # ``ac_mod`` carries ``agent_message_text_from_notifications``, which BOTH
-    # the app-server (D) and exec-worker (B) transports reuse to reconstruct
-    # the reply, so import it whenever either autonomous path may run.
     if args.app_server or args.armed:
         try:
             ac_mod = _import_app_server_client(install_root)
@@ -509,8 +382,6 @@ def main() -> int:
                 flush=True,
             )
         except Exception as exc:
-            # Don't tear down the daemon — log and (if armed) fall back to the
-            # exec-worker path below, else pull-on-prompt.
             print(
                 f"codex-receive-loop: app-server start failed ({exc}); "
                 "trying exec-worker fallback." if args.armed else
@@ -521,12 +392,6 @@ def main() -> int:
             )
             app_server_client = None
 
-    # e-2519 AC 2: exec-worker (B) fallback — armed only. When the app-server
-    # (D) transport is unavailable (not requested, or failed to start) but the
-    # bridge is armed, spawn a one-shot ``codex exec`` worker per DM so
-    # autonomous replies still happen in a conservative sandbox. NOTE: this
-    # launches a SEPARATE headless Codex process; it does not wake the user's
-    # interactive TUI.
     if app_server_client is None and args.armed and ac_mod is not None:
         try:
             ew_mod = _import_exec_worker(install_root)
@@ -547,12 +412,6 @@ def main() -> int:
             )
             app_server_client = None
 
-    # e-2519 AC 3: desktop-notification fallback (SPEC §8-G option C). When no
-    # autonomous transport is active (= not armed / both D and B unavailable),
-    # a DM arriving while the user is away would just sit in the inbox until
-    # their next prompt. Opt-in via BEACON_CODEX_DESKTOP_NOTIFY pops a desktop
-    # alert so the human notices and replies manually (no autonomous action).
-    # Throttled so a burst of DMs is one alert, not a popup storm.
     notify_enabled = os.environ.get(
         "BEACON_CODEX_DESKTOP_NOTIFY", ""
     ).strip() in ("1", "true", "yes", "on")
@@ -577,21 +436,7 @@ def main() -> int:
     NOTIFY_MIN_INTERVAL_S = 30.0
 
     def _on_kept_event(evt):
-        """Dispatch a kept DM to the app-server child and log the result.
-
-        Best-effort: any failure is logged and swallowed so the
-        pull-on-prompt persistence (= already done by ``poll_inbox_once``
-        before this callback fires) remains the authoritative path.
-
-        When ``--armed`` is also on (= e-2519 AC 2 + AC 6), the agent
-        reply is sent back to the original sender via ``beacon bus send
-        --in-reply-to``. The user must have granted bus budget first;
-        budget-exhausted sends fail loudly in the daemon log so the user
-        can re-grant.
-        """
         if app_server_client is None:
-            # AC 3 fallback: no autonomous transport → best-effort desktop
-            # alert (throttled) so the human notices and can reply manually.
             if dn is None:
                 return
             now = time.time()
@@ -618,10 +463,6 @@ def main() -> int:
             print(msg, file=sys.stderr if err else sys.stdout, flush=True)
 
         try:
-            # The whole idle→DM→(armed reply) loop lives in the extracted,
-            # unit-tested seam (= e-2519 AC 7). Dispatch exceptions propagate
-            # so the reconnect handler below runs; reply-send errors are
-            # handled inside the seam (best-effort reply contract).
             res = crl.dispatch_kept_event(
                 evt,
                 app_server_client=app_server_client,
@@ -644,11 +485,6 @@ def main() -> int:
                 file=sys.stderr,
                 flush=True,
             )
-            # A dead long-lived websocket otherwise poisons every later DM.
-            # Reconnect for the next event, but do not retry this event here:
-            # turn/start may have reached the server before the transport
-            # failed, so retrying could execute the same DM twice. Re-raise so
-            # poll_inbox_once persists this event for the hook fallback.
             try:
                 app_server_client.stop()
                 app_server_client.ensure_started(cwd=str(cwd))
@@ -678,11 +514,6 @@ def main() -> int:
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
 
-    # Default 5s matches Claude Code's bus.mjs BEACON_BUS_POLL_MS=5000 so the
-    # `--live --healthy` directory filter sees the Codex sid as alive on the
-    # same cadence (= ms-93 / e-2508 Codex dogfood FINDING #1: 30s heartbeat
-    # was below the healthy threshold and the daemon dropped from healthy
-    # while still running).
     heartbeat_secs = int(os.environ.get("BEACON_HEARTBEAT_SECS", "5") or "5")
     poll_secs = int(os.environ.get("BEACON_POLL_SECS", "2") or "2")
 
@@ -725,11 +556,6 @@ def main() -> int:
                     if (app_server_client is not None or dn is not None)
                     else None
                 ),
-                # Keep the hook inbox fallback unless the app-server is BOTH
-                # present AND armed (= ms-93 / e-3156). A non-armed app-server
-                # dispatches to a silent background turn that never wakes the
-                # foreground TUI and sends no reply, so without the inbox
-                # fallback the DM blackholes.
                 persist_kept=crl.should_persist_kept(
                     has_app_server=app_server_client is not None,
                     armed=bool(args.armed),
@@ -745,9 +571,6 @@ def main() -> int:
                 break
             time.sleep(poll_secs)
     finally:
-        # Stamp shutdown=true on the server (= bus.mjs equivalent of
-        # graceful close) so the directory immediately stops listing
-        # this Codex sid as live.
         crl.heartbeat_to_server(
             api, project_id=project_id,
             session_id=session.session_id, actor=actor,

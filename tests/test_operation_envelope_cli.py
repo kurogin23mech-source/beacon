@@ -1,11 +1,3 @@
-"""Unit tests for `beacon operation approve / revoke` CLI commands (ms-60 / e-1339).
-
-These tests mock the ApiClient + cloud config helpers so the command
-functions can be invoked in-process without a server or network.
-Endpoint-level behavior is covered separately in
-``test_operation_envelopes.py``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,8 +9,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-import commands  # noqa: E402
-import cmd_operation  # noqa: E402  (ms-127 e-4798: operation handlers live here)
+import commands
+import cmd_operation
 
 
 PROJECT_ID = "test-proj"
@@ -82,14 +74,10 @@ def fake_client(monkeypatch):
     return fc
 
 
-# ---------------------------------------------------------------------------
-# approve
-# ---------------------------------------------------------------------------
-
 def test_approve_calls_api_with_args(fake_client, monkeypatch, capsys):
     monkeypatch.setenv("BEACON_OPERATION_ID", OP_ID)
     monkeypatch.setenv("BEACON_SPEC_DOC_ID", "spec-1")
-    monkeypatch.setenv("BEACON_TTL_SECONDS", "")  # default
+    monkeypatch.setenv("BEACON_TTL_SECONDS", "")
     commands.cmd_operation_approve()
     assert len(fake_client.approve_calls) == 1
     call = fake_client.approve_calls[0]
@@ -155,10 +143,6 @@ def test_approve_rejects_invalid_ttl(fake_client, monkeypatch, capsys):
     assert "positive integer" in capsys.readouterr().err
 
 
-# ---------------------------------------------------------------------------
-# revoke
-# ---------------------------------------------------------------------------
-
 def test_revoke_auto_picks_active(fake_client, monkeypatch, capsys):
     fake_client.list_returns = [
         {"envelope_id": "env-XYZ", "status": "active"},
@@ -179,12 +163,11 @@ def test_revoke_respects_explicit_envelope_id(fake_client, monkeypatch):
     monkeypatch.setenv("BEACON_REASON", "")
     commands.cmd_operation_revoke()
     assert fake_client.revoke_calls[0]["envelope_id"] == "env-CUSTOM"
-    # Default reason kicks in when --reason omitted.
     assert fake_client.revoke_calls[0]["reason"] == "manual revoke"
 
 
 def test_revoke_errors_when_no_active(fake_client, monkeypatch, capsys):
-    fake_client.list_returns = []  # no active envelopes
+    fake_client.list_returns = []
     monkeypatch.setenv("BEACON_OPERATION_ID", OP_ID)
     monkeypatch.setenv("BEACON_ENVELOPE_ID", "")
     monkeypatch.setenv("BEACON_REASON", "")

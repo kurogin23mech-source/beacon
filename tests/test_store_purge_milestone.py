@@ -1,13 +1,3 @@
-"""Tests for Store.purge_milestone (ms-84 Phase 2).
-
-LocalStore and StoreApi must expose a single purge_milestone API so
-cmd_milestone_purge can drop its ``_is_cloud_mode()`` branch (= the
-受入条件 10 target for ms-84). The two backends share an error contract
-(ValueError on invalid input) and a return shape (``{purged,
-still_dirty, dup_report}``), so the CLI does not have to know which
-backend it is talking to.
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,11 +11,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 from store_local import LocalStore
 from store_api import StoreApi
-
-
-# ---------------------------------------------------------------------------
-# LocalStore
-# ---------------------------------------------------------------------------
 
 
 def _make_local_store(data: dict) -> LocalStore:
@@ -68,8 +53,6 @@ def test_local_purge_removes_record_and_persists():
     out = store.purge_milestone("ms-1", reason="cleanup")
     assert out["purged"]["id"] == "ms-1"
     assert out["still_dirty"] is False
-    # find_duplicate_ids returns three category buckets even when clean,
-    # each empty — so we look at the values rather than equality on {}
     assert not any(out["dup_report"].values())
     reloaded = store.load_project()
     assert [m["id"] for m in reloaded["milestones"]] == ["ms-2"]
@@ -82,24 +65,19 @@ def test_local_purge_requires_index_for_duplicates():
 
 
 def test_local_purge_with_index_keeps_remaining_records():
-    """Two copies of ms-9 → purging one leaves a single, non-duplicate copy."""
     store = _make_local_store(_dup_project(count=2))
     out = store.purge_milestone("ms-9", reason="dup recovery", index=1)
     assert out["purged"]["title"] == "copy-1"
-    # Only one ms-9 remains → no duplicate left, so still_dirty=False
     assert out["still_dirty"] is False
     reloaded = store.load_project()
     assert [m["title"] for m in reloaded["milestones"]] == ["copy-2"]
 
 
 def test_local_purge_with_residual_duplicates_reports_still_dirty():
-    """Three copies of ms-9 → after one purge, two duplicates still remain."""
     store = _make_local_store(_dup_project(count=3))
     out = store.purge_milestone("ms-9", reason="dup recovery", index=1)
     assert out["still_dirty"] is True
     assert out["dup_report"]["milestones"].get("ms-9") == 2
-    # save_project bypasses validate_project, so the file persists the
-    # still-dirty state (= the operator can purge the next one).
     reloaded = store.load_project()
     assert [m["title"] for m in reloaded["milestones"]] == ["copy-2", "copy-3"]
 
@@ -116,14 +94,7 @@ def test_local_purge_requires_reason():
         store.purge_milestone("ms-1", reason="")
 
 
-# ---------------------------------------------------------------------------
-# StoreApi
-# ---------------------------------------------------------------------------
-
-
 class FakeClient:
-    """In-memory ApiClient stand-in for StoreApi mutation tests."""
-
     def __init__(self, *, response: dict | None = None,
                  raise_msg: str | None = None):
         self._response = response or {"id": "ms-1", "title": "stub",
@@ -176,11 +147,6 @@ def test_cloud_purge_other_runtime_error_passes_through():
     store = _make_store_api(fake)
     with pytest.raises(RuntimeError, match="500"):
         store.purge_milestone("ms-1", reason="cleanup")
-
-
-# ---------------------------------------------------------------------------
-# Store.purge_entry — same contract, different backing call
-# ---------------------------------------------------------------------------
 
 
 def _entry_project() -> dict:
@@ -251,11 +217,6 @@ def test_cloud_purge_entry_403_becomes_value_error():
     store._project_id = "proj-1"
     with pytest.raises(ValueError, match="owner"):
         store.purge_entry("e-1", reason="cleanup")
-
-
-# ---------------------------------------------------------------------------
-# Store.purge_operation — same contract, different backing call
-# ---------------------------------------------------------------------------
 
 
 def _operation_project() -> dict:

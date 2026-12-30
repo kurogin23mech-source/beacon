@@ -1,10 +1,3 @@
-"""Unit tests for ``core.milestone_assignee_add`` (ms-51 / e-932, e-933).
-
-Verifies the multi-assignee semantics introduced for the branch-driven
-workflow, while keeping wire compatibility with the historical single-
-string assignee field (ms-42 / ms-43).
-"""
-
 from __future__ import annotations
 
 import os
@@ -14,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import core  # noqa: E402
+import core
 
 
 def _project(ms_status: str = "in_progress", assignee=""):
@@ -30,12 +23,7 @@ def _project(ms_status: str = "in_progress", assignee=""):
     return {"name": "t", "milestones": [ms], "summary": ""}
 
 
-# ---------------------------------------------------------------------------
-# Adding the first assignee
-# ---------------------------------------------------------------------------
-
 def test_add_first_assignee_keeps_string_form():
-    """Single assignee stays a bare string — wire-compat with ms-42 / ms-43 UI."""
     data = _project()
     ms, added = core.milestone_assignee_add(data, "ms-51", "alice")
     assert added is True
@@ -56,10 +44,6 @@ def test_add_third_assignee_appends():
     assert ms["assignee"] == "alice,bob,charlie"
 
 
-# ---------------------------------------------------------------------------
-# Duplicate handling (SPEC AC: "duplicate なら no-op")
-# ---------------------------------------------------------------------------
-
 def test_duplicate_assignee_is_noop():
     data = _project(assignee="alice")
     ms, added = core.milestone_assignee_add(data, "ms-51", "alice")
@@ -74,10 +58,6 @@ def test_duplicate_assignee_in_multi_list_is_noop():
     assert ms["assignee"] == "alice,bob"
 
 
-# ---------------------------------------------------------------------------
-# State validation (SPEC e-933 AC-4: refuse done/cancelled)
-# ---------------------------------------------------------------------------
-
 def test_done_milestone_refuses_assignee():
     data = _project(ms_status="done")
     with pytest.raises(ValueError, match="done"):
@@ -91,16 +71,11 @@ def test_cancelled_milestone_refuses_assignee():
 
 
 def test_observing_milestone_accepts_assignee():
-    """Observing is a healthy lifecycle state — joining is allowed."""
     data = _project(ms_status="observing")
     ms, added = core.milestone_assignee_add(data, "ms-51", "alice")
     assert added is True
     assert ms["assignee"] == "alice"
 
-
-# ---------------------------------------------------------------------------
-# Input validation
-# ---------------------------------------------------------------------------
 
 def test_empty_actor_raises():
     data = _project()
@@ -120,12 +95,7 @@ def test_missing_milestone_raises():
         core.milestone_assignee_add(data, "ms-999", "alice")
 
 
-# ---------------------------------------------------------------------------
-# Backward-compat for legacy projects
-# ---------------------------------------------------------------------------
-
 def test_list_form_assignee_is_normalised():
-    """If a project somehow has assignee=[...], we still de-dup and append."""
     data = _project()
     data["milestones"][0]["assignee"] = ["alice", "bob"]
     ms, added = core.milestone_assignee_add(data, "ms-51", "charlie")

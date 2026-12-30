@@ -1,36 +1,4 @@
 #!/usr/bin/env python3
-"""check-tool-subcommand-flag-parity — the two frontends must agree PER SUBCOMMAND.
-
-Why this guard exists
----------------------
-``beacon tool`` is parsed twice: ``bin/beacon`` has a ``case`` arm per subcommand
-that accepts a specific flag list, and ``beacon_cli/dispatch.py`` declares EVERY
-``tool`` flag on ONE shared argparse parser and then narrows it with the
-hand-written ``_TOOL_SUBCOMMAND_FLAGS`` table.
-
-That table was added to fix exactly one defect: ``tool add --recorder evidence``
-(a flag belonging to the SIBLING subcommand) parsed cleanly on the Python side
-and was silently ignored, registering the tool with an ``undecided`` record sink
-while exiting 0, where bash rejected it. The fix was correct and the defect is
-gone — but the fix was a HAND-WRITTEN MIRROR of the bash case arms, pinned by
-four example tests, and an independent maintainability review of PR #802 showed
-that nothing detected a divergence: widening ``_TOOL_SUBCOMMAND_FLAGS["show"]``
-by one entry left bash rejecting the flag and Python accepting it, with the full
-test subset AND ``ci-strict-drift-guards.sh`` still green.
-
-The repo-wide CLI-drift guard structurally cannot see this. It compares flag sets
-per VERB (``beacon tool`` as a whole), and since every ``tool`` flag lives on one
-shared Python parser by design, the verb-level sets match trivially. The mismatch
-only exists one level down, per subcommand.
-
-So this guard compares the two per-subcommand tables EXHAUSTIVELY — every
-subcommand, both directions — rather than sampling a few combinations. It reuses
-``check-cli-help-drift``'s own bash case-arm parsers so there is one definition of
-"read the flags out of a bash arg loop" rather than a second copy here.
-
-Exit 0 when the two agree; exit 1 with the per-subcommand diff otherwise.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -47,22 +15,13 @@ _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BIN_BEACON = os.path.join(_REPO, "bin", "beacon")
 _DISPATCH = os.path.join(_REPO, "beacon_cli", "dispatch.py")
 
-#: Flags every subcommand accepts, excluded from the comparison on both sides.
 UNIVERSAL_FLAGS = frozenset({"--json", "--help", "-h"})
 
-#: argparse dest -> flag spelling, read from dispatch.py so the mapping is not
-#: a third copy of the same knowledge.
 _DEST_MAP_NAME = "_TOOL_FLAG_SPELLING"
 _TABLE_NAME = "_TOOL_SUBCOMMAND_FLAGS"
 
 
 def _load_drift_helpers():
-    """Import ``scripts/check-cli-help-drift.py`` for its bash case parsers.
-
-    Reused rather than reimplemented: "read the flags out of a bash arg loop" has
-    one definition in this repo (``_case_label_flags``), and a second copy here
-    could disagree with the guard printed next to it.
-    """
     path = os.path.join(_REPO, "scripts", "check-cli-help-drift.py")
     spec = importlib.util.spec_from_file_location("_cli_help_drift", path)
     mod = importlib.util.module_from_spec(spec)
@@ -71,12 +30,6 @@ def _load_drift_helpers():
 
 
 def bash_tool_subcommand_flags(drift, bin_path: str = "") -> dict:
-    """``{subcommand: {flags}}`` parsed out of bin/beacon's ``tool|tools)`` block.
-
-    Raises ``RuntimeError`` when the block cannot be located — a loud failure is
-    correct, because "no arms found" and "arms accept nothing" are different facts
-    and collapsing them would make this guard pass by finding nothing.
-    """
     with open(bin_path or _BIN_BEACON, encoding="utf-8") as fh:
         text = fh.read()
     m = re.search(r"^    tool\|tools\)\n", text, re.MULTILINE)
@@ -91,7 +44,7 @@ def bash_tool_subcommand_flags(drift, bin_path: str = "") -> dict:
         for alt in alternatives:
             alt = alt.strip()
             if not alt or alt == "*":
-                continue  # the usage fallthrough accepts nothing
+                continue
             out[alt] = set(flags)
     if not out:
         raise RuntimeError(
@@ -101,11 +54,6 @@ def bash_tool_subcommand_flags(drift, bin_path: str = "") -> dict:
 
 
 def python_tool_subcommand_flags(dispatch_path: str = "") -> dict:
-    """``{subcommand: {flags}}`` read from dispatch.py's declared table.
-
-    Parsed from the AST rather than imported, so this guard runs without
-    importing the CLI (and without its import side effects).
-    """
     with open(dispatch_path or _DISPATCH, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     tables = {}
@@ -136,18 +84,6 @@ def python_tool_subcommand_flags(dispatch_path: str = "") -> dict:
 
 
 def audit(bin_path: str = "", dispatch_path: str = "") -> dict:
-    """Compare the two sides. Both inputs are addressable (ms-180 follow-up).
-
-    The paths default to this repo's own files, which is what CI wants. They are
-    arguments because the *inversion* tests — the ones that prove this guard can
-    go red — have to hand it a deliberately broken pair, and the only other way
-    to do that is to edit the real ``bin/beacon`` in place. That is what the
-    first version of those tests did, and under parallel test execution every
-    other worker that spawned ``bin/beacon`` during the edit window executed the
-    half-written file: observed as `$1: unbound variable` at a line number past
-    the end of the pristine file, and as `Text file busy`, in unrelated tests.
-    A guard must never require mutating the thing it guards.
-    """
     drift = _load_drift_helpers()
     bash = bash_tool_subcommand_flags(drift, bin_path)
     python = python_tool_subcommand_flags(dispatch_path)

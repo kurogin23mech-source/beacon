@@ -1,18 +1,11 @@
-"""Tests for lib/target_descriptor.py — data-defined target-class descriptors
-(ms-122 e-3954). Covers tolerant loading, phase/field accessors (incl. the
-per-phase field extension of SPEC §4), and validation."""
-
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import target_descriptor as td  # noqa: E402
+import target_descriptor as td
 
 
-# A well-formed back-office contract descriptor, used across tests. A contract
-# is finite (single-shot); its 弁護士レビュー phase adds fields that appear only
-# once that phase is reached (SPEC §4).
 CONTRACT = {
     "kind": "contract",
     "label": "契約",
@@ -41,12 +34,7 @@ def _project(descriptors):
     return {"name": "T", "target_classes": descriptors}
 
 
-# ---------------------------------------------------------------------------
-# Tolerant loading — missing / malformed keys read as empty, never raise.
-# ---------------------------------------------------------------------------
-
 def test_load_absent_key_reads_empty():
-    # A project.json written before this feature has no target_classes key.
     assert td.load_descriptors({"name": "legacy"}) == []
     assert td.descriptor_kinds({"name": "legacy"}) == []
 
@@ -69,10 +57,6 @@ def test_descriptor_kinds_skips_malformed():
     assert td.descriptor_kinds(data) == ["contract"]
 
 
-# ---------------------------------------------------------------------------
-# Phase + field accessors.
-# ---------------------------------------------------------------------------
-
 def test_phase_keys_in_order():
     assert td.phase_keys(CONTRACT) == ["drafting", "legal_review", "signed"]
 
@@ -91,8 +75,6 @@ def test_base_fields():
 
 
 def test_fields_at_phase_adds_per_phase_extension():
-    # SPEC §4: at the legal_review phase, the reviewer/risk fields appear on top
-    # of the base counterparty field, base first.
     keys = [f["key"] for f in td.fields_at_phase(CONTRACT, "legal_review")]
     assert keys == ["counterparty", "reviewer", "risk"]
 
@@ -106,10 +88,6 @@ def test_fields_at_unknown_phase_is_base_only():
     keys = [f["key"] for f in td.fields_at_phase(CONTRACT, "ghost")]
     assert keys == ["counterparty"]
 
-
-# ---------------------------------------------------------------------------
-# Validation.
-# ---------------------------------------------------------------------------
 
 def test_valid_descriptor_has_no_problems():
     assert td.validate_descriptor(CONTRACT) == []
@@ -125,8 +103,6 @@ def test_missing_required_fields_flagged():
 
 
 def test_profession_is_optional_provenance_not_required():
-    # e-5375: ``profession`` is a PROVENANCE tag, not a required part of a
-    # well-formed descriptor. A class with everything BUT profession is valid.
     problems = td.validate_descriptor({
         "kind": "x", "label": "X", "id_prefix": "x-", "collection": "xs",
         "type": "single-shot", "phases": [{"key": "a"}]})
@@ -178,15 +154,12 @@ def test_cross_descriptor_duplicate_kind_flagged():
 
 
 def test_cross_descriptor_duplicate_prefix_flagged():
-    other = dict(CONTRACT, kind="eval", collection="evals")  # same id_prefix
+    other = dict(CONTRACT, kind="eval", collection="evals")
     result = td.validate_target_classes(_project([CONTRACT, other]))
     assert any("id_prefix" in p for p in result.get("(重複)", []))
 
 
 def test_phase_field_required_is_now_accepted():
-    # ms-124 e-4090: a required PHASE field now has an enforcement path
-    # (advance_target enforces it when entering the phase), so validation no
-    # longer rejects it — the ms-122 fence is closed.
     desc = dict(CONTRACT, phases=[
         {"key": "p1", "label": "P1",
          "fields": [{"key": "x", "label": "X", "required": True}]},
@@ -196,20 +169,14 @@ def test_phase_field_required_is_now_accepted():
 
 
 def test_base_field_required_still_allowed():
-    # base field required is fine (enforced at create_target).
-    assert td.validate_descriptor(CONTRACT) == []  # counterparty is required base
+    assert td.validate_descriptor(CONTRACT) == []
 
 
 def test_validation_never_raises_on_garbage():
-    # Loaders and validators must survive arbitrary shapes.
     assert td.validate_descriptor("not a dict")
     assert td.validate_descriptor(123)
     td.validate_target_classes({"target_classes": ["x", 1, None, {}]})
 
-
-# ---------------------------------------------------------------------------
-# Authoring — build + append a descriptor (ms-124 e-4091 no-code onboarding).
-# ---------------------------------------------------------------------------
 
 def test_build_descriptor_shape_and_default_arms():
     desc = td.build_descriptor(
@@ -220,8 +187,6 @@ def test_build_descriptor_shape_and_default_arms():
                 {"key": "approved", "label": "決裁", "terminal": True}])
     assert desc["kind"] == "ringi"
     assert desc["type"] == "single-shot"
-    # authored classes inherit the thick-frame arms so their targets get
-    # WorkItems / Evidence like the built-in seed
     assert desc["decomposition"]["arms"] == ["work_items", "evidence"]
     assert td.validate_descriptor(desc) == []
 
@@ -242,8 +207,8 @@ def test_append_descriptor_rejects_invalid_without_writing():
     bad = td.build_descriptor(kind="", label="x", profession="legal",
                               dtype="bogus", id_prefix="rg", collection="")
     problems = td.append_descriptor(data, bad)
-    assert problems  # kind/type/id_prefix/collection all flagged
-    assert td.load_descriptors(data) == []   # nothing written
+    assert problems
+    assert td.load_descriptors(data) == []
 
 
 def test_append_descriptor_rejects_duplicate_kind_and_prefix():
@@ -260,20 +225,9 @@ def test_append_descriptor_rejects_duplicate_kind_and_prefix():
                                      dtype="single-shot", id_prefix="rg-",
                                      collection="others")
     assert any("id_prefix" in p for p in td.append_descriptor(data, dup_prefix))
-    # only the first descriptor was actually written
     assert td.descriptor_kinds(data) == ["ringi"]
 
 
-# ---------------------------------------------------------------------------
-# Phase adjacency graph (ms-152 e-5480) — cycle-permitted descriptor-side
-# declaration of "which phase can follow which". Implicit linear order is the
-# backward-compatible default; an explicit ``next`` graph may cycle for a
-# persistent class but must stay acyclic for a finite one.
-# ---------------------------------------------------------------------------
-
-# A persistent monitoring Operation modelled as a descriptor: its execution loop
-# cycles idle → due → running → idle forever, so it declares an explicit graph
-# with a back edge and carries NO terminal phase.
 MONITOR = {
     "kind": "monitor",
     "label": "監視",
@@ -289,11 +243,10 @@ MONITOR = {
 
 
 def test_implicit_linear_adjacency_is_the_default():
-    # A descriptor with no `next` reads as the historical linear order.
     assert not td.has_explicit_adjacency(CONTRACT)
     assert td.phase_successors(CONTRACT, "drafting") == ["legal_review"]
     assert td.phase_successors(CONTRACT, "legal_review") == ["signed"]
-    assert td.phase_successors(CONTRACT, "signed") == []      # last / terminal
+    assert td.phase_successors(CONTRACT, "signed") == []
     assert td.phase_adjacency(CONTRACT) == {
         "drafting": ["legal_review"],
         "legal_review": ["signed"],
@@ -312,17 +265,16 @@ def test_unknown_phase_has_no_successors():
 
 def test_explicit_cyclic_adjacency_declared_and_read():
     assert td.has_explicit_adjacency(MONITOR)
-    assert td.phase_successors(MONITOR, "running") == ["idle"]   # back edge
+    assert td.phase_successors(MONITOR, "running") == ["idle"]
     assert td.phase_adjacency(MONITOR) == {
         "idle": ["due"], "due": ["running"], "running": ["idle"]}
     assert td.phase_graph_has_cycle(MONITOR) is True
 
 
 def test_explicit_dead_end_phase_has_no_successors():
-    # In explicit mode a phase with no `next` is a dead end (not the linear next).
     desc = dict(MONITOR, phases=[
         {"key": "idle", "next": ["running"]},
-        {"key": "running"},           # no `next` → dead end, not → idle
+        {"key": "running"},
     ])
     assert td.phase_successors(desc, "running") == []
 
@@ -333,8 +285,6 @@ def test_persistent_cycle_is_valid():
 
 
 def test_finite_cycle_is_rejected():
-    # Same cyclic graph but declared finite (single-shot) → the acyclic invariant
-    # fires: a finite target must march toward a terminal, never loop.
     desc = dict(MONITOR, type="single-shot")
     problems = td.validate_descriptor(desc)
     assert any("循環" in p for p in problems)
@@ -360,12 +310,11 @@ def test_duplicate_next_edge_flagged():
 
 def test_malformed_next_not_a_list_flagged():
     desc = dict(MONITOR, phases=[
-        {"key": "idle", "next": "due"},       # string, not a list
+        {"key": "idle", "next": "due"},
         {"key": "due", "next": ["idle"]},
     ])
     problems = td.validate_descriptor(desc)
     assert any("リスト" in p for p in problems)
-    # tolerant read: the malformed edge reads as no successors, never raises.
     assert td.phase_successors(desc, "idle") == []
 
 
@@ -379,32 +328,20 @@ def test_terminal_phase_cannot_declare_successors():
 
 
 def test_release_default_descriptor_unaffected():
-    # The built-in release descriptor (finite, implicit linear) still validates
-    # and reads acyclic — no regression from the adjacency feature.
     assert td.validate_descriptor(td.RELEASE_DESCRIPTOR) == []
     assert td.phase_graph_has_cycle(td.RELEASE_DESCRIPTOR) is False
     assert td.phase_successors(td.RELEASE_DESCRIPTOR, "draft") == ["published"]
 
 
 def test_is_legal_phase_transition_reads_the_graph():
-    # ms-152 e-5481: pure legality predicate over the adjacency graph.
     assert td.is_legal_phase_transition(MONITOR, "idle", "due") is True
-    assert td.is_legal_phase_transition(MONITOR, "running", "idle") is True   # cycle
-    assert td.is_legal_phase_transition(MONITOR, "idle", "running") is False  # skip
-    assert td.is_legal_phase_transition(MONITOR, "idle", "idle") is True      # no-op
-    # implicit-linear CONTRACT: forward is a declared (implicit) edge, backward is not.
+    assert td.is_legal_phase_transition(MONITOR, "running", "idle") is True
+    assert td.is_legal_phase_transition(MONITOR, "idle", "running") is False
+    assert td.is_legal_phase_transition(MONITOR, "idle", "idle") is True
     assert td.is_legal_phase_transition(CONTRACT, "drafting", "legal_review") is True
     assert td.is_legal_phase_transition(CONTRACT, "signed", "drafting") is False
 
 
-# ---------------------------------------------------------------------------
-# Deliverable-projection declaration (ms-155 e-5597) — a target-class declares
-# HOW it summarizes the VALUE it produced (spine §2b). Tolerant read + load-time
-# validation, mirroring the changelog slot; additive so pre-feature descriptors
-# are unchanged.
-# ---------------------------------------------------------------------------
-
-# A milestone-like class whose deliverable IS a named document (機能 map).
 MAP_CLASS = dict(
     CONTRACT,
     kind="feature", label="機能単位", id_prefix="feat-", collection="features",
@@ -412,7 +349,6 @@ MAP_CLASS = dict(
                  "projector": "doc", "ref": "application-map"},
 )
 
-# An opportunity-like class whose deliverable is a roll-up over its done targets.
 DEAL_CLASS = dict(
     CONTRACT,
     kind="deal", label="商談", id_prefix="deal-", collection="deals",
@@ -421,7 +357,6 @@ DEAL_CLASS = dict(
 
 
 def test_deliverable_absent_reads_none():
-    # A descriptor written before this feature declares no deliverable.
     assert td.deliverable_projection(CONTRACT) is None
     assert td.deliverable_projection({"kind": "x"}) is None
     assert td.deliverable_projection("not a dict") is None
@@ -441,9 +376,7 @@ def test_deliverable_rollup_defaults_label_and_ref_empty():
 
 def test_deliverable_unsafe_projector_reads_none_and_flags():
     bad = dict(CONTRACT, deliverable={"kind": "k", "projector": "bogus"})
-    # tolerant read degrades to None (class contributes nothing to the union)...
     assert td.deliverable_projection(bad) is None
-    # ...but validation surfaces it so the author is not left with a silent miss.
     problems = td.validate_descriptor(bad)
     assert any("projector" in p for p in problems)
 
@@ -474,7 +407,7 @@ def test_valid_deliverable_classes_have_no_problems():
 def test_build_descriptor_emits_deliverable_only_when_given():
     without = td.build_descriptor(kind="a", label="A", dtype="single-shot",
                                   id_prefix="a-", collection="aa")
-    assert td.DELIVERABLE_KEY not in without   # byte-identical to pre-feature
+    assert td.DELIVERABLE_KEY not in without
     with_dl = td.build_descriptor(kind="b", label="B", dtype="single-shot",
                                   id_prefix="b-", collection="bb",
                                   deliverable={"kind": "pipeline",

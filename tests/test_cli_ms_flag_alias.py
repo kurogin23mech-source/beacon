@@ -1,12 +1,3 @@
-"""`-m` must be a universal alias for `--ms` across bin/beacon (ms-120 e-3895).
-
-AX 原則 1 (命名の一貫性): the milestone selector split — `--ms` on `milestone`
-and status/doc, `-m` on task/log/save — forced AI to remember which command
-took which spelling, and passing the wrong one was silently ignored (the L2
-memory layer records this failure repeatedly). Both spellings now resolve to the
-same milestone everywhere. `--ms` stays the formal name; `-m` is the alias.
-"""
-
 from __future__ import annotations
 
 import json
@@ -57,18 +48,9 @@ def test_status_dash_m_matches_dash_dash_ms(proj):
 
 
 def test_source_has_no_ms_selector_without_dash_m_alias():
-    """Every `--ms)` case arm that selects a milestone must also accept `-m`.
-
-    Guards against re-introducing the split: a bare `--ms)` (not part of a
-    `-m|--ms` / `-m|--milestone|--ms` alias group) in a `case "$1" in` arm is a
-    regression. (`--ms` appearing inside a usage/help string is ignored — we
-    only inspect case-branch labels.)
-    """
     offenders = []
     for i, line in enumerate(BIN.read_text(encoding="utf-8").split("\n"), start=1):
         s = line.strip()
-        # a case label ends with `)`; the selector arm starts with --ms) or a
-        # trailing --ms) in an alias group. We want labels equal to `--ms)`.
         if s.startswith("--ms)"):
             offenders.append((i, s[:60]))
     assert offenders == [], (

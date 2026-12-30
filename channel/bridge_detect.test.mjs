@@ -1,5 +1,3 @@
-// e-3858 — unit tests for the cold-start "another alive bridge?" predicate.
-// Run: node --test channel/bridge_detect.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,18 +6,14 @@ import path from 'node:path'
 
 import { claimIsOtherAliveBridge, detectOtherAliveBridges } from './bridge_detect.mjs'
 
-// Injected liveness: pids in this set are "alive", everything else "dead".
 const aliveSet = (...pids) => {
   const s = new Set(pids)
   return (pid) => s.has(pid)
 }
 
 test('dead bridge pid is NOT another alive bridge, even if parent bclaude is alive (the e-3858 bug)', () => {
-  // The exact incident shape: bridge process killed (39892 dead) but its parent
-  // bclaude (31280) still alive. Old logic keyed on parent → force-minted →
-  // split. New logic keys on the bridge pid → must be false.
   const claim = { session_id: 's1', pid: 39892, parent_pid: 31280 }
-  const pidAlive = aliveSet(31280)  // parent alive, bridge dead
+  const pidAlive = aliveSet(31280)
   assert.equal(
     claimIsOtherAliveBridge(claim, { myPpid: 30152, myPid: 15972, pidAlive }),
     false,
@@ -54,7 +48,7 @@ test('my own bclaude (same parent_pid) prior claim is not counted', () => {
 })
 
 test('claim without a usable bridge pid does not block reuse', () => {
-  const claim = { session_id: 's5', parent_pid: 4000 }  // no pid
+  const claim = { session_id: 's5', parent_pid: 4000 }
   const pidAlive = aliveSet(4000)
   assert.equal(
     claimIsOtherAliveBridge(claim, { myPpid: 9999, myPid: 8888, pidAlive }),
@@ -63,14 +57,8 @@ test('claim without a usable bridge pid does not block reuse', () => {
 })
 
 test('ms-165: an alive bridge on MY canonical sid is NOT a competitor (restart hand-off)', () => {
-  // The 2026-09-05 incident shape: a bclaude restart. The dying old bridge
-  // (pid 87349, different parent) is briefly still alive and claims MY canonical
-  // session_id. Without the canonicalSid exclusion this forced a divergent mint → the
-  // new bridge heartbeat under a fresh sid the CLI never resolves → silent
-  // receive death. With canonicalSid set, my own session's bridge is excluded so I
-  // reuse (take over) the canonical sid.
   const claim = { session_id: 'sv-mine', pid: 87349, parent_pid: 1533 }
-  const pidAlive = aliveSet(87349, 1533)  // old bridge briefly still alive
+  const pidAlive = aliveSet(87349, 1533)
   assert.equal(
     claimIsOtherAliveBridge(claim, { myPpid: 851, myPid: 94943, canonicalSid: 'sv-mine', pidAlive }),
     false,
@@ -78,8 +66,6 @@ test('ms-165: an alive bridge on MY canonical sid is NOT a competitor (restart h
 })
 
 test('ms-165: an alive bridge on a DIFFERENT sid still forces a mint (concurrent bclaude)', () => {
-  // A genuinely concurrent bclaude in the same cwd (dispatch mode) owns a
-  // different sid — a fresh mint is still correct, canonicalSid must not suppress it.
   const claim = { session_id: 'sv-other', pid: 5000, parent_pid: 4000 }
   const pidAlive = aliveSet(5000, 4000)
   assert.equal(
@@ -104,21 +90,19 @@ test('ms-165: detectOtherAliveBridges drops my own-sid bridge, keeps a different
       JSON.stringify({ session_id: 'sv-mine', pid: 87349, parent_pid: 1533 }))
     fs.writeFileSync(path.join(dir, 'concurrent.json'),
       JSON.stringify({ session_id: 'sv-other', pid: 5000, parent_pid: 4000 }))
-    const pidAlive = aliveSet(87349, 1533, 5000, 4000)  // ALL alive
+    const pidAlive = aliveSet(87349, 1533, 5000, 4000)
     const found = detectOtherAliveBridges({
       bridgesDir: dir, legacyPath: null,
       myPpid: 851, myPid: 94943, canonicalSid: 'sv-mine', pidAlive,
     })
     const sids = found.map(c => c.session_id).sort()
-    assert.deepEqual(sids, ['sv-other'])  // my own restart bridge excluded, concurrent kept
+    assert.deepEqual(sids, ['sv-other'])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 
 test('ms-165: the legacy single-claim path also honours the canonicalSid exclusion', () => {
-  // The legacy .beacon/bridge.json branch must not be a hole: a same-canonical-sid
-  // alive claim there is my own restart too, and must be excluded.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-'))
   try {
     const legacy = path.join(dir, 'bridge.json')
@@ -128,8 +112,7 @@ test('ms-165: the legacy single-claim path also honours the canonicalSid exclusi
       bridgesDir: null, legacyPath: legacy,
       myPpid: 851, myPid: 94943, canonicalSid: 'sv-mine', pidAlive,
     })
-    assert.deepEqual(excluded, [])  // my own restart claim in the legacy path is excluded
-    // A different-sid legacy claim is still detected.
+    assert.deepEqual(excluded, [])
     fs.writeFileSync(legacy, JSON.stringify({ session_id: 'sv-other', pid: 5000, parent_pid: 4000 }))
     const kept = detectOtherAliveBridges({
       bridgesDir: null, legacyPath: legacy,
@@ -150,13 +133,13 @@ test('detectOtherAliveBridges returns only claims with a live bridge process', (
       JSON.stringify({ session_id: 'alive', pid: 5000, parent_pid: 4000 }))
     fs.writeFileSync(path.join(dir, 'mine.json'),
       JSON.stringify({ session_id: 'mine', pid: 8888, parent_pid: 9999 }))
-    const pidAlive = aliveSet(31280, 5000, 4000, 8888, 9999)  // parents+all alive EXCEPT bridge 39892
+    const pidAlive = aliveSet(31280, 5000, 4000, 8888, 9999)
     const found = detectOtherAliveBridges({
       bridgesDir: dir, legacyPath: null,
       myPpid: 9999, myPid: 8888, pidAlive,
     })
     const sids = found.map(c => c.session_id).sort()
-    assert.deepEqual(sids, ['alive'])  // dead bridge excluded, mine excluded
+    assert.deepEqual(sids, ['alive'])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

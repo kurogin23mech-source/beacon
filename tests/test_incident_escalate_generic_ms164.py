@@ -1,12 +1,3 @@
-"""ms-164 e-5947: incident escalate targets ANY target class, not just a milestone.
-
-The old ``core.incident_escalate`` hard-wired ``find_target_milestone``, so an
-Incident could only be escalated onto a development milestone — a sales /
-back-office project (or an escalation to an Operation) had no valid target. Now
-the CLI resolves the target generically via ``occupation.resolve_target`` and the
-core append lands on whatever Target record it resolved.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,8 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import core  # noqa: E402
+import commands
+import core
 
 
 def _incident_op(inc_id="e-100"):
@@ -52,8 +43,6 @@ def _read(project_dir: Path) -> dict:
         (project_dir / ".beacon" / "project.json").read_text(encoding="utf-8"))
 
 
-# --- core: appends to whatever Target record it is handed (occupation-generic) ---
-
 def test_core_escalate_appends_to_given_target():
     target = {"id": "opp-1", "entries": []}
     data = {"milestones": [], "operations": [_incident_op()],
@@ -64,8 +53,6 @@ def test_core_escalate_appends_to_given_target():
     assert incident["linked_ms_task"] == task["id"]
     assert task["meta"]["escalated_from"] == "e-100"
 
-
-# --- CLI: resolves the target generically ------------------------------------
 
 def test_cli_escalate_to_milestone(project_dir, monkeypatch):
     _write(project_dir, {
@@ -82,14 +69,13 @@ def test_cli_escalate_to_milestone(project_dir, monkeypatch):
 
 
 def test_cli_escalate_to_opportunity(project_dir, monkeypatch):
-    """The generalization: escalate onto a sales Opportunity (was impossible)."""
     _write(project_dir, {
         "name": "t",
         "opportunities": [{"id": "opp-1", "status": "in_progress", "entries": []}],
         "operations": [_incident_op()],
     })
     monkeypatch.setenv("BEACON_INCIDENT_ID", "e-100")
-    monkeypatch.setenv("BEACON_MS_ID", "opp-1")  # -m accepts any target id now
+    monkeypatch.setenv("BEACON_MS_ID", "opp-1")
     commands.cmd_incident_escalate()
     data = _read(project_dir)
     opp = data["opportunities"][0]

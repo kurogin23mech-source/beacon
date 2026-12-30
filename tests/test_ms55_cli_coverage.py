@@ -1,19 +1,3 @@
-"""Pin coverage of the ms-55 coordination signal CLIs across the three
-documentation surfaces (ms-55 e-1736).
-
-The drift checker (scripts/check-cli-help-drift.py) is the live gate, but
-it depends on a generous allowlist for pre-existing asymmetries. This
-test pins the 14 ms-55 verbs to:
-
-  1. lib/commands.py cmd_help_json (= `beacon help --json`)
-  2. README.md ## CLI Commands tables
-  3. bin/beacon usage() / case branches
-
-A future refactor that drops a row from any of those three surfaces will
-break this test deterministically, even if the drift checker's
-allowlist gets relaxed.
-"""
-
 from __future__ import annotations
 
 import io
@@ -32,10 +16,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
 
-# The full set of ms-55 (= 走る / 止まる両輪) verbs landed by
-# e-1646 (stop) / e-1647 (rollback) / e-1648 (claim) / e-1649 (stuck)
-# / e-1650 (morning). Adding a new coordination verb means extending
-# this list AND adding it to all three doc surfaces.
 MS55_VERBS = [
     "stop scoped",
     "stop global",
@@ -55,11 +35,6 @@ MS55_VERBS = [
 
 
 def _extract_verb(line: str) -> str:
-    """Pull the (subcommand subsubcommand) pair from a help/table line.
-
-    Mirrors scripts/check-cli-help-drift.py:_extract_verb so we keep
-    drift-check and pinning logic compatible.
-    """
     parts = line.strip().split()
     if not parts or parts[0] != "beacon":
         return ""
@@ -72,8 +47,7 @@ def _extract_verb(line: str) -> str:
 
 
 def _help_json_verbs() -> set[str]:
-    """Run cmd_help_json in-process and collect canonical verbs."""
-    import commands  # noqa: E402,PLC0415
+    import commands
 
     buf = io.StringIO()
     with redirect_stdout(buf):

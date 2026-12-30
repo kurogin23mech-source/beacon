@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""Inversion harness for the ms-184 guards (e-7015 / e-7016).
-
-Why
-===
-A test that has never been watched failing proves nothing. This repo has
-shipped false-green guards three times — a substring check that matched a help
-string, an alias table that mapped every verb to itself, a "move" written as
-an "add" — each time looking exactly as reassuring as a real guard. So each
-ms-184 fix is RE-BROKEN here, in a throwaway copy of the tree, and the harness
-fails unless at least one named test goes red.
-
-Run it directly (``python3 scripts/invert-ms184-guards.py``) or let
-``tests/test_progress_window_ms184.py::test_inversion_harness_is_wired`` run
-it. Deliberately pytest-INDEPENDENT at the top level (it shells out), so it
-also works from a lint-only context with no pytest plugins loaded.
-
-Adding a fix to ms-184's surface means adding an INVERSION here. If a fix
-cannot be inverted into a form that turns a test red, it has no guard.
-"""
-
 from __future__ import annotations
 
 import os
@@ -28,17 +8,12 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-#: Every ms-184 test file the inversions select from. A fix guarded in one
-#: file must still be reachable when the harness runs, so the selection spans
-#: all of them rather than assuming one home.
 TEST_FILES = ("tests/test_progress_window_ms184.py",
               "tests/test_cmd_recap_ms184.py",
               "tests/test_recap_entrypath_ms184.py",
               "tests/test_recap_frontend_parity_ms184.py")
-#: Runs the harness itself — excluded or the harness would recurse forever.
 SELF_TEST = "test_inversion_harness_is_wired"
 
-# (name, relative file, snippet to replace, replacement, tests that must go red)
 INVERSIONS = [
     (
         "absence folds back into a match (the original e-7016 bug)",
@@ -335,18 +310,7 @@ INVERSIONS = [
 
 
 def _scratch_tree() -> str:
-    """Copy the source roots a test needs into a throwaway directory.
-
-    A copy (not an in-place patch) means an interrupted run can never leave
-    the real tree broken — which matters because an inversion here deliberately
-    reintroduces a data-corrupting bug.
-    """
     tmp = tempfile.mkdtemp(prefix="ms184-inversion-")
-    # ``shared`` / ``skills`` / ``plugins`` joined the copy set when a guard
-    # started reading the Skill's three synchronized copies: the scratch tree
-    # must hold everything the selected tests read, or the BASELINE fails and
-    # the harness cannot measure anything (which is how this gap announced
-    # itself — loudly, at the baseline check, rather than as a false green).
     for sub in ("lib", "scripts", "tests", "bin", "beacon_cli",
                 "shared", "skills", "plugins"):
         shutil.copytree(os.path.join(REPO, sub), os.path.join(tmp, sub),

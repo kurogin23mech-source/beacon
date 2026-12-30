@@ -1,11 +1,3 @@
-"""Tests for the ``waiting`` MS status (ms-81 e-1915).
-
-Pins the four canonical transition cases from the SPEC AC plus the rejection
-shape: only active (= in_progress) and observing milestones may move to
-waiting; todo / done / cancelled cannot. Waiting then exits back through
-``milestone_start`` (active) or ``milestone_update(status='observing')``.
-"""
-
 import os
 import sys
 
@@ -66,10 +58,6 @@ class TestMilestoneWaitReject:
             core.milestone_wait(data, "ms-99", reason="r")
 
     def test_no_reason_does_not_set_meta_reason(self):
-        # Reason gating is enforced at the CLI layer (--reason gate); the core
-        # function accepts empty reason and simply omits the meta field. This
-        # pins that contract so future refactors don't accidentally make the
-        # gate a core-level requirement.
         data = _project("in_progress")
         ms = core.milestone_wait(data, "ms-1", reason="")
         assert ms["status"] == "waiting"

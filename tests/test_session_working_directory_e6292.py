@@ -1,15 +1,3 @@
-"""ms-159 / e-6292 — server projects working_target / activity / user_id onto
-directory rows.
-
-`_stamp_session_liveness` is the single choke point every `bus directory` row
-passes through (same as the state stamp, e-6245). These tests pin that it now
-also stamps:
-
-  * working_target — declared (intent.working_target) wins; else derived from
-    git.branch / cwd / focus (lib/working_target, e-6290);
-  * activity — declared intent.text wins; else git.head_subject;
-  * user_id — actor.user_id, else actor.email (the scope-self identity).
-"""
 from __future__ import annotations
 
 import datetime
@@ -23,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import working_target as wt  # noqa: E402
+import working_target as wt
 
 
 def _iso(dt):
@@ -51,8 +39,6 @@ class TestStampWorkingTarget:
                "poll_interval_ms": 5000}
         row.update(extra)
         return row
-
-    # --- working_target -----------------------------------------------------
 
     def test_declared_working_target_wins(self, _app):
         now = _now()
@@ -87,8 +73,6 @@ class TestStampWorkingTarget:
         assert row["working_target"]["root"]["id"] == "proj-abc"
         assert row["working_target"]["root"]["label"] == "Beacon"
 
-    # --- activity -----------------------------------------------------------
-
     def test_activity_declared_intent_text_wins(self, _app):
         now = _now()
         row = self._row(now, intent={"text": "D スライス実装中"},
@@ -108,11 +92,6 @@ class TestStampWorkingTarget:
         _app._stamp_session_liveness(row, "proj", now)
         assert row["activity"] == ""
 
-    # --- activity: state-aware wait detail (ms-159 / e-6533) ----------------
-    # The projection is now state-aware: an awaiting_human / blocked row surfaces
-    # WHAT it is waiting on (state_detail) as its activity, instead of the stale
-    # git.head_subject that would misrepresent a stalled session as still working.
-
     def test_activity_state_aware_awaiting_human_shows_wait_detail(self, _app):
         now = _now()
         row = self._row(
@@ -121,7 +100,6 @@ class TestStampWorkingTarget:
             state_detail="Claude needs your permission to use Bash",
             git={"head_subject": "feat(ms-159): last commit"})
         _app._stamp_session_liveness(row, "proj", now)
-        # wait state → the wait detail wins over head_subject
         assert row["activity"] == "Claude needs your permission to use Bash"
 
     def test_activity_state_aware_blocked_shows_wait_detail(self, _app):
@@ -135,8 +113,6 @@ class TestStampWorkingTarget:
         assert row["activity"] == "waiting on CI to go green"
 
     def test_activity_state_aware_awaiting_human_empty_when_no_detail(self, _app):
-        # No fabrication (ms-173 方針2): a wait state with no known detail shows
-        # EMPTY, NOT the git head subject.
         now = _now()
         row = self._row(
             now, declared_state="awaiting_human",
@@ -146,8 +122,6 @@ class TestStampWorkingTarget:
         assert row["activity"] == ""
 
     def test_activity_declared_text_still_wins_over_wait_detail(self, _app):
-        # Precedence unchanged: the session's own self-report beats the derived
-        # wait detail.
         now = _now()
         row = self._row(
             now, declared_state="awaiting_human",
@@ -157,9 +131,6 @@ class TestStampWorkingTarget:
         _app._stamp_session_liveness(row, "proj", now)
         assert row["activity"] == "手動で調査中"
 
-    # --- activity_kind: label the activity's meaning (ms-159 e-6533, #755 AX-F1/F2)
-    # so a consumer interprets the string — and its emptiness — without state.
-
     def test_activity_kind_wait_for_awaiting_human(self, _app):
         now = _now()
         row = self._row(
@@ -167,7 +138,6 @@ class TestStampWorkingTarget:
             declared_at=_iso(now - datetime.timedelta(seconds=5)),
             git={"head_subject": "feat: x"})
         _app._stamp_session_liveness(row, "proj", now)
-        # empty activity + kind=wait ⇒ "waiting, reason unknown"
         assert row["activity"] == ""
         assert row["activity_kind"] == "wait"
 
@@ -180,14 +150,10 @@ class TestStampWorkingTarget:
         assert row["activity_kind"] == "work"
 
     def test_activity_kind_work_for_undeclared_unknown(self, _app):
-        # A live-but-undeclared session derives state=unknown; its activity is the
-        # head-subject work proxy, so the kind is work (label matches string).
         now = _now()
         row = self._row(now, git={"head_subject": "feat: z"})
         _app._stamp_session_liveness(row, "proj", now)
         assert row["activity_kind"] == "work"
-
-    # --- user_id ------------------------------------------------------------
 
     def test_user_id_prefers_actor_user_id(self, _app):
         now = _now()
@@ -208,7 +174,6 @@ class TestStampWorkingTarget:
         assert row["user_id"] == ""
 
     def test_row_shape_stable_with_garbage_intent(self, _app):
-        # A non-dict intent / actor must not crash the stamp (fail-safe).
         now = _now()
         row = self._row(now, intent="nope", actor="nope", git="nope")
         _app._stamp_session_liveness(row, "proj", now)

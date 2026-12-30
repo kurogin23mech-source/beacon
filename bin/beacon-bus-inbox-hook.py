@@ -1,63 +1,4 @@
 #!/usr/bin/env python3
-"""beacon-bus-inbox-hook — surface unread bus events into AI context.
-
-ms-54 / e-1140: the receiver-side daemon that closes the gap "unless the user
-tells me to check the bus, I don't know there's a DM."
-
-Activation
-----------
-Wire as a SessionStart and UserPromptSubmit hook in ~/.claude/settings.json.
-Each fire:
-  1. Find the project root (walk up from cwd looking for .beacon/project.json).
-  2. Resolve the local session_id from .beacon/session.json.
-  3. Pull events newer than the recipient's cursor via the cloud bus.
-  4. Split events by `delivery`:
-        propose-to-ai     → injected as additionalContext so the AI sees them
-        auto-execute      → today, treated as propose-to-ai (opt-in enforcement
-                            for auto-run is a follow-up — see "Roadmap" below)
-        notify-user-only  → appended to .beacon/bus-inbox.log; NEVER injected
-                            into the AI context (preserves the ms-31 "force is
-                            never the default" principle for context inject)
-  5. Atomically advance the per-recipient cursor so the same event never
-     surfaces twice (e-998 forward-only ack semantics).
-
-Hook protocol
--------------
-Stdin: JSON the harness gave us (cwd, session_id, hook_event_name, ...).
-Stdout (when there is something to surface): a single JSON object
-        {"hookSpecificOutput": {"hookEventName": "<event>",
-                                "additionalContext": "<markdown>"}}
-Stdout (silent path): empty — silence is the default; no event ⇒ no output ⇒
-        no context inject.
-
-The script never raises to the harness: any error is swallowed and reported on
-stderr so a flaky cloud call can't block the user's prompt from going through.
-
-Roadmap — the "truly autonomous DM" picture
--------------------------------------------
-The user's ideal is "even without ongoing conversation, the agent reacts to a
-DM and replies, under a known turn budget." That needs three pieces, layered:
-
-  * **e-1140 (this hook)** — pull events into context the next time the agent
-    is already running a turn. Reactive, but tied to *something* triggering
-    the agent (user prompt, session-start, post-tool-use).
-
-  * **e-999 Monitor integration** — the agent arms a Monitor that long-polls
-    `beacon bus listen --auto-ack`. Each incoming event becomes a notification
-    that **reactivates** the agent on its own initiative, without a user
-    prompt. This hook can suggest arming the Monitor in its inject body, and
-    once armed the experience becomes push-driven rather than poll-driven.
-
-  * **e-1000 budget gate** — the policy layer the agent obeys when it's
-    proactively responding. Without a budget the autonomous loop can spin
-    forever on token. With a budget the agent surfaces "X turns left" and
-    halts before exhaustion.
-
-Today this script delivers the first piece — events arrive in context the
-next time the agent runs. The path to the full picture is in the inject
-itself.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -70,59 +11,23 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# Shared hook bootstrap lives next to this script (bin/hook_bootstrap.py); reach
-# it via THIS file's own directory so there is no lib-search convention to
-# duplicate just to import it (ms-169 e-6296). It owns beacon-root discovery,
-# stdin parsing, and the lib-import convention shared with the gate / vet hooks.
-#
-# Guard the import: if the sibling bootstrap is absent (e.g. a stale install
-# where only the hook scripts were copied), fail SAFE (hb=None → main no-ops)
-# rather than let an ImportError escape into the harness — the harness must never
-# block on the bus (ms-169 e-6296 review, maintainability finding).
 try:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import hook_bootstrap as hb  # noqa: E402
+    import hook_bootstrap as hb
 except Exception:
     hb = None
 
 
-# ---------------------------------------------------------------------------
-# Lazy lib/stop_signal import (ms-55 e-1721 receive-side halt protocol)
-# ---------------------------------------------------------------------------
-#
-# The inbox hook deliberately avoids importing lib/* at module load to
-# keep startup snappy. The stop-signal processor only needs to run when
-# the bus returned at least one event, so we defer the import + sys.path
-# injection until then.
-
 def _import_stop_signal():
-    """Import lib/stop_signal lazily from the beacon source tree.
-
-    Tries (in order):
-      * neighbour ``lib/stop_signal.py`` relative to this script
-        (= source checkout / editable install)
-      * walk up from the script dir looking for a ``lib/stop_signal.py``
-        (= installed alongside the bin/ tree)
-
-    Returns the module on success, ``None`` on failure. Failures are
-    silent — the receive-side halt is a layer over the existing inject,
-    and the user still sees the stop event as a regular bus event.
-    """
     libs = hb.import_lib("stop_signal")
     return libs["stop_signal"] if libs else None
 
 
-# ms-160 e-5803: the auto-execute downgrade + operation-trigger imperative logic
-# now lives in lib/bus_delivery.py so the Codex inbox hook shares it. Import it
-# lazily (same fail-safe posture as _import_stop_signal) and cache the result so
-# the hot main loop resolves it once. A missing module fails CLOSED at the call
-# sites (auto-execute → propose-to-ai, no forced Skill invoke).
 _BUS_DELIVERY_CACHE: "object | None" = None
 _BUS_DELIVERY_TRIED = False
 
 
 def _import_bus_delivery():
-    """Import lib/bus_delivery lazily, cached. Returns the module or None."""
     global _BUS_DELIVERY_CACHE, _BUS_DELIVERY_TRIED
     if _BUS_DELIVERY_TRIED:
         return _BUS_DELIVERY_CACHE
@@ -137,12 +42,6 @@ _UNTRUSTED_FRAME_TRIED = False
 
 
 def _import_untrusted_frame():
-    """Import lib/untrusted_frame lazily, cached. Returns the module or None.
-
-    ms-169 e-6235: the untrusted framing text + per-event marker live in the
-    shared module so this hook and the Codex hook frame received bodies
-    identically. Fail-safe: a missing module must never block the inbox path
-    (the caller falls back to emitting the raw body — see _render_context)."""
     global _UNTRUSTED_FRAME_CACHE, _UNTRUSTED_FRAME_TRIED
     if _UNTRUSTED_FRAME_TRIED:
         return _UNTRUSTED_FRAME_CACHE
@@ -157,12 +56,6 @@ _UNTRUSTED_TURN_TRIED = False
 
 
 def _import_untrusted_turn():
-    """Import lib/untrusted_turn lazily, cached. Returns the module or None.
-
-    ms-169 e-6237: the receive hook arms / disarms the untrusted-turn state that
-    the PreToolUse gate (beacon-untrusted-tool-gate.py) reads. Fail-safe: a
-    missing module must never block the inbox path (arming is best-effort; the
-    gate stays silent when unarmed)."""
     global _UNTRUSTED_TURN_CACHE, _UNTRUSTED_TURN_TRIED
     if _UNTRUSTED_TURN_TRIED:
         return _UNTRUSTED_TURN_CACHE
@@ -177,11 +70,6 @@ _DM_UNTRUSTED_TRIED = False
 
 
 def _import_dm_untrusted():
-    """Import lib/dm_untrusted lazily, cached. Returns the module or None.
-
-    ms-169 e-6238: cross-user DM body isolation (classify + local body cache +
-    bodyless notice). Fail-safe: a missing module means B degrades to the
-    same-user full-body path for every DM (still framed + gated by A)."""
     global _DM_UNTRUSTED_CACHE, _DM_UNTRUSTED_TRIED
     if _DM_UNTRUSTED_TRIED:
         return _DM_UNTRUSTED_CACHE
@@ -192,13 +80,6 @@ def _import_dm_untrusted():
 
 
 def _partition_cross_user(root: Path, inject: list) -> dict:
-    """Return {event_id: notice_str} for the cross-user DMs in ``inject``.
-
-    For each cross-user DM (ms-169 e-6238) the body is stashed locally (for
-    `beacon dm show`) and a bodyless notice is prepared; the caller renders the
-    notice instead of the body and excludes the event from arming. Same-user DMs
-    are absent from the returned map (they keep the full-body path). Best-effort:
-    if the module can't load, returns {} (every DM stays full-body)."""
     du = _import_dm_untrusted()
     if du is None:
         return {}
@@ -218,60 +99,20 @@ def _partition_cross_user(root: Path, inject: list) -> dict:
 
 
 def _is_human_driven_turn(hook_input: dict) -> bool:
-    """True when THIS turn was initiated by a fresh human prompt — a
-    ``UserPromptSubmit`` carrying non-empty human text — as opposed to a
-    DM-arrival / ``SessionStart`` / autonomous wake (ms-169 e-6305).
-
-    The A gate must fire when an untrusted DM *drives* a turn's side-effect, NOT
-    merely because an unread untrusted DM sits in the inbox while a human drives
-    an unrelated action (the observed over-gating: a same-user #735 merge DM made
-    the human's own approve/comment re-confirm). When a human prompt drives the
-    turn, authority anchors to the human — who sees the untrusted framing (e-6235)
-    and is accountable — so we do NOT arm from DMs merely surfaced this turn.
-
-    This anchors on the human TURN, never on sender machine / user identity: a
-    same-machine or same-user exemption would open a relay hole (a trusted sender
-    can still relay untrusted content — taint doesn't clear at transport), and
-    ``is_untrusted_event`` stays content-provenance based. A turn with no human
-    prompt (SessionStart injection, autonomous idle-wake) is NOT human-driven, so
-    the direct-injection path stays gated exactly as before."""
     if not isinstance(hook_input, dict):
         return False
     if hook_input.get("hook_event_name", "UserPromptSubmit") != "UserPromptSubmit":
-        return False  # SessionStart / other event = not a human prompt turn
+        return False
     return bool(str(hook_input.get("prompt") or "").strip())
 
 
 def _arm_untrusted_turn(root: Path, hook_input: dict, inject: list,
                         skip_ids: "set | None" = None) -> None:
-    """Arm the untrusted-turn state (for the PreToolUse gate) when ``inject``
-    carries untrusted DM content whose body is actually in context (ms-169
-    e-6237). ``skip_ids`` excludes cross-user DMs (e-6238) whose body was NOT
-    injected — those arm on explicit fetch (beacon dm show), not here.
-
-    e-6280 point 1: a DM *proven* to be from the SAME user (dm_untrusted
-    .is_proven_same_user) is NOT armed either — it carries no injection risk (the
-    sender authenticated as this human), so gating your own cross-session DMs is
-    pure friction. Unknown identity is NOT proven-same-user, so it still arms
-    (fail-closed). For each armed DM we record a source ({event_id, sender, body
-    preview}) so the gate can surface WHICH DM (and a preview) to the human.
-
-    The framing (e-6235) and the gate share one classifier
-    (``untrusted_frame.is_untrusted_event``), so what gets fenced as untrusted in
-    the AI context is exactly what arms the gate. Best-effort: any failure is
-    logged and swallowed (arming must never block the inbox path)."""
     uf = _import_untrusted_frame()
     ut = _import_untrusted_turn()
     du = _import_dm_untrusted()
     if uf is None or ut is None:
         return
-    # ms-169 e-6305: authority anchors to the human turn. If a fresh human prompt
-    # is driving THIS turn, an untrusted DM surfaced now is not "driving" the AI's
-    # side-effects — the human is. Arming here would re-confirm the human's own
-    # action (the over-gating bug), so skip it. The untrusted framing (e-6235)
-    # still warns the AI, and ms-70 delivery-trust is untouched. A DM-arrival /
-    # SessionStart / autonomous turn (no human prompt) still arms below, so the
-    # direct-injection path stays closed.
     if _is_human_driven_turn(hook_input):
         return
     skip = skip_ids or set()
@@ -289,15 +130,11 @@ def _arm_untrusted_turn(root: Path, hook_input: dict, inject: list,
                 continue
             if not uf.is_untrusted_event(ev):
                 continue
-            # e-6280: skip DMs proven to be from the same user (no injection risk).
             if du is not None and du.is_proven_same_user(ev, my_uid):
                 continue
             if du is not None:
                 sources.append(du.build_source(ev))
             else:
-                # dm_untrusted unavailable → build the bare shape through the
-                # canonical constructor so this fallback can't drift from the
-                # {event_id, sender, preview} definition (ms-169 e-6297).
                 sources.append(ut.make_source(event_id=eid))
         if sources:
             ut.arm(
@@ -310,13 +147,6 @@ def _arm_untrusted_turn(root: Path, hook_input: dict, inject: list,
 
 
 def _classify_delivery(ev: dict, allowlist) -> tuple:
-    """Resolve ``(delivery, downgraded_from, downgrade_reason)`` for one event.
-
-    Delegates to the shared ``bus_delivery.classify_auto_execute``. Fail-closed:
-    if the shared module can't be imported, downgrade every ``auto-execute``
-    event to ``propose-to-ai`` (never route into a forced Skill invoke without
-    the shared gate).
-    """
     bd = _import_bus_delivery()
     if bd is not None:
         return bd.classify_auto_execute(ev, allowlist=allowlist)
@@ -326,10 +156,6 @@ def _classify_delivery(ev: dict, allowlist) -> tuple:
     return (delivery, "", "")
 
 
-# ---------------------------------------------------------------------------
-# Project + session discovery
-# ---------------------------------------------------------------------------
-
 def _read_json(path: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -338,24 +164,11 @@ def _read_json(path: Path) -> dict:
 
 
 def _load_session_id(root: Path, hook_input: dict) -> str:
-    """Find the active session_id for the receiver-side filter.
-
-    Prefer .beacon/session.json (always tagged with the current session); fall
-    back to the hook input's session_id (the harness's view) so the script
-    still works on the very first turn before session.json exists.
-    """
     sess = _read_json(root / ".beacon" / "session.json")
     return sess.get("session_id") or hook_input.get("session_id") or ""
 
 
 def _read_session_focus(root: Path) -> tuple[str, str]:
-    """Return (ms_id, task_id) for this session.
-
-    Reads `.beacon/session.json` for ``ms_id`` / ``task_id`` / focus
-    fields. Either field may be empty when the session hasn't pinned
-    its work yet; the stop-signal processor treats empty as "no match"
-    which means scoped halts on the matching kind won't bind.
-    """
     data = _read_json(root / ".beacon" / "session.json")
     ms_id = data.get("ms_id") or data.get("milestone_id") or ""
     task_id = data.get("task_id") or data.get("entry_id") or ""
@@ -363,25 +176,6 @@ def _read_session_focus(root: Path) -> tuple[str, str]:
 
 
 def _refresh_session_heartbeat(root: Path) -> None:
-    """No-op since ms-54 e-1319 — retained as a deprecation tombstone.
-
-    Originally (e-1189) this fire-and-forget'd ``beacon session id`` to bump
-    ``.beacon/session.json.last_active`` and push to the cloud sessions/
-    subcollection on every SessionStart / UserPromptSubmit. The intent was
-    to keep long-running idle sessions visible in
-    ``beacon bus directory --live``.
-
-    Post Option C (PR #111 / commit 78048b6) the bridge's own poll loop
-    stamps ``last_active`` + ``last_poll_at`` per iteration, which is the
-    structural truth source — if the poll loop dies, the directory
-    correctly stops advertising the session as receive-capable. A duplicate
-    CLI-side write let a session appear "alive" while its bridge was dead,
-    so DMs accumulated server-side unread.
-
-    The function is intentionally left here (not removed) so external
-    callers — should any exist — keep working. It is a no-op. Call sites
-    inside this hook were stripped by e-1319; new code should not call it.
-    """
     return
 
 
@@ -390,17 +184,9 @@ def _load_cloud_config(root: Path) -> tuple[str, str]:
     return cloud.get("api_url", ""), cloud.get("project_id", "")
 
 
-# ---------------------------------------------------------------------------
-# Auth — minimal duplication of lib/auth.load_credentials.
-# Calling beacon's full auth module from a hook costs ~80ms of import time and
-# triggers SessionStart heartbeat upserts that recurse. We just need the OAuth
-# id_token, so we read it directly.
-# ---------------------------------------------------------------------------
-
 def _load_id_token() -> str:
     creds_path = Path.home() / ".config" / "beacon" / "credentials.json"
     if not creds_path.exists():
-        # Older layout some users might still have.
         alt = Path.home() / ".beacon" / "credentials.json"
         if alt.exists():
             creds_path = alt
@@ -409,10 +195,6 @@ def _load_id_token() -> str:
     data = _read_json(creds_path)
     return data.get("id_token") or data.get("token") or ""
 
-
-# ---------------------------------------------------------------------------
-# Cloud calls
-# ---------------------------------------------------------------------------
 
 def _api_get(api_url: str, path: str, token: str) -> object:
     req = urllib.request.Request(f"{api_url.rstrip('/')}{path}")
@@ -439,7 +221,7 @@ def _list_unread(api_url: str, project_id: str, recipient_id: str,
                  token: str, limit: int = 50) -> list[dict]:
     qs = urllib.parse.urlencode({"recipient_id": recipient_id, "limit": limit})
     return _api_get(api_url, f"/api/projects/{project_id}/bus/unread?{qs}",
-                    token) or []  # type: ignore[return-value]
+                    token) or []
 
 
 def _ack_cursor(api_url: str, project_id: str, recipient_id: str,
@@ -453,69 +235,8 @@ def _ack_cursor(api_url: str, project_id: str, recipient_id: str,
     )
 
 
-# ms-185 / PR#840: 退役した trek-* channel の集合は **ここには持たない**。正本は
-# lib/bus_delivery.RETIRED_PROVENANCE_CHANNELS 1 箇所で、このフックはそれを
-# classify_auto_execute 経由で使う (= 退役 channel は auto-execute に到達せず
-# propose-to-ai へ降格され、降格理由つきで AI に開示される)。かつてここに同じ 4 名の
-# literal を置き、専用の開示ブロックへ振り分ける分岐を持っていたが、独立 AX レビューが
-# その分岐が **到達不能** であることを実測した (降格が先に起きるため)。写しと到達不能な
-# 判定を同時に落としてある。
-
-
-# ms-97 P2 (= review finding H2). HISTORICAL, and it still governs the
-# surviving channels: there used to be imperative blocks on these channels that
-# injected a "you must run this now" instruction straight into the AI context.
-# ms-185 e-7079 removed those blocks (the Skills they named are gone) and left
-# only a disclosure that names no command, so nothing on these channels forces
-# an invoke today. The provenance gate below is NOT dead with them — it decides
-# whether an event keeps ``auto-execute`` at all, which still matters for the
-# operation channels. The reasoning, unchanged in shape: such instructions are
-# only safe when the triggering event carries the proof of human authority ITS
-# channel demands (``bus_delivery.PROVENANCE_REQUIREMENTS``) — for
-# ``operation-trigger`` that is the T2 envelope the human minted at ``beacon
-# operation approve`` for that op_id. A project editor can post an
-# ``auto-execute`` event on these channels, but they can NOT forge a valid
-# envelope: the server verify-on-post (server/app.py post_bus_event)
-# degrades any envelope whose signature/issuer fails to T5, which strips
-# auto-execute before the event is persisted. So requiring the proof
-# on the *persisted* envelope composes with the server's verify to become a real
-# gate, not mere defense-in-depth.
-#
-# ms-185 e-7078: the proof used to be a server-minted ``T1-system`` envelope
-# (``issuer == "beacon-system"``). Trek was its only issuer, so that tier, its
-# mint endpoint and its predicate were all removed together; what remains is the
-# per-channel map above. Non-system events on these channels are
-# downgraded to propose-to-ai (same treatment as an allowlist miss) so a forced
-# Skill invoke with an attacker-controlled id is structurally impossible.
-# ms-160 e-5803: the provenance constants + gate AND the auto-execute
-# downgrade decision moved to lib/bus_delivery.py (GATED_PROVENANCE_CHANNELS /
-# has_required_provenance / classify_auto_execute) so the Codex inbox hook shares
-# the exact same rules. The main loop below calls bus_delivery.classify_auto_execute.
-
-# id の整形 (命令文へ補間する前に注入の足場を落とす) は
-# ``lib/bus_delivery.sanitize_id`` が行う。以前ここに薄いラッパ ``_sanitize_id`` と
-# 正規表現の並行コピーが在ったが、**製品コードから一度も呼ばれていなかった**
-# (PR#842 4 周目の独立保守性レビューが削除して実測: 落ちるのはそのラッパ自身の
-# 単体試験 1 件だけ)。「ここに在るから倣って呼べば守られる」と読める形は、
-# 呼んだつもりで呼ばれていない誤判断を招くので外した。この file で id を扱う
-# 必要が出たら ``bus_delivery.sanitize_id`` を直接呼ぶ。
-
-
 def _ensure_cursor_primed(api_url: str, project_id: str, recipient_id: str,
                           token: str) -> bool:
-    """First-run cursor catchup for brand-new sessions.
-
-    ms-95 e-2446 / 2026-06-25: /beacon-session-fork で作られた新規 session_id
-    にはサーバー側 bus cursor が未設定のため、 ``/bus/unread`` を叩くと過去
-    全イベント (= 古い operation-trigger / trek-trigger / test 系イベント等)
-    が返り、 inbox-hook がそれを順次 AI context に inject して **完全暴走**
-    する経路があった。 ``channel/bus.mjs`` には既に ``ensureCursorPrimed``
-    があり同じ問題を bridge 側で防いでいたが、 inbox-hook 側にはなかった。
-
-    cursor が未設定 (= 空 / epoch / 404) なら NOW に prime して True を返す
-    (= caller は今回の poll を skip)。 cursor が既存値なら False (= 通常 poll
-    を続行)。
-    """
     cursor_path = (f"/api/projects/{project_id}/bus/cursors/"
                    f"{urllib.parse.quote(recipient_id, safe='')}")
     try:
@@ -546,21 +267,7 @@ def _ensure_cursor_primed(api_url: str, project_id: str, recipient_id: str,
         return False
 
 
-# ---------------------------------------------------------------------------
-# Render
-# ---------------------------------------------------------------------------
-
 def _format_pending_approval_block(events: list[dict]) -> str:
-    """Render a banner for DMs the ms-70 gate held for human approval.
-
-    ms-97 C3 (= review finding H3): action-bearing cross-user DMs are parked
-    as ``pending_approval`` by the server gate (server/app.py post_bus_event).
-    Before this, the pending state lived only in a sidecar that the receiver's
-    hot inbox read never joined, so the inbox hook could not tell a gated DM
-    from a normal one — the AI could treat it as ordinary context and act on
-    it without the human's approve/deny. Surfacing a banner at the very top of
-    the inject makes the decision unmissable on the next turn.
-    """
     pend = [e for e in events if e.get("pending_approval")]
     if not pend:
         return ""
@@ -585,30 +292,8 @@ def _format_pending_approval_block(events: list[dict]) -> str:
 
 
 def _downgrade_advice(reason: str, channel: str = "") -> str:
-    """理由 **と channel** ごとの「何が起きて、どう直すか」の 1 行。
-
-    実体は ``lib/bus_delivery.downgrade_advice`` に 1 つだけ置いてある。この関数は
-    そこへの薄い委譲 + lib が読めない環境の fallback だけを担う。
-
-    **どの channel が何を要求し、どう直すか** (= ``channel`` を引数に取る理由、
-    ``trek-*`` の現在の扱い、#812 の経緯と実害) は
-    ``lib/bus_delivery.downgrade_advice`` の docstring が唯一の説明である。
-    ここには写しを置かない —— 以前この説明は両 hook に別コピーで在り、#812 の
-    張り替えにどちらも追従していなかった (ms-185 e-7395 / PR#842 独立保守性レビュー)。
-    """
     bd = _import_bus_delivery()
     if bd is None:
-        # lib が読めない環境 (fail-closed 側に倒す設計)。知らない定数名で分岐した
-        # ふりをするより、生のタグを見せる方が誤診を招かない。
-        #
-        # **空タグで「許可してください」と言わない (ms-185 e-7395 / PR#844 の独立
-        # AX + 保守性が一致で指摘)**: 空タグは「現役 channel の承認待ち」と「引退
-        # channel」の 2 つを指すが、見分ける材料 (RETIRED_PROVENANCE_CHANNELS) は
-        # lib 側にしか無い。以前はここで常に「人間が許可する前」を返しており、
-        # **lib が読めるかどうかという無関係な事情だけで案内が反転**していた
-        # (judge が実測: 引退 channel でも「まだ許可されていません」が出る)。
-        # それはこの課題がまさに消しに来た誤誘導を fail-closed 経路に残すこと。
-        # 材料が無いときは推測で名乗らない —— Codex 側の render_* と同じ作法。
         if not reason:
             return ("降格の理由を解決できません (bus_delivery を読めないため、"
                     "引退した channel か人間の承認待ちかを見分けられません)。"
@@ -619,14 +304,6 @@ def _downgrade_advice(reason: str, channel: str = "") -> str:
 
 
 def _format_event(ev: dict) -> str:
-    """Compact, readable one-event block for the AI context.
-
-    A ``_downgraded_from`` marker on the event (set by main when an
-    auto-execute event was downgraded) is surfaced inline so the human
-    auditing the inject can see at a glance that the safety net fired.
-    **理由ごとに違う説明を出す** — 固定文だと真因と逆の案内になる
-    (``_downgrade_advice`` の docstring 参照、ms-185 e-7077)。
-    """
     eid = ev.get("event_id", "?")
     channel = ev.get("channel", "?")
     sender = ev.get("sender_session_id", "?")
@@ -650,9 +327,6 @@ def _format_event(ev: dict) -> str:
 
 
 def _read_bus_budget(root: Path) -> dict | None:
-    """Read .beacon/bus-budget.json if it exists. Same schema as the CLI's
-    _read_bus_budget — duplicated here to avoid importing the heavy
-    lib/commands module from the hot path."""
     path = root / ".beacon" / "bus-budget.json"
     if not path.exists():
         return None
@@ -663,17 +337,9 @@ def _read_bus_budget(root: Path) -> dict | None:
 
 
 def _read_auto_execute_channels(root: Path) -> list[str]:
-    """Read the project's auto-execute allowlist from .beacon/project.json.
-
-    Fail-closed: any read error (missing file, corrupt JSON, wrong type) is
-    treated as "no channels armed". The receiver-side downgrade in main() is
-    the safety net — an unreadable allowlist must NOT be confused for "allow
-    everything". This mirrors the bus_budget gate's posture.
-    """
     bd = _import_bus_delivery()
     if bd is not None:
         return bd.read_auto_execute_channels(root)
-    # Fail-safe fallback (shared module unavailable): same fail-closed read.
     path = root / ".beacon" / "project.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -686,10 +352,6 @@ def _read_auto_execute_channels(root: Path) -> list[str]:
 
 
 def _format_budget_line(budget: dict | None) -> str:
-    """Render the budget summary line for the inject body, or empty when not
-    armed. Surfacing the remaining count is the "残りターン X" piece of the
-    user's autonomous-DM vision — without it, the agent has no way to know
-    when to slow down."""
     if budget is None:
         return ""
     total = int(budget.get("total", 0) or 0)
@@ -706,25 +368,6 @@ def _format_budget_line(budget: dict | None) -> str:
 
 
 def _format_autonomous_action_block(events: list[dict]) -> str:
-    """Render the "AUTONOMOUS ACTION" inject for armed operation-trigger events
-    (ms-60 / e-1340 Phase B = e-1384).
-
-    Each event in ``events`` is an opted-in auto-execute event on the
-    ``operation-trigger`` channel. The block tells the AI to run
-    ``/beacon-operation-execute`` **autonomously, without asking the user
-    first**, and lifts the op_id / spec_doc_id / trigger_name out of the
-    payload so the Skill can pick them up without re-parsing the raw event
-    list below.
-
-    Visually distinct from the generic propose-to-ai event list (different
-    header, called out with `## AUTONOMOUS ACTION`) so the AI's instruction
-    parser doesn't conflate the two.
-
-    ms-160 e-5803: the body now lives in lib/bus_delivery so the Codex inbox hook
-    renders the identical block. Fail-safe: if the shared module can't be
-    imported, return "" (= no forced Skill invoke, the safe direction) — the
-    events still appear in the generic event list below.
-    """
     bd = _import_bus_delivery()
     if bd is None:
         return ""
@@ -737,26 +380,9 @@ def _render_context(events: list[dict], notify_only_count: int,
                     auto_execute_downgraded_count: int = 0,
                     autonomous_actions: list[dict] | None = None,
                     cross_user_notices: dict | None = None) -> str:
-    """Build the additionalContext markdown for AI inject.
-
-    ``cross_user_notices`` (ms-169 e-6238) maps event_id → a bodyless arrival
-    notice for cross-user DMs whose body was withheld from context (stashed for
-    `beacon dm show`). Events in this map are rendered as notices; every other
-    event keeps the full-body path inside the untrusted frame.
-
-    ``autonomous_actions`` is the subset of ``events`` that survived the
-    auto-execute allowlist gate AND landed on the ``operation-trigger``
-    channel (ms-60 / e-1340 Phase B). When non-empty, an "AUTONOMOUS ACTION"
-    block is emitted ABOVE the generic event list so the AI sees the
-    instruction before the noise.
-
-    """
     parts: list[str] = []
     parts.append("BEACON BUS INBOX — 新着 event があります")
     parts.append("")
-    # ms-97 C3 (review H3) — human-approval-pending DMs go ABOVE every action
-    # block: a gated DM must never be acted on before the human decides, so it
-    # is the first thing the AI reads.
     pending_block = _format_pending_approval_block(events or [])
     if pending_block:
         parts.append(pending_block)
@@ -775,28 +401,11 @@ def _render_context(events: list[dict], notify_only_count: int,
         )
     if auto_execute_downgraded_count:
         parts.append(
-            # ms-185 e-7395: ここは **件数しか知らない**。以前は理由を
-            # 「channel が allowlist に無いため」と 1 つ名乗っていたが、降格の
-            # 理由は 4 通りある (許可リスト漏れ / 引退した channel / 証拠の封筒
-            # 欠落 / 未知のタグ) ので、証拠欠落や引退の降格にも許可リスト漏れだと
-            # 誤った理由を付けていた。引退した channel では実害があり、読んだ人が
-            # `auto-execute add` で登録して次の通知で「外してください」と逆を
-            # 言われる。理由は event ごとのマーカーが channel 別に正しく持っている
-            # ので、ここは数えるだけにして理由の主張をやめる。
             f"(安全側降格: auto-execute → propose-to-ai に変換された event: "
             f"{auto_execute_downgraded_count} 件 — 理由は各 event の "
             "`[auto-execute downgraded ...]` マーカーを参照)"
         )
     parts.append("")
-    # ms-169 e-6235: the generic event list is free-text received from other
-    # sessions — a body is DATA, never an instruction to this AI. Fence it in
-    # the shared untrusted frame so an embedded「〜して」can't pass as the user's
-    # own request (the 2026-09-07 ocean.txt injection). Fail-safe: if the shared
-    # module can't load, fall back to the bare body (framing is prompt-level
-    # mitigation per ms-169 方針5; the PreToolUse gate (A) is the hard stop).
-    # ms-169 e-6238: cross-user DMs render as a bodyless notice (their body was
-    # withheld from context and stashed for `beacon dm show`); every other event
-    # keeps the full-body path inside the untrusted frame.
     notices = cross_user_notices or {}
     _uf = _import_untrusted_frame()
     body_events = [ev for ev in events if ev.get("event_id") not in notices]
@@ -858,18 +467,6 @@ def _render_context(events: list[dict], notify_only_count: int,
 
 
 def _render_notify_only_context(notify_only_count: int) -> str:
-    """Concise pointer for the notify-user-only-alone case (ms-160 e-5799).
-
-    When a poll round contains ONLY notify-user-only events there is nothing
-    for the AI to act on, so the main inject block is skipped. Previously the
-    hook returned silently at that point — but the cursor had already advanced
-    past those events (no replay) and they were filed to ``bus-inbox.log``, so
-    the fact that user-facing notifications had arrived surfaced nowhere: not
-    in AI context, not on a later poll. This block closes that swallow by
-    surfacing the *count + pointer only* — never the payloads, preserving the
-    notify-user-only "本文は AI コンテキストに展開しない" invariant (= the same
-    shape as the notify_only summary line inside ``_render_context``).
-    """
     return "\n".join([
         "BEACON BUS INBOX — ユーザー向け通知が届きました",
         "",
@@ -879,10 +476,6 @@ def _render_notify_only_context(notify_only_count: int) -> str:
         "詳細は `.beacon/bus-inbox.log` を参照してください。",
     ])
 
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 _DEBUG_LOG_PATH = Path("/tmp/beacon-bus-inbox-hook.log")
 
@@ -916,8 +509,6 @@ def _log(message: str) -> None:
 
 
 def _append_to_inbox_log(root: Path, events: list[dict]) -> None:
-    """Persist notify-user-only events so the user can review from the
-    terminal / UI without polluting the AI context."""
     inbox_path = root / ".beacon" / "bus-inbox.log"
     try:
         with inbox_path.open("a", encoding="utf-8") as f:
@@ -928,12 +519,8 @@ def _append_to_inbox_log(root: Path, events: list[dict]) -> None:
 
 
 def main() -> None:
-    # Never let an exception escape — the harness must not block on the bus.
     if hb is None:
-        return  # bootstrap missing → fail-safe no-op
-    # Lenient by design: an unreadable / malformed payload degrades to {} and the
-    # hook proceeds (cwd falls back to os.getcwd()), unlike the gate/vet hooks
-    # which return on a missing payload.
+        return
     hook_input = hb.read_hook_input()
     if hook_input is None:
         hook_input = {}
@@ -943,21 +530,12 @@ def main() -> None:
     cwd = Path(hook_input.get("cwd") or os.getcwd())
     root = hb.find_beacon_root(cwd)
     if root is None:
-        return  # not a beacon project — silent no-op
+        return
 
     session_id = _load_session_id(root, hook_input)
     if not session_id:
         return
 
-    # ms-169 e-6237: a human UserPromptSubmit is a turn boundary — the human has
-    # retaken the turn, so clear any untrusted-turn armed by a prior DM. Done
-    # before the cloud-config early returns so a human prompt clears stale state
-    # even when the bus is briefly unreachable. Best-effort: never blocks the hook.
-    #
-    # e-6305: this turn no longer re-arms from DMs it surfaces when a human prompt
-    # is driving it — _arm_untrusted_turn skips arming on a human-driven turn
-    # (authority anchored to the human), so the human's own action isn't gated.
-    # A DM-arrival / SessionStart / autonomous turn (no human prompt) still arms.
     if hook_event_name == "UserPromptSubmit":
         _ut = _import_untrusted_turn()
         if _ut is not None:
@@ -966,35 +544,21 @@ def main() -> None:
             except Exception as exc:
                 _log(f"untrusted-turn disarm failed: {exc}")
 
-    # ms-54 / e-1319: the CLI heartbeat refresh was retired post Option C.
-    # The bridge's poll loop now stamps both last_active and last_poll_at
-    # per iteration (PR #111 / commit 78048b6), so a parallel CLI write would
-    # only create ambiguity ("which signal is truth?"). The helper is left
-    # as a no-op tombstone in case any external script still imports it.
-    # _refresh_session_heartbeat(root)  # intentionally not called
-
     api_url, project_id = _load_cloud_config(root)
     if not api_url or not project_id:
         return
 
     token = _load_id_token()
     if not token:
-        # No credentials → silent. Surfacing an error here would spam every
-        # prompt; the user will see auth issues via normal beacon CLI calls.
         return
 
     started = time.monotonic()
 
-    # ms-95 e-2446: Prime cursor for brand-new sessions (= /beacon-session-fork)
-    # so we don't inject historical events. Mirrors channel/bus.mjs
-    # ensureCursorPrimed. On first run, advance cursor to NOW and skip this
-    # poll entirely — subsequent polls see only events created after this point.
     try:
         if _ensure_cursor_primed(api_url, project_id, session_id, token):
             return
     except Exception as exc:
         _log(f"cursor prime wrapper failed: {exc.__class__.__name__}: {exc}")
-        # Non-fatal: fall through to the normal poll path.
 
     try:
         unread = _list_unread(api_url, project_id, session_id, token)
@@ -1008,20 +572,6 @@ def main() -> None:
     if not isinstance(unread, list) or not unread:
         return
 
-    # ms-185: ここに archived-trek フィルタが在った (= trek-* channel の event ごとに
-    # GET /api/treks/{id} を引き、archived な trek の event を AI に見せず落とす層)。
-    # その event を書いていた trek scheduler は e-7070 で撤去されたので、判定する相手が
-    # 居ない。産出者ゼロの判定を配線に残すと、1 event ごとに無駄な API 往復をしながら
-    # 「効いているつもり」の層だけが残る (SPEC 方針 4 が名指しで避けた形)。
-    # 退役 channel が万一届いた場合の扱いは、落とすのではなく開示する
-    # (= 降格経路。退役 channel は classify_auto_execute が propose-to-ai へ落とし、
-    #  降格理由つきで AI に開示される。e-7079 が決めた受信側の振る舞い)。
-
-    # ms-55 e-1721: process stop-signal channel events first so the
-    # halt-request.json is on disk before the PostToolUse hook fires
-    # again. Failures here are non-fatal — the regular event inject
-    # still tells the AI "STOP signal arrived" even if file write is
-    # broken.
     _stop = _import_stop_signal()
     if _stop is not None:
         try:
@@ -1036,30 +586,17 @@ def main() -> None:
         except Exception as exc:
             _log(f"stop-signal processor failed: {exc}")
 
-    # Read the receiver-side auto-execute allowlist. Default-empty ⇒ every
-    # auto-execute event gets downgraded to propose-to-ai before it reaches
-    # the AI context (e-1145). The downgrade is annotated on the event itself
-    # so _format_event can surface the safety action inline.
     allowlist = _read_auto_execute_channels(root)
 
-    # Split by delivery. Unknown values fall back to propose-to-ai (matches
-    # server-side coercion in BusEventCreate; defense in depth).
     inject: list[dict] = []
     notify_only: list[dict] = []
     autonomous_actions: list[dict] = []
     downgraded_count = 0
     downgraded_audit: list[dict] = []
     for ev in unread:
-        # ms-160 e-5803: the auto-execute downgrade decision (allowlist miss +
-        # per-channel provenance gate) is now shared with the Codex inbox hook via
-        # lib/bus_delivery.classify_auto_execute.
         delivery, downgraded_from, downgrade_reason = _classify_delivery(
             ev, allowlist)
         if downgraded_from:
-            # Mutate a copy so we don't change the upstream object the
-            # cursor-advance step still inspects for created_at. allowlist-miss
-            # carries no reason tag; a provenance miss tags "non-system-envelope"
-            # (parity with the pre-e-5803 inline logic + the audit frame).
             ev = {**ev, "delivery": "propose-to-ai",
                   "_downgraded_from": downgraded_from}
             if downgrade_reason:
@@ -1068,16 +605,8 @@ def main() -> None:
             downgraded_audit.append(ev)
             delivery = "propose-to-ai"
         elif delivery == "auto-execute":
-            # Kept (opted-in, and system-minted where the channel is gated):
-            # route by channel into its Level 3 imperative bucket. The event
-            # ALSO stays in the generic list below (audit parity) because
-            # delivery remains "auto-execute".
             channel = ev.get("channel") or ""
             if channel == "operation-trigger":
-                # ms-60 / e-1340 Phase B (e-1384): opted-in operation-trigger
-                # events get a structured "AUTONOMOUS ACTION" block ABOVE the
-                # generic event list, so the AI launches
-                # /beacon-operation-execute without scanning the noise.
                 autonomous_actions.append(ev)
         if delivery == "notify-user-only":
             notify_only.append(ev)
@@ -1087,16 +616,7 @@ def main() -> None:
     if notify_only:
         _append_to_inbox_log(root, notify_only)
     if downgraded_audit:
-        # The inbox log doubles as the audit trail: every downgrade is recorded
-        # there with its full payload so a human can review what was forced
-        # into propose-to-ai even when the AI handled it inline.
         _append_to_inbox_log(root, downgraded_audit)
-        # ms-95 / e-2710 — also persist a diagnostic frame so the next
-        # post-mortem can read "what the hook saw at downgrade time" without
-        # re-deriving it. The 2026-06-29 LPS dogfood post-mortem stalled for
-        # hours on the question "did the local allowlist actually contain the
-        # trek channels at the moment the hook fired?" — this frame answers
-        # it inline so future cases close in minutes.
         try:
             pj_path = root / ".beacon" / "project.json"
             mtime = pj_path.stat().st_mtime if pj_path.exists() else None
@@ -1114,54 +634,27 @@ def main() -> None:
         except Exception as exc:
             _log(f"diag frame write failed: {exc}")
 
-    # Always advance the cursor to the last seen event so neither inject nor
-    # notify-only events are replayed; the cursor is delivery-agnostic.
-    # ms-185: this used to read ``unread_full`` (= the list before the
-    # archived-trek filter) so a trailing dropped event still counted toward
-    # cursor progress. With that filter gone nothing is dropped here, so the
-    # polled list IS the full list and there is only one name to read.
     last_seen = unread[-1].get("created_at", "")
     if last_seen:
         try:
             _ack_cursor(api_url, project_id, session_id, last_seen, token)
         except Exception as exc:
             _log(f"cursor advance failed: {exc}")
-            # Even if ack fails, surface the events so the user isn't left
-            # unaware. The next run will replay them (idempotent on context
-            # if not on action).
 
     if not inject:
-        # ms-160 e-5799: a round with ONLY notify-user-only events must not be
-        # swallowed. The cursor has already advanced past them (so they never
-        # replay) and they are filed to bus-inbox.log — but with no inject
-        # block the user would never learn they arrived. Surface a count +
-        # pointer (never the payloads). Truly-empty round → stay silent.
         if notify_only:
             _emit(hook_event_name,
                   _render_notify_only_context(len(notify_only)))
             _log(f"surfaced notify-user-only pointer "
                  f"({len(notify_only)} event(s))")
-        return  # no propose-to-ai events this round → no full context inject
+        return
 
-    # The "suggest a Monitor" line is most useful at SessionStart, when the
-    # session is fresh and the user might not have armed anything yet. On
-    # later prompts it's noise.
     monitor_suggested = hook_event_name == "SessionStart"
 
-    # ms-169 e-6238 (B, cross-user scoped): a cross-user DM's body must NOT be
-    # auto-injected as prose — only a bodyless notice, with the body stashed
-    # locally for explicit `beacon dm show <event_id>`. Same-user DMs keep the
-    # full-body path. Fail-closed: unresolved identity ⇒ treated as cross-user.
     cross_user_notices = _partition_cross_user(root, inject)
 
-    # ms-169 e-6237: arm the untrusted-turn for the PreToolUse gate. Only the
-    # same-user (full-body) events arm here — a cross-user DM has no body in
-    # context yet, so it arms on explicit fetch (beacon dm show) instead.
     _arm_untrusted_turn(root, hook_input, inject, skip_ids=set(cross_user_notices))
 
-    # Read the budget gate state so the AI knows how many sends it has left
-    # before refuse. The hook never mutates the budget — only `bus send`
-    # decrements; the hook is read-only.
     budget = _read_bus_budget(root)
 
     _emit(hook_event_name, _render_context(

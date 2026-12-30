@@ -1,18 +1,4 @@
-//! Shared HTTP plumbing for cloud_* Tauri commands.
-//!
-//! Extracted from lib.rs (= ms-72 e-1779) so the new member / invitation
-//! bindings in member.rs can reuse the same auth-token + 401-refresh flow
-//! without a second ureq client or a parallel credential path. lib.rs still
-//! holds the token IO + api_url resolver because they're tightly coupled to
-//! the rest of the app shell; this module only owns the HTTP verbs.
-//!
-//! All helpers retry once on a 401 by force-refreshing the id_token via
-//! lib.rs::refresh_id_token(). That's the same shape cloud_get / cloud_post
-//! already had — extending PATCH / DELETE / POST-with-body keeps the policy
-//! uniform: every cloud_* command tolerates an expired access token without
-//! the JS caller having to know.
-
-use serde_json::Value;
+ use serde_json::Value;
 
 use crate::{load_auth_token, refresh_id_token, resolve_api_url};
 
@@ -20,8 +6,6 @@ fn full_url(path: &str) -> String {
     format!("{}{}", resolve_api_url(), path)
 }
 
-/// Authenticated GET. Returns the response body as a String — the SHARED
-/// dataSource layer JSON.parse()s it.
 pub fn cloud_get_raw(path: &str) -> Result<String, String> {
     let token = load_auth_token().ok_or("Not authenticated. Run: beacon auth login")?;
     let url = full_url(path);
@@ -44,11 +28,6 @@ pub fn cloud_get_raw(path: &str) -> Result<String, String> {
     }
 }
 
-/// Unauthenticated GET — used by `cloud_preview_invitation` because the
-/// landing endpoint is intentionally public (= invitee hasn't signed in yet).
-/// We omit the Authorization header entirely rather than send a stale or
-/// missing token; the server doesn't require it and adding a bad one would
-/// only invite spurious 401s.
 pub fn cloud_get_unauthed(path: &str) -> Result<String, String> {
     let url = full_url(path);
     match ureq::get(&url).call() {
@@ -57,7 +36,6 @@ pub fn cloud_get_unauthed(path: &str) -> Result<String, String> {
     }
 }
 
-/// Authenticated POST with a JSON body. Mirrors the 401-retry policy.
 pub fn cloud_post_json(path: &str, body: &Value) -> Result<String, String> {
     let token = load_auth_token().ok_or("Not authenticated. Run: beacon auth login")?;
     let url = full_url(path);
@@ -80,8 +58,6 @@ pub fn cloud_post_json(path: &str, body: &Value) -> Result<String, String> {
                 .map_err(|e| format!("Read error: {}", e))
         }
         Err(ureq::Error::Status(code, resp)) => {
-            // Surface the server's detail message verbatim so the user sees
-            // "Only project owner can invite members" instead of just "400".
             let body = resp.into_string().unwrap_or_default();
             Err(format!("HTTP {}: {}", code, body))
         }
@@ -89,7 +65,6 @@ pub fn cloud_post_json(path: &str, body: &Value) -> Result<String, String> {
     }
 }
 
-/// Authenticated PATCH with a JSON body.
 pub fn cloud_patch_json(path: &str, body: &Value) -> Result<String, String> {
     let token = load_auth_token().ok_or("Not authenticated. Run: beacon auth login")?;
     let url = full_url(path);
@@ -118,7 +93,6 @@ pub fn cloud_patch_json(path: &str, body: &Value) -> Result<String, String> {
     }
 }
 
-/// Authenticated DELETE. No request body. Mirrors the 401-retry policy.
 pub fn cloud_delete(path: &str) -> Result<String, String> {
     let token = load_auth_token().ok_or("Not authenticated. Run: beacon auth login")?;
     let url = full_url(path);

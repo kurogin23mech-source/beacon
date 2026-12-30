@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Generate desktop/dist/index.html from server/static/index.html + desktop/layer.js.
-
-Usage:
-  python desktop/build.py
-  # or from project root:
-  python3 desktop/build.py
-"""
-
 import re
 import sys
 from pathlib import Path
@@ -21,7 +13,7 @@ def extract_css(web: str) -> str:
     m = re.search(r'<style>(.*?)</style>', web, re.DOTALL)
     if not m:
         sys.exit('ERROR: <style> block not found in web index.html')
-    return m.group(0)  # includes <style> tags
+    return m.group(0)
 
 
 def extract_shared_js(web: str) -> str:
@@ -32,7 +24,6 @@ def extract_shared_js(web: str) -> str:
     if not m:
         sys.exit('ERROR: @BUILD:SHARED-START / @BUILD:SHARED-END markers not found in web index.html')
     shared = m.group(1)
-    # Remove @BUILD:SKIP-START ... @BUILD:SKIP-END blocks (web-only functions)
     shared = re.sub(r'// @BUILD:SKIP-START\n.*?// @BUILD:SKIP-END\n?', '', shared, flags=re.DOTALL)
     return shared.rstrip()
 

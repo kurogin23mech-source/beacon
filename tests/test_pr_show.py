@@ -1,15 +1,3 @@
-"""Unit tests for `beacon pr show` — the read path /review uses to fetch
-PR intent and commits for intent-vs-implementation checking (e-608).
-
-The command supports three identifier forms:
-    - entry id (e-NNN)
-    - PR number (digits)
-    - URL (https://github.com/.../pull/N)
-
-These tests exercise resolution + payload shape. We patch load_project to
-inject a synthetic project so we don't touch the user's .beacon/.
-"""
-
 from __future__ import annotations
 
 import io
@@ -22,16 +10,11 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_pr  # noqa: E402  (ms-127 e-4856: pr family moved here)
+import commands
+import cmd_pr
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _project_with_one_pr():
-    """Two milestones; ms-42 has one recorded PR entry with intent + commits."""
     return {
         "name": "t",
         "summary": "",
@@ -72,7 +55,6 @@ def _project_with_one_pr():
 
 
 def _run_pr_show(monkeypatch, ident: str, json_mode: bool = True):
-    """Invoke cmd_pr_show with the given identifier; return parsed payload."""
     monkeypatch.setattr(cmd_pr, "load_project", _project_with_one_pr)
     monkeypatch.setenv("BEACON_PR_IDENT", ident)
     monkeypatch.setenv("BEACON_JSON", "1" if json_mode else "")
@@ -87,10 +69,6 @@ def _run_pr_show(monkeypatch, ident: str, json_mode: bool = True):
         code = e.code
     return code, buf.getvalue(), err.getvalue()
 
-
-# ---------------------------------------------------------------------------
-# Resolution
-# ---------------------------------------------------------------------------
 
 def test_resolve_by_entry_id(monkeypatch):
     code, out, err = _run_pr_show(monkeypatch, "e-700")
@@ -124,26 +102,17 @@ def test_resolve_unknown_exits_1(monkeypatch):
     assert "no PR entry matches" in err
 
 
-# ---------------------------------------------------------------------------
-# Payload shape — what /review actually needs
-# ---------------------------------------------------------------------------
-
 def test_payload_contains_intent_and_commits(monkeypatch):
     code, out, err = _run_pr_show(monkeypatch, "e-700")
     payload = json.loads(out)
-    # /review needs intent for intent-vs-implementation check (e-608)
     assert "intent" in payload
-    # /review needs the commit list to scope its diff inspection
     assert len(payload["commits"]) == 2
     assert payload["commits"][0]["hash"] == "abc1234"
     assert payload["commits"][0]["message"] == "feat: thing"
-    # Review state must be exposed for round-trip visualisation (e-609)
     assert payload["review_status"] == "pending"
 
 
 def test_payload_handles_pr_without_intent(monkeypatch):
-    """A PR with no recorded intent must surface intent="" — *not* missing —
-    so /review can detect and warn."""
     proj = _project_with_one_pr()
     proj["milestones"][1]["entries"][0]["meta"]["intent"] = ""
     monkeypatch.setattr(cmd_pr, "load_project", lambda: proj)

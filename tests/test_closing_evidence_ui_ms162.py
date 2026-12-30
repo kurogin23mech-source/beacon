@@ -1,16 +1,3 @@
-"""Web UI 基本 evidence (commit が work-item を閉じる) render test (ms-162 e-5836).
-
-A completed work-item (task) carries, as child entries, the commit(s) that resolved
-it (the `beacon log --finalize --resolves` structure: the commit is nested under the
-task with meta.resolves = task id). The dashboard surfaces this as a compact
-"✓ <hash>" badge on the work-item row so "what closed this task" is legible without
-expanding — the basic (L2 built-in) evidence, distinct from the L3 declaration-driven
-budget / structured-evidence-3-values which this view deliberately does NOT show.
-
-`closingCommits` / `closingEvidenceBadge` are pure functions (only esc), so this test
-extracts them and exercises them under node. Skipped when node is not installed.
-"""
-
 import os
 import shutil
 import subprocess

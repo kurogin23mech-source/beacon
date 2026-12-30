@@ -1,31 +1,3 @@
-// Beacon profile resolution (Node side mirror of lib/profile.py).
-//
-// A profile is the unit of "which Beacon backend am I talking to right now"
-// (modeled after AWS CLI profiles and gcloud configurations).
-//
-// This file MUST stay behavior-equivalent to lib/profile.py for resolution.
-// Cross-language drift is pinned by tests/test_profile_cross_lang.py
-// (= same profile + same cwd + same env => same credentials_path / api_url
-// on both Python and Node) as the merge gate.
-//
-// Resolution order for profile name (mirrors Python resolve_profile_name):
-//   1. cliArg (--profile <name>)   ← bus.mjs does not pass one
-//   2. BEACON_PROFILE env var
-//   3. cwd/.beacon/cloud.json `profile` field
-//   4. "default" (reserved name)
-//
-// Resolution order for api_url (mirrors Python _resolve_api_url):
-//   1. BEACON_API_URL env var
-//   2. cwd/.beacon/cloud.json.api_url
-//   3. ~/.beacon/profiles/<name>/profile.json.api_url
-//   4. "https://beacon-ai.dev"
-//
-// Silent migration: NOT performed here. Python CLI owns that write
-// (lib/profile.py _maybe_silent_migrate_default). Node side reads only.
-// To survive the brief window before any CLI invocation has migrated,
-// loadToken() falls back to ~/.beacon/credentials.json for the "default"
-// profile only.
-
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -33,8 +5,6 @@ import os from 'node:os'
 export const DEFAULT_PROFILE = 'default'
 export const DEFAULT_API_URL = 'https://beacon-ai.dev'
 
-// Profile names: lowercase alphanumeric + hyphens, 1-63 chars, must start
-// with alphanumeric. Mirrors _PROFILE_NAME_RE in lib/profile.py.
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 export class ProfileError extends Error {}
@@ -131,13 +101,6 @@ export function resolveActiveProfile({
   return loadProfile(name, { cwd, env })
 }
 
-// Read the auth token for a profile. For the "default" profile, fall back
-// to the legacy ~/.beacon/credentials.json when the profile dir does not
-// exist yet — this covers the window between bclaude startup and the
-// first CLI invocation that triggers silent migration on the Python side.
-//
-// Named profiles do NOT get the legacy fallback (the legacy file is
-// conceptually "the old default", not a wildcard).
 export function loadToken(profile, { env = process.env } = {}) {
   if (env.BEACON_AUTH_TOKEN) return env.BEACON_AUTH_TOKEN
   const c = safeReadJson(profile.credentialsPath)
@@ -149,11 +112,6 @@ export function loadToken(profile, { env = process.env } = {}) {
   return ''
 }
 
-// Read the logged-in user's email from the same credentials.json that
-// loadToken reads (the file carries both `token` and `email`). The Python side
-// reads this same `email` field in _read_credentials_for_identity; e-3566 needs
-// it on the JS side so the qual gate can recognise a same-user cross-project DM.
-// Same profile-dir → legacy fallback precedence as loadToken. env override wins.
 export function loadEmail(profile, { env = process.env } = {}) {
   if (env.BEACON_USER_EMAIL) return env.BEACON_USER_EMAIL
   const c = safeReadJson(profile.credentialsPath)

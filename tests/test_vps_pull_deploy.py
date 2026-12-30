@@ -1,23 +1,3 @@
-"""Integration tests for scripts/vps-pull-deploy.sh (ms-102 / e-3222).
-
-The pull-deploy script used to decide "restart or not" purely from whether
-``origin/main`` advanced past local HEAD. If a ``systemctl restart`` ever
-failed after ``git reset --hard`` had already advanced HEAD, git looked
-up-to-date forever while uvicorn kept serving stale code — and every
-subsequent timer tick skipped the restart ("no git change"), so the box was
-permanently stuck. ``/api/version`` reads the git rev live, so it reported
-the newest version and hid the stuck state.
-
-The fix records the rev the process is *confirmed serving* (written only after
-a successful health check) in ``.venv/.beacon-deployed-rev`` and restarts when
-that served-rev != target OR the service is down — so a failed restart
-self-heals on the next tick.
-
-These tests drive the real script with real ``git`` but PATH shims for
-``systemctl`` / ``sudo`` / ``curl`` / ``logger`` so we can assert the restart
-decision without a live VPS.
-"""
-
 from __future__ import annotations
 
 import os
@@ -40,18 +20,6 @@ def _git(cwd, *args):
 
 
 def _write_shims(bindir: Path, state: Path):
-    """Fake systemctl / sudo / curl / logger.
-
-    - systemctl is-active  → exit 0 iff <state>/active exists
-    - systemctl restart    → append 'restart' to <state>/calls, create active
-    - sudo <cmd...>        → exec the rest (drops sudo)
-    - curl                 → exit 0 iff <state>/health_ok exists, OR the current
-                             git HEAD (curl runs with cwd=REPO) is listed in
-                             <state>/healthy_revs. The rev-aware branch lets a
-                             rollback test make a NEW rev unhealthy while the
-                             prior good rev stays healthy within one script run.
-    - logger               → no-op
-    """
     bindir.mkdir(parents=True, exist_ok=True)
     (bindir / "systemctl").write_text(
         "#!/usr/bin/env bash\n"
@@ -79,7 +47,6 @@ def _write_shims(bindir: Path, state: Path):
 
 
 def _setup_repo(tmp_path: Path):
-    """Bare origin + working clone on main, plus a noop pip shim."""
     origin = tmp_path / "origin.git"
     origin.mkdir()
     _git(origin, "init", "--bare", "-b", "main")
@@ -98,7 +65,6 @@ def _setup_repo(tmp_path: Path):
 
     repo = tmp_path / "repo"
     _git(tmp_path, "clone", str(origin), str(repo))
-    # noop pip so a "deps changed" branch never blows up
     venv_bin = repo / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
     (venv_bin / "pip").write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -113,7 +79,6 @@ def _run(repo, bindir, state, extra_env=None):
         "BEACON_SERVICE": "fake.service",
         "BEACON_HEALTH_URL": "http://fake/health",
         "BEACON_DEPLOY_BRANCH": "main",
-        # keep the suite fast: no real settle/poll waits
         "BEACON_RESTART_SETTLE": "0",
         "BEACON_HEALTH_RETRIES": "3",
         "BEACON_HEALTH_INTERVAL": "0",
@@ -153,7 +118,6 @@ def env(tmp_path):
 
 
 def test_steady_state_skips_restart(env):
-    """served-rev == target and service active → no restart."""
     origin, seed, repo, state, bindir = env
     stamp = repo / ".venv" / ".beacon-deployed-rev"
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
@@ -167,14 +131,10 @@ def test_steady_state_skips_restart(env):
 
 
 def test_self_heal_restarts_when_served_rev_stale_even_though_git_unchanged(env):
-    """THE e-3222 bug: git == origin/main but the running process never got
-    the last restart (served-rev stamp is stale). Must restart, not skip."""
     origin, seed, repo, state, bindir = env
-    # Advance origin AND fast-forward repo HEAD to it (git looks up-to-date)...
     new_rev = _advance_origin(seed, origin)
     _git(repo, "fetch", "origin", "main")
     _git(repo, "reset", "--hard", "origin/main")
-    # ...but the served-rev stamp is still the OLD rev (prior restart failed).
     (repo / ".venv" / ".beacon-deployed-rev").write_text("0" * 40)
     (state / "active").touch()
     (state / "health_ok").touch()
@@ -189,12 +149,9 @@ def test_self_heal_restarts_when_served_rev_stale_even_though_git_unchanged(env)
 
 
 def test_failed_health_does_not_stamp_so_next_tick_retries(env):
-    """A restart whose health check fails must NOT record the served-rev, so
-    the next tick sees a stale stamp and retries (the anti-stuck invariant)."""
     origin, seed, repo, state, bindir = env
     _advance_origin(seed, origin)
     (state / "active").touch()
-    # health_ok intentionally absent → curl fails
 
     r = _run(repo, bindir, state)
     assert r.returncode == 1, "health failure must exit non-zero"
@@ -205,12 +162,10 @@ def test_failed_health_does_not_stamp_so_next_tick_retries(env):
 
 
 def test_crashed_service_restarts_even_if_served_rev_current(env):
-    """served-rev == target but service is down → restart (liveness)."""
     origin, seed, repo, state, bindir = env
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
                           capture_output=True, text=True, check=True).stdout.strip()
     (repo / ".venv" / ".beacon-deployed-rev").write_text(head)
-    # service NOT active; health will pass after restart
     (state / "health_ok").touch()
 
     r = _run(repo, bindir, state)
@@ -218,22 +173,12 @@ def test_crashed_service_restarts_even_if_served_rev_current(env):
     assert _calls(state) == ["restart"], "down service must be restarted"
 
 
-# ---------------------------------------------------------------------------
-# Auto-rollback + quarantine (ms-105 e-3231)
-#
-# When a new rev repeatedly fails its health check, the deploy must revert to
-# the last-good rev (recorded in .beacon-deployed-rev) and *quarantine* the bad
-# rev so the pull loop (origin/main is the source of truth) doesn't re-deploy it
-# every tick. The quarantine clears once main advances past the bad rev.
-# ---------------------------------------------------------------------------
-
 def _head(path):
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=path,
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
 def _advance_with(seed, origin, marker):
-    """Advance origin/main with a unique commit (unique content each call)."""
     (seed / "requirements.txt").write_text(f"# {marker}\n")
     _git(seed, "add", "-A")
     _git(seed, "commit", "-m", marker)
@@ -242,19 +187,16 @@ def _advance_with(seed, origin, marker):
 
 
 def test_rollback_to_last_good_and_quarantine_after_threshold(env):
-    """A new rev that fails health ROLLBACK_AFTER times reverts to the last-good
-    rev and quarantines the bad one."""
     origin, seed, repo, state, bindir = env
-    good = _head(repo)  # v1: currently deployed and healthy
+    good = _head(repo)
     (repo / ".venv" / ".beacon-deployed-rev").write_text(good)
     (state / "healthy_revs").write_text(good + "\n")
     (state / "active").touch()
-    bad = _advance_with(seed, origin, "v2-bad")  # not in healthy_revs
+    bad = _advance_with(seed, origin, "v2-bad")
 
     r = _run(repo, bindir, state, {"BEACON_ROLLBACK_AFTER": "1"})
 
-    assert r.returncode == 1, r.stdout  # the target deploy failed (box recovered)
-    # one restart for the bad rev, one for the rollback to last-good
+    assert r.returncode == 1, r.stdout
     assert _calls(state) == ["restart", "restart"], r.stdout
     quar = repo / ".venv" / ".beacon-quarantine-rev"
     assert quar.read_text().strip() == bad, "bad rev must be quarantined"
@@ -265,8 +207,6 @@ def test_rollback_to_last_good_and_quarantine_after_threshold(env):
 
 
 def test_below_threshold_does_not_rollback(env):
-    """A single health failure (below the threshold) retries next tick instead
-    of rolling back — flaky one-offs must not churn."""
     origin, seed, repo, state, bindir = env
     good = _head(repo)
     (repo / ".venv" / ".beacon-deployed-rev").write_text(good)
@@ -287,12 +227,9 @@ def test_below_threshold_does_not_rollback(env):
 
 
 def test_quarantine_holds_last_good_without_redeploying_bad_rev(env):
-    """Once a bad rev is quarantined and main still points at it, subsequent
-    ticks hold the last-good rev and never re-deploy the bad one."""
     origin, seed, repo, state, bindir = env
     good = _head(repo)
-    bad = _advance_with(seed, origin, "v2-bad")  # origin/main now at bad
-    # post-rollback held state: serving good, bad quarantined, HEAD still good
+    bad = _advance_with(seed, origin, "v2-bad")
     (repo / ".venv" / ".beacon-deployed-rev").write_text(good)
     (repo / ".venv" / ".beacon-quarantine-rev").write_text(bad)
     (state / "healthy_revs").write_text(good + "\n")
@@ -307,15 +244,13 @@ def test_quarantine_holds_last_good_without_redeploying_bad_rev(env):
 
 
 def test_quarantine_clears_when_main_advances_past_bad_rev(env):
-    """When main advances past the quarantined bad rev (someone fixed it), the
-    quarantine clears and the new fixed rev deploys normally."""
     origin, seed, repo, state, bindir = env
     good = _head(repo)
     bad = _advance_with(seed, origin, "v2-bad")
     (repo / ".venv" / ".beacon-deployed-rev").write_text(good)
     (repo / ".venv" / ".beacon-quarantine-rev").write_text(bad)
     (state / "active").touch()
-    fixed = _advance_with(seed, origin, "v3-fixed")  # main moves past the bad rev
+    fixed = _advance_with(seed, origin, "v3-fixed")
     (state / "healthy_revs").write_text("\n".join([good, fixed]) + "\n")
 
     r = _run(repo, bindir, state, {"BEACON_ROLLBACK_AFTER": "1"})
@@ -327,17 +262,7 @@ def test_quarantine_clears_when_main_advances_past_bad_rev(env):
     assert (repo / ".venv" / ".beacon-deployed-rev").read_text().strip() == fixed
 
 
-# ---------------------------------------------------------------------------
-# systemd unit reconcile (ms-145 e-5359)
-#
-# 本番の systemd unit (メモリ設定 / ワーカー数) を手で編集すると、次の再構築や
-# setup 再実行で黙って消える。repo の deploy/systemd/<service> を単一の真値源にし、
-# デプロイのたびに /etc/systemd/system へ一致させることで「手入れが消える」穴を塞ぐ。
-# BEACON_UNIT_SOURCE_DIR / BEACON_SYSTEMD_UNIT_DEST_DIR で source / 設置先を差し替えて検証する。
-# ---------------------------------------------------------------------------
-
 def _unit_env(tmp_path, src_content, installed_content=None, service="fake.service"):
-    """Return (extra_env, installed_path) for reconcile tests."""
     src_dir = tmp_path / "unitsrc"
     src_dir.mkdir(exist_ok=True)
     etc_dir = tmp_path / "etc"
@@ -352,9 +277,8 @@ def _unit_env(tmp_path, src_content, installed_content=None, service="fake.servi
 
 
 def test_unit_reconciled_from_repo_on_deploy(env, tmp_path):
-    """A new-rev deploy also re-applies the repo unit onto the box."""
     origin, seed, repo, state, bindir = env
-    _advance_origin(seed, origin)          # new rev → not fast-path
+    _advance_origin(seed, origin)
     (state / "active").touch()
     (state / "health_ok").touch()
     ue, installed = _unit_env(tmp_path, "REPO-UNIT-v2\n", installed_content="OLD-UNIT\n")
@@ -366,8 +290,6 @@ def test_unit_reconciled_from_repo_on_deploy(env, tmp_path):
 
 
 def test_unit_drift_forces_restart_when_git_unchanged(env, tmp_path):
-    """THE e-5359 case: git == origin/main and service is up, but the installed
-    unit was hand-edited away from repo. Must reconcile + restart, not fast-path."""
     origin, seed, repo, state, bindir = env
     head = _head(repo)
     (repo / ".venv" / ".beacon-deployed-rev").write_text(head)
@@ -385,8 +307,6 @@ def test_unit_drift_forces_restart_when_git_unchanged(env, tmp_path):
 
 
 def test_unit_in_sync_keeps_fast_path(env, tmp_path):
-    """Steady state with the installed unit already matching repo → no restart
-    (reconcile must not create churn)."""
     origin, seed, repo, state, bindir = env
     head = _head(repo)
     (repo / ".venv" / ".beacon-deployed-rev").write_text(head)
@@ -400,8 +320,6 @@ def test_unit_in_sync_keeps_fast_path(env, tmp_path):
 
 
 def test_missing_unit_source_is_noop(env, tmp_path):
-    """No repo unit source (old repo / different service name) → behave exactly
-    as before: fast-path still skips, nothing installed."""
     origin, seed, repo, state, bindir = env
     head = _head(repo)
     (repo / ".venv" / ".beacon-deployed-rev").write_text(head)

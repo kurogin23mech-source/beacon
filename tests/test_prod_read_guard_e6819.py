@@ -1,30 +1,3 @@
-"""テストが本番のクラウドを読まないようにする (ms-166 e-6819)。
-
-## なぜ要るか
-
-本番を読むテストは破壊的ではないが、**結果がそのときの本番の状態に左右される**。
-変更と無関係な理由で通ったり落ちたりし、再現もできない。
-
-実例 (e-6852 を直す過程で観測): 2 つの単体テストが、作業項目の親を **開発者の実
-プロジェクト** から解決していた。片方は使った id がたまたまその実データに在ったから
-通っていただけで、別の人の手元では落ちる。どちらも stub して直した。
-
-## どこで守るか — 扉 36 個ではなく廊下 1 箇所
-
-クライアントの読み取り動詞は約 36 個ある。1 つずつ守るのは「1 つの扉を守ると残りが
-抜け道になる」形 (bus で e-5194、判断記録で e-6637 が踏んだ)。``_request`` が全ての
-読み取りが通る唯一の廊下なので、その **GET の脚** で問う。書き込みは各扉で既に
-守られているので GET だけに限る (廊下で全部を断つと、書き込みの診断文言が読み取りの
-ものに置き換わる)。
-
-## 測った結果
-
-ガードを入れて 3371 件を走らせ、**落ちたテストは 0 件**だった。つまりクラウド API を
-読んでいたテストは無く、e-6819 の実害は ``load_project`` 系 (cwd から見つけた
-ローカルのプロジェクトを読む経路) に集中していた。そちらは e-6852 (stub の追加) と
-e-6820 (保存先を指す流儀の一本化) で塞いである。このガードは同じ病理のクラウド側を
-**先に閉じておく** ための防御で、入った時点から緑。
-"""
 from __future__ import annotations
 
 import ast
@@ -35,9 +8,9 @@ import unittest
 _LIB = os.path.join(os.path.dirname(__file__), "..", "lib")
 sys.path.insert(0, _LIB)
 
-import _ast_structural as astx   # noqa: E402
-import api_client                # noqa: E402
-import cloud_write_guard         # noqa: E402
+import _ast_structural as astx
+import api_client
+import cloud_write_guard
 
 
 class TestProdReadRefused(unittest.TestCase):
@@ -64,7 +37,6 @@ class TestProdReadRefused(unittest.TestCase):
             self._prod().get_project("beacon-b95643")
 
     def test_the_message_points_at_fixture_data(self):
-        # AX: エラーは次の一手を示す。どう隔離すればよいかが読めること。
         with self.assertRaises(cloud_write_guard.ProdWriteBlocked) as ex:
             self._prod().get_project("p")
         msg = str(ex.exception)
@@ -76,16 +48,16 @@ class TestProdReadRefused(unittest.TestCase):
         client = api_client.ApiClient("http://localhost:8000", token="x")
         try:
             client.get_project("p")
-        except cloud_write_guard.ProdWriteBlocked as exc:  # pragma: no cover
+        except cloud_write_guard.ProdWriteBlocked as exc:
             self.fail("local target で読み取りが拒否されました: " + str(exc))
         except Exception:
-            pass   # 転送エラーは想定内
+            pass
 
     def test_escape_hatch_allows_prod(self):
         os.environ["BEACON_ALLOW_PROD_TEST_WRITE"] = "1"
         try:
             self._prod().get_project("p")
-        except cloud_write_guard.ProdWriteBlocked as exc:  # pragma: no cover
+        except cloud_write_guard.ProdWriteBlocked as exc:
             self.fail("抜け道が効いていません: " + str(exc))
         except Exception:
             pass
@@ -100,8 +72,6 @@ class TestProdReadRefused(unittest.TestCase):
             if saved is not None:
                 os.environ["PYTEST_CURRENT_TEST"] = saved
 
-
-# --- 廊下に置いたことを構造で固定する ---------------------------------------
 
 def _api_client_class():
     tree = ast.parse(open(os.path.join(_LIB, "api_client.py"), encoding="utf-8").read())
@@ -124,27 +94,15 @@ def test_the_read_guard_helper_delegates_to_the_single_rule():
 
 
 def test_no_read_bypasses_the_transport():
-    """生 HTTP を自分で組む読み取りが無いこと (= 廊下を通らない読み取りが無い)。
-
-    これが崩れると、廊下に置いたガードが「全部の読み取りを見ている」という前提が
-    嘘になる — e-6637 で ``upload_document_image`` が扉判定をすり抜けたのと同じ形。
-    """
     cls = _api_client_class()
     raw = {name for name, fn in astx.functions_of(cls).items()
            if astx.called_names(fn) & {"Request", "urlopen"}}
-    # _request は廊下そのもの。upload_document_image は書き込み (POST) で、
-    # e-6637 の負債台帳に記録済み。読み取りで生 HTTP を使うものは無い。
     assert raw == {"_request", "upload_document_image"}, (
         "生 HTTP を使うメソッドが変わりました — 読み取りが廊下を迂回していないか"
         f"確認してください: {sorted(raw)}")
 
 
 def test_only_the_get_leg_is_guarded_for_reads():
-    """書き込みの診断を読み取りのものに置き換えていないこと。
-
-    廊下で method を問わず断つと、書き込み扉が持つ固有の文言 (追記専用だから
-    消せない 等) が読み取りの文言に差し替わって、読み手が誤った次の一手を取る。
-    """
     src = open(os.path.join(_LIB, "api_client.py"), encoding="utf-8").read()
     tree = ast.parse(src)
     fn = astx.function_named(tree, "_request")
@@ -160,19 +118,10 @@ def test_only_the_get_leg_is_guarded_for_reads():
         "GET の脚で限定していることが読めません")
 
 
-# ---------------------------------------------------------------------------
-# 5. 拒否文言の共有部分が 1 箇所から来ていること (保守性レビュー PR#785 M-6)
-# ---------------------------------------------------------------------------
-#
-# 「どう隔離すればよいか」の案内 (fixture 2 つ + 非本番の base_url) を各ガードが手書きして
-# いたため、3 つ目のガードを足した瞬間に先の 2 つが古くなる形だった。_hatch_note で
-# 学んだ教訓がもう一段大きいこの重複には適用されていなかった。1 箇所から作る。
-
 _ISOLATION_MECHANISMS = ("fake_cloud_config", "isolated_project", "local/sandbox")
 
 
 def _refusal_messages() -> dict:
-    """各ガードの拒否文言を ``{関数名: 文言}`` で集める (本番 × テスト文脈で発火させる)。"""
     saved = os.environ.get("BEACON_TEST_MODE")
     hatch = os.environ.pop("BEACON_ALLOW_PROD_TEST_WRITE", None)
     os.environ["BEACON_TEST_MODE"] = "1"
@@ -206,11 +155,6 @@ def test_every_guard_offers_the_same_isolation_mechanisms():
 
 
 def test_the_shared_guidance_comes_from_one_place():
-    """案内文が共有ヘルパから来ていること (手書きのコピーに戻っていないこと)。
-
-    文字列一致ではなく **ヘルパを呼んでいるか** を構文木で見る (同じ PR の
-    tests/_ast_structural が「substring は docstring の言及で素通りする」と明記)。
-    """
     tree = ast.parse(open(os.path.join(_LIB, "cloud_write_guard.py"),
                           encoding="utf-8").read())
     for name in ("guard_prod_bus_write", "guard_prod_decision_write",
@@ -224,7 +168,6 @@ def test_the_shared_guidance_comes_from_one_place():
 
 
 def test_the_sharing_guard_fails_when_a_guard_hand_rolls_the_guidance():
-    # test-the-test: ヘルパを呼ばず案内を手書きしたガードを合成して、検出が拾うことを確かめる。
     src = (
         "def guard_prod_something(base_url):\n"
         "    raise ProdWriteBlocked(\n"
@@ -236,18 +179,7 @@ def test_the_sharing_guard_fails_when_a_guard_hand_rolls_the_guidance():
         "guard が緩い: 文言に fixture 名が出ているだけで通ってしまう")
 
 
-# ---------------------------------------------------------------------------
-# 6. 抜け道の射程がガードの集合と一致していること (独立 AX レビュー PR#785 AX-1)
-# ---------------------------------------------------------------------------
-#
-# M-1 で「射程の文言を 1 箇所から作る」形にしたのに、**その 1 箇所の中身が手書きの
-# 文字列**だったので、4 つ目のガード (読み取り) を足したとき "project, bus AND decision"
-# のまま古くなり、READ を拒否しているのに「書き込み 3 種を解錠する」と出た。
-# 単一真実源を作っても、その中身が守る対象の集合と照合されていなければ、同じ drift が
-# 中身の側で再発する。ここがその照合。
-
 def _declared_guards() -> set:
-    """モジュールに実在する ``guard_prod_*`` 関数名の集合 (構文木から)。"""
     tree = ast.parse(open(os.path.join(_LIB, "cloud_write_guard.py"),
                           encoding="utf-8").read())
     return {n.name for n in ast.walk(tree)
@@ -268,7 +200,6 @@ def test_every_guard_is_named_in_the_hatch_scope():
 
 
 def test_the_scope_phrase_is_derived_not_hand_written():
-    # 表から導いていること。手書きの定数に戻ると、ガードを足したとき古くなる。
     tree = ast.parse(open(os.path.join(_LIB, "cloud_write_guard.py"),
                           encoding="utf-8").read())
     fn = astx.function_named(tree, "_hatch_note")
@@ -278,8 +209,6 @@ def test_the_scope_phrase_is_derived_not_hand_written():
 
 
 def test_every_refusal_names_the_full_scope():
-    # 4 つのガードすべてが同じ (完全な) 射程を言うこと。読み取りを拒否しているのに
-    # 書き込みだけを列挙すると、読み手は「読み取りを解除する別の仕組み」を探しに行く。
     scope = cloud_write_guard._hatch_scope()
     saved = os.environ.get("BEACON_TEST_MODE")
     hatch = os.environ.pop("BEACON_ALLOW_PROD_TEST_WRITE", None)
@@ -291,7 +220,7 @@ def test_every_refusal_names_the_full_scope():
             except cloud_write_guard.ProdWriteBlocked as exc:
                 assert scope in str(exc), (
                     name + " の拒否文言が完全な射程を言っていません: " + str(exc))
-            else:  # pragma: no cover
+            else:
                 raise AssertionError(name + " が本番 × テスト文脈で拒否しませんでした")
     finally:
         if saved is None:
@@ -303,7 +232,6 @@ def test_every_refusal_names_the_full_scope():
 
 
 def test_the_phrase_does_not_say_writes_only():
-    # 読み取りも同じ抜け道で解錠されるので、「writes」だけを指す語にしない。
     note = cloud_write_guard._hatch_note()
     assert "prod test access" in note, note
     assert "prod test writes" not in note, (
@@ -311,7 +239,6 @@ def test_the_phrase_does_not_say_writes_only():
 
 
 def test_the_scope_guard_fails_when_a_guard_is_forgotten():
-    # test-the-test: 5 つ目のガードを足して表に入れ忘れた状態を合成して、検出が拾うこと。
     declared = _declared_guards() | {"guard_prod_something_new"}
     scoped = set(cloud_write_guard._HATCH_SCOPED_GUARDS)
     assert sorted(declared - scoped) == ["guard_prod_something_new"]

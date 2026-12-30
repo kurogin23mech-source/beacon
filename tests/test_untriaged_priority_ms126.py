@@ -1,11 +1,3 @@
-"""ms-126: mandatory priority + untriaged sentinel + untriaged-backlog trigger.
-
-Covers the forcing-function contract at the core layer (milestone_add /
-task_add), the untriaged sentinel semantics, the machine-path issue_import
-stamp, and the untriaged-backlog debt trigger counting (including the
-no-backfill guarantee that legacy no-priority entries are never counted).
-"""
-
 import os
 import sys
 
@@ -13,10 +5,10 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import core  # noqa: E402
-import commands  # noqa: E402
-import cmd_trigger  # noqa: E402  (ms-127 e-4971: _auto_fire_untriaged_backlog_trigger の canonical home)
-from beacon_cli import dispatch  # noqa: E402
+import core
+import commands
+import cmd_trigger
+from beacon_cli import dispatch
 
 
 def make_project(**kwargs):
@@ -32,16 +24,11 @@ def make_active_ms(ms_id="ms-1"):
     }
 
 
-# ---------------------------------------------------------------------------
-# core: milestone_add forcing function
-# ---------------------------------------------------------------------------
-
 class TestMilestoneAddPriorityForcing:
     def test_empty_priority_human_path_rejected(self):
         data = make_project()
         with pytest.raises(ValueError, match="Priority is required"):
-            core.milestone_add(data, "M")  # allow_untriaged defaults False
-        # No milestone should have been appended on rejection.
+            core.milestone_add(data, "M")
         assert data["milestones"] == []
 
     def test_empty_priority_machine_path_stores_untriaged(self):
@@ -65,9 +52,6 @@ class TestMilestoneAddPriorityForcing:
             core.milestone_add(data, "M", priority="bogus")
 
     def test_human_cannot_type_untriaged_literal(self):
-        # AX#3: a human typing "untriaged" is naming the sentinel, not choosing a
-        # severity — the error says exactly that (not the misleading
-        # "Priority is required", which reads as "you passed nothing").
         data = make_project()
         with pytest.raises(ValueError, match="sentinel, not a severity"):
             core.milestone_add(data, "M", priority="untriaged")
@@ -78,27 +62,18 @@ class TestMilestoneAddPriorityForcing:
         assert data["milestones"][0]["priority"] == core.UNTRIAGED_PRIORITY
 
     def test_untriaged_and_explicit_priority_are_mutually_exclusive(self):
-        # AX#2: passing both --untriaged (allow_untriaged) and an explicit
-        # severity is contradictory — reject loudly instead of silently letting
-        # the severity win and dropping the untriaged intent.
         data = make_project()
         with pytest.raises(ValueError, match="mutually exclusive"):
             core.milestone_add(data, "M", priority="high", allow_untriaged=True)
         assert data["milestones"] == []
 
     def test_required_message_lists_severities_in_scale_order(self):
-        # AX#6: the enum is listed in severity-scale order (highest…lowest), NOT
-        # alphabetical (sorted()), so the name alone carries the ordered axis.
         try:
             core.milestone_add(make_project(), "M")
         except ValueError as e:
             msg = str(e)
         assert "highest, high, medium, low, lowest" in msg
 
-
-# ---------------------------------------------------------------------------
-# core: task_add forcing function
-# ---------------------------------------------------------------------------
 
 class TestTaskAddPriorityForcing:
     def test_empty_priority_human_task_rejected(self):
@@ -119,8 +94,6 @@ class TestTaskAddPriorityForcing:
         assert data["milestones"][0]["entries"][0]["meta"]["priority"] == "low"
 
     def test_non_task_entry_does_not_require_priority(self):
-        # commit / note entries carry no severity — the forcing function must
-        # not apply, or the Web-UI commit/note create path breaks.
         data = make_project(milestones=[make_active_ms()])
         core.task_add(data, "ms-1", "c", entry_type="commit")
         meta = data["milestones"][0]["entries"][0]["meta"]
@@ -131,10 +104,6 @@ class TestTaskAddPriorityForcing:
         with pytest.raises(ValueError, match="Invalid priority"):
             core.task_add(data, "ms-1", "n", entry_type="note", priority="bogus")
 
-
-# ---------------------------------------------------------------------------
-# core: sentinel is never a severity
-# ---------------------------------------------------------------------------
 
 class TestUntriagedSentinelSemantics:
     def test_untriaged_not_in_valid_priorities(self):
@@ -151,10 +120,6 @@ class TestUntriagedSentinelSemantics:
         assert "untriaged" not in msg
 
 
-# ---------------------------------------------------------------------------
-# core: issue_import machine path stamps untriaged
-# ---------------------------------------------------------------------------
-
 class TestIssueImportUntriaged:
     def test_imported_issue_is_untriaged(self):
         data = make_project(milestones=[make_active_ms()])
@@ -167,11 +132,6 @@ class TestIssueImportUntriaged:
         assert entry["meta"]["priority"] == core.UNTRIAGED_PRIORITY
 
     def test_import_stamp_matches_machine_path_resolver(self):
-        # e-4225: the imported task's priority must equal whatever the
-        # single-source machine-path resolver produces — a value pin (not a
-        # call-routing assertion). If a future edit re-hardcodes a literal that
-        # diverges from the resolver's output, this fires; it's a drift
-        # tripwire on the sentinel write mechanism, not a proof of the call.
         data = make_project(milestones=[make_active_ms()])
         core.issue_import(
             data, ms_id="ms-1", number=7, url="http://y", title="T", body="",
@@ -181,10 +141,6 @@ class TestIssueImportUntriaged:
             "", allow_untriaged=True)
 
 
-# ---------------------------------------------------------------------------
-# trigger: untriaged-backlog counting + no-backfill
-# ---------------------------------------------------------------------------
-
 class TestUntriagedBacklogCount:
     def test_counts_only_active_sentinel_entries(self):
         data = make_project(milestones=[
@@ -192,21 +148,15 @@ class TestUntriagedBacklogCount:
              "priority": core.UNTRIAGED_PRIORITY, "entries": [
                 {"id": "e-1", "type": "task", "status": "todo",
                  "meta": {"priority": core.UNTRIAGED_PRIORITY}},
-                # done task with sentinel — not actionable, not counted
                 {"id": "e-2", "type": "task", "status": "done",
                  "meta": {"priority": core.UNTRIAGED_PRIORITY}},
-                # triaged task — not counted
                 {"id": "e-3", "type": "task", "status": "todo",
                  "meta": {"priority": "high"}},
-                # commit — not counted (not a task)
                 {"id": "e-4", "type": "commit", "status": "todo", "meta": {}},
-                # legacy task, no priority field — NOT counted (no-backfill)
                 {"id": "e-5", "type": "task", "status": "todo", "meta": {}},
              ]},
-            # done MS with sentinel — not counted
             {"id": "ms-2", "status": "done",
              "priority": core.UNTRIAGED_PRIORITY, "entries": []},
-            # legacy MS, no priority field — NOT counted (no-backfill)
             {"id": "ms-3", "status": "todo", "entries": []},
         ])
         ms_count, task_count = commands._count_untriaged_active(data)
@@ -214,8 +164,6 @@ class TestUntriagedBacklogCount:
         assert task_count == 1
 
     def test_no_backfill_legacy_entries_never_counted(self):
-        # A whole project of legacy no-priority active entries must produce a
-        # zero count so the debt trigger never floods on pre-ms-126 data.
         data = make_project(milestones=[
             {"id": "ms-1", "status": "todo", "entries": [
                 {"id": "e-1", "type": "task", "status": "todo", "meta": {}},
@@ -233,12 +181,9 @@ class TestUntriagedBacklogTriggerFile:
         triggers_dir.mkdir()
         monkeypatch.setattr(commands, "_get_triggers_dir",
                             lambda: str(triggers_dir))
-        # ms-127 e-4971: the fire/clear helper moved to cmd_trigger and resolves
-        # _get_triggers_dir / get_store in ITS namespace, so mirror the patches.
         monkeypatch.setattr(cmd_trigger, "_get_triggers_dir",
                             commands._get_triggers_dir)
 
-        # Fake store returning a project with one untriaged active task.
         class _Store:
             def __init__(self, data):
                 self._data = data
@@ -264,7 +209,6 @@ class TestUntriagedBacklogTriggerFile:
         assert payload["task_count"] == 1
         assert "未 triage" in payload["message"] or "未triage" in payload["message"]
 
-        # Now the debt clears (task triaged) → trigger file removed.
         data_clear = make_project(milestones=[
             {"id": "ms-1", "status": "in_progress", "entries": [
                 {"id": "e-1", "type": "task", "status": "todo",
@@ -277,15 +221,7 @@ class TestUntriagedBacklogTriggerFile:
         assert not trigger_file.exists()
 
 
-# ---------------------------------------------------------------------------
-# e-4223: python surface (beacon_cli.dispatch argparse) が bash bin/beacon の
-# 必須 5 択と表面契約を揃える — --priority に choices/help を付け、無効値を早期に
-# helpful に reject する。
-# ---------------------------------------------------------------------------
-
 def test_dispatch_priority_choices_reject_invalid():
-    """python surface: 無効な priority は argparse が SystemExit(2) で弾く
-    (= silent に不正値を通さない、bash の 5 択プロンプトと契約一致)。"""
     p = dispatch.build_parser()
     for argv in (
         ["milestone", "add", "x", "--priority", "bogus"],
@@ -299,27 +235,17 @@ def test_dispatch_priority_choices_reject_invalid():
 
 
 def test_dispatch_priority_choices_accept_valid_and_omit():
-    """有効な 5 値は通り、省略は「明示的な priority なし」で通る。
-    untriaged sentinel は --untriaged で opt-in する (choices とは独立)。"""
     p = dispatch.build_parser()
     for lvl in ("highest", "high", "medium", "low", "lowest"):
         ns = p.parse_args(["milestone", "add", "x", "--priority", lvl])
         assert ns.priority == lvl
-    # 省略 → falsy な default (「明示なし」)。task add は None / ms add は "" と
-    # 内部 sentinel が割れているが (pre-existing、この PR の範囲外)、ここでは
-    # 「明示的な priority が入っていない」ことだけを契約として pin し、None vs ""
-    # の差を canonical に固定しない (独立レビュー #539)。
     assert not p.parse_args(["task", "add", "x"]).priority
     assert not p.parse_args(["milestone", "add", "x"]).priority
-    # untriaged は choices を経由しない別経路
     ns = p.parse_args(["task", "add", "x", "--untriaged"])
     assert ns.allow_untriaged is True
 
 
 def test_dispatch_priority_choices_single_source():
-    """choices は 1 定義 (_PRIORITY_CHOICES) から来て core.VALID_PRIORITIES と一致
-    (= python surface↔core の値 drift を機械 pin。bash 側は別コピー・手動同期で、
-    汎用 flag-parity guard は e-4223 の残り半分)。"""
     assert dispatch._PRIORITY_CHOICES == (
         "highest", "high", "medium", "low", "lowest")
     assert set(dispatch._PRIORITY_CHOICES) == core.VALID_PRIORITIES

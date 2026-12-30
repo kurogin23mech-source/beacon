@@ -1,20 +1,3 @@
-"""``beacon pr merge`` が GitHub で実際に取り込み、確かめてから記録すること (ms-119 e-7463)。
-
-**何が起きていた** (2026-11-12, PR #846): ``beacon pr merge`` は動詞名も出力も
-「Merged」と言うのに、実体は beacon の記録を merged にするだけで GitHub では何も
-起きなかった。記録は merged、GitHub は OPEN / mergeCommit=null のまま exit 0。
-
-固定する契約 (e-7463 の受入条件、方針は user 判断「実際に取り込みまで行う」)
------------------------------------------------------------------------
-1. 動詞名と出力が実態と一致する: GitHub で取り込んでから「取り込みました」と言う
-2. 記録と GitHub が食い違ったまま成功を返さない: 取り込めない / 確かめられない
-   ときは記録を変えずに非 0 で止まる
-3. 取り込みは ``gh pr merge --merge`` (merge commit)。``--auto`` は付けない
-   (gh に渡す旗は ``test_gh_port_without_graphql.py`` が、両方の経路で固定する)
-
-gh は ``gh_port`` の adapter を差し替える (試験中は生きた GitHub を叩かない)。
-"""
-
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
@@ -29,9 +12,6 @@ SHA = "c" * 40
 
 
 class FakeGh:
-    """PR の状態を順に返し、取り込みの頼み (番号・リポジトリ・版) を記録する adapter。gh に渡す旗は
-    ``test_gh_port_without_graphql.py`` が固定する。"""
-
     def __init__(self, states, merge_rc=0, merge_err=""):
         self.states = list(states)
         self.merge_rc = merge_rc
@@ -64,7 +44,6 @@ def _project():
 
 @pytest.fixture
 def merge(monkeypatch):
-    """``beacon pr merge e-1`` を走らせ (exit, out, err, saved, fake) を返す関数。"""
     saved = []
 
     def run(fake):
@@ -90,7 +69,6 @@ def merge(monkeypatch):
 
 
 def test_an_open_pr_is_merged_on_github_then_recorded(merge):
-    """**本体 (受入 1)**: OPEN の PR を gh で取り込み、MERGED を確かめてから記録する。"""
     code, out, err, saved, fake = merge(FakeGh(["OPEN", "MERGED"]))
     assert code == 0, err
     assert fake.runs == [("7", "o/r", SHA)], fake.runs
@@ -99,7 +77,6 @@ def test_an_open_pr_is_merged_on_github_then_recorded(merge):
 
 
 def test_a_failed_github_merge_records_nothing(merge):
-    """受入 2: gh の取り込みが失敗したら、記録を変えずに非 0。"""
     code, _out, err, saved, _fake = merge(
         FakeGh(["OPEN"], merge_rc=1, merge_err="Pull request is not mergeable"))
     assert code != 0
@@ -108,7 +85,6 @@ def test_a_failed_github_merge_records_nothing(merge):
 
 
 def test_a_merge_that_did_not_land_records_nothing(merge):
-    """gh が成功を返しても GitHub がまだ OPEN なら記録しない (予約になった等)。"""
     code, _out, err, saved, _fake = merge(FakeGh(["OPEN", "OPEN"]))
     assert code != 0
     assert not saved
@@ -116,7 +92,6 @@ def test_a_merge_that_did_not_land_records_nothing(merge):
 
 
 def test_an_already_merged_pr_is_just_recorded(merge):
-    """GitHub で既に取り込み済みなら、gh を打たずに記録だけ揃える。"""
     code, out, _err, saved, fake = merge(FakeGh(["MERGED"]))
     assert code == 0
     assert fake.runs == [], fake.runs
@@ -130,7 +105,6 @@ def test_a_closed_pr_is_refused(merge):
 
 
 def test_an_unknown_state_is_refused_not_guessed(merge, monkeypatch):
-    """GitHub の状態を確かめられないときは、取り込みも記録もしない。"""
     class Broken(FakeGh):
         def pr_head(self, ref, repo=""):
             raise RuntimeError("gh: not logged in")
@@ -140,7 +114,6 @@ def test_an_unknown_state_is_refused_not_guessed(merge, monkeypatch):
 
 
 def test_json_mode_says_what_happened_on_github(monkeypatch):
-    """--json では GitHub で何が起きたか (取り込んだ / 既に取り込み済み) を返す。"""
     data_fake = FakeGh(["OPEN", "MERGED"])
     import cmd_pr as _c
     saved = []
@@ -158,8 +131,6 @@ def test_json_mode_says_what_happened_on_github(monkeypatch):
     payload = json.loads(out.getvalue())
     assert payload["github"] == "merged-now" and payload["pr_status"] == "merged", payload
 
-
-# --- PR #855 独立レビューで足した契約 ------------------------------------------
 
 def _merge_with_gate(monkeypatch, fake, gate):
     saved = []
@@ -184,15 +155,14 @@ def _merge_with_gate(monkeypatch, fake, gate):
 
 
 def test_a_head_that_moved_after_the_gate_is_not_merged(monkeypatch):
-    fake = FakeGh(["OPEN"])                          # いまの head は SHA (= "c"*40)
+    fake = FakeGh(["OPEN"])
     code, err, saved = _merge_with_gate(
-        monkeypatch, fake, lambda *a, **k: "a" * 40)  # 関門は別の版を判定した
+        monkeypatch, fake, lambda *a, **k: "a" * 40)
     assert code != 0 and not saved and not fake.runs, (fake.runs, err)
     assert "動きました" in err, err
 
 
 def test_the_gate_runs_before_anything_touches_github(monkeypatch):
-    """関門で止まったら gh を 1 回も打たない (取り込みは取り消せない、保守性)。"""
     fake = FakeGh(["OPEN", "MERGED"])
     order = []
 
@@ -217,7 +187,6 @@ def test_an_ai_session_never_reaches_github(monkeypatch):
 
 
 def test_an_unknown_repository_is_not_filled_in_from_the_cwd(monkeypatch):
-    """リポジトリを読めない記録は取り込まない (cwd の同番号 PR を取り込まない、AX 実測)。"""
     fake = FakeGh(["OPEN", "MERGED"])
     saved = []
     data = _project()
@@ -237,8 +206,6 @@ def test_an_unknown_repository_is_not_filled_in_from_the_cwd(monkeypatch):
     assert fake.runs == [] and not saved, fake.runs
     assert "リポジトリ" in err.getvalue(), err.getvalue()
 
-
-# --- task done 経路: GitHub で MERGED を確かめたときだけ記録する (保守性) ----
 
 def _task_done(monkeypatch, state):
     import cmd_task
@@ -265,7 +232,6 @@ def _task_done(monkeypatch, state):
 
 
 def test_task_done_on_an_open_pr_records_nothing(monkeypatch):
-    """task done で PR を merged にしない (GitHub が OPEN のまま食い違う経路だった)。"""
     code, err, saved = _task_done(monkeypatch, "OPEN")
     assert code != 0 and not saved, err
     assert "beacon pr merge" in err, err

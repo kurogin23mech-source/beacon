@@ -31,13 +31,11 @@ h1 { font-size: 1.8rem; margin-bottom: 8px; }
   <h1>Beacon</h1>
   <p class="tagline">CLI Authorization</p>
 
-  <!-- Step 1: Sign in -->
   <div id="step-login" class="step">
     <div class="step-label">Step 1: Sign in with Google</div>
     <div id="g_id_signin"></div>
   </div>
 
-  <!-- Step 2: Confirm code -->
   <div id="step-approve" class="step hidden">
     <div class="step-label">Step 2: Authorize CLI</div>
     <p style="font-size:0.8rem;color:var(--dim);margin-bottom:12px;">Confirm this code matches your terminal:</p>
@@ -45,7 +43,6 @@ h1 { font-size: 1.8rem; margin-bottom: 8px; }
     <button class="btn" id="approve-btn">Authorize</button>
   </div>
 
-  <!-- Done -->
   <div id="step-done" class="step hidden">
     <div class="code-display" style="font-size:1.2rem;">Authorized</div>
     <p style="font-size:0.8rem;color:var(--dim);">You can close this tab. The CLI is now logged in.</p>
@@ -59,7 +56,6 @@ const API_BASE = window.location.origin;
 let authToken = null;
 let clientId = null;
 
-// Get code from URL
 const params = new URLSearchParams(window.location.search);
 const code = params.get('code') || '';
 
@@ -73,8 +69,6 @@ async function loadAuthConfig() {
   } catch (e) {}
 }
 
-// ms-44 e-1247: see index.html — JWT payload is base64url and native atob
-// only accepts standard base64.
 function decodeJwtPayload(token) {
   let s = (token || '').split('.')[1] || '';
   s = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -83,9 +77,6 @@ function decodeJwtPayload(token) {
 }
 
 function handleCredentialResponse(response) {
-  // ms-44 e-1246: same defensive guard as index.html — COOP/FedCM edge cases
-  // can fire the callback with no credential, atob() would then throw and the
-  // user would be silently stuck.
   authToken = (response && response.credential) || '';
   if (!authToken || authToken.split('.').length < 2) {
     console.error('[beacon] sign-in callback fired without a credential', response);
@@ -108,7 +99,6 @@ function handleCredentialResponse(response) {
   document.getElementById('status').className = 'status';
 
   if (code) {
-    // Show approve step
     document.getElementById('step-login').classList.add('hidden');
     document.getElementById('step-approve').classList.remove('hidden');
     document.getElementById('code-display').textContent = code;

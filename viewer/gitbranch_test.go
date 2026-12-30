@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// ブランチ名から担当を推し量る規則を固定する。
-//
-// これは **推測** であって確定ではない。人が自由に名前を付けられる以上、拾えない
-// ことも、間違って拾うこともある。だからこそ規則を明示しておく。
 func TestTargetFromBranch(t *testing.T) {
 	cases := []struct {
 		branch, want, why string
@@ -31,7 +27,6 @@ func TestTargetFromBranch(t *testing.T) {
 	}
 }
 
-// 通常のリポジトリからブランチ名を読めること。
 func TestGitBranchReadsHead(t *testing.T) {
 	dir := t.TempDir()
 	gitDir := filepath.Join(dir, ".git")
@@ -47,7 +42,6 @@ func TestGitBranchReadsHead(t *testing.T) {
 	}
 }
 
-// worktree では .git がファイルで本体を指す。そこも辿れること。
 func TestGitBranchFollowsWorktree(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "realgit")
@@ -71,7 +65,6 @@ func TestGitBranchFollowsWorktree(t *testing.T) {
 	}
 }
 
-// 枝に乗っていない状態 (commit 直指し) では名前を返さないこと。
 func TestGitBranchOnDetachedHead(t *testing.T) {
 	dir := t.TempDir()
 	gitDir := filepath.Join(dir, ".git")
@@ -87,7 +80,6 @@ func TestGitBranchOnDetachedHead(t *testing.T) {
 	}
 }
 
-// git が無いフォルダでも壊れないこと。
 func TestGitBranchOnPlainFolder(t *testing.T) {
 	if got := gitBranch(t.TempDir()); got != "" {
 		t.Errorf("git の無い場所で %q を返した", got)

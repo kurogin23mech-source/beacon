@@ -1,13 +1,3 @@
-"""ms-173 独立レビュー (AX-3 / 保守性 M-3) — fail-open な閾値の網羅を構造で固定する。
-
-`<=0` でガードが無効化される (= fail-open) 閾値は、無効化されたことが起動時に見えなければ
-「設定したのに何も起きない」silent no-op になる。警告ループへ手で追記する運用だと必ず
-忘れる — 実際 `_RUNNING_DECL_STALE_AGE_S` を足したとき忘れ、独立レビューに指摘された。
-
-固定する契約: **fail-open な閾値は `_FAIL_OPEN_THRESHOLDS` に登録されていなければならない。**
-新しい閾値を足して登録を忘れたら、このテストが落ちる。
-"""
-
 from __future__ import annotations
 
 import re
@@ -17,7 +7,6 @@ import pytest
 
 APP = Path(__file__).resolve().parents[1] / "server" / "app.py"
 
-#: fail-open 契約を持つ閾値の env 名。新設したらここと `_FAIL_OPEN_THRESHOLDS` の両方へ。
 EXPECTED = {
     "BEACON_WS_ZOMBIE_POLL_AGE_S",
     "BEACON_WS_ZOMBIE_NO_HISTORY_AGE_S",
@@ -31,11 +20,6 @@ def src() -> str:
 
 
 def _registered(src: str) -> set:
-    """`_FAIL_OPEN_THRESHOLDS` に登録されている env 名を構造的に抜く。
-
-    緩い substring 一致にしないのが要 (コメントや別の文脈の同名文字列で false-pass
-    する)。タプル定義の領域を切り出してから名前を拾う。
-    """
     i = src.index("_FAIL_OPEN_THRESHOLDS = (")
     block = src[i:src.index(")\n", i)]
     return set(re.findall(r'\("([A-Z_]+)",', block))
@@ -53,18 +37,14 @@ class TestFailOpenCoverage:
             "ガードが黙って無効化される")
 
     def test_no_unexpected_registration(self, src):
-        """登録側だけ増えてこの表が古くなるのも防ぐ (双方向)。"""
         extra = _registered(src) - EXPECTED
         assert not extra, (
             f"{sorted(extra)} が登録されているが EXPECTED に無い — 本テストの表を更新せよ")
 
     def test_warning_loop_iterates_the_registry(self, src):
-        """ループが登録表を回していること (別のタプルを回していたら網羅が嘘になる)。"""
         assert "for _name, _val in _FAIL_OPEN_THRESHOLDS:" in src
 
     def test_each_registered_threshold_is_actually_fail_open(self, src):
-        """登録された閾値が実際に `<=0` で無効化される形であること。
-        そうでないものを登録すると、警告の意味が薄まる。"""
         for name in _registered(src):
             m = re.search(rf'os\.environ\.get\("{name}", "(\d+)"\)', src)
             assert m, f"{name} の既定値が読めない (env から読む形になっていない)"

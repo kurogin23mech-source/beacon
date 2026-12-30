@@ -1,13 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — scenario family (ms-136 e-4699: 実ユースケース自動デバッグ基盤)
-# sourced by bin/beacon (noun-family module split, ms-127 e-4867).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-#
 # requires-fn: ensure_project _guard_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced.
 
 cmd_scenario_run() {
     ensure_project
@@ -47,10 +40,6 @@ cmd_scenario_save() {
 
 cmd_scenario_list() {
     ensure_project
-    # --ms / -m: -m matches the repo-wide milestone-filter convention (AX review
-    # finding #3). Unexpected positionals ERROR (not silently discarded) so a
-    # misuse like `scenario list ms-136` (expecting positional filter) is caught
-    # instead of returning an unfiltered list + exit 0 (AX review finding #6).
     local ms="" json_flag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in

@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_task.py — the `beacon task *` and `beacon entry *` command families (ms-127 e-4319).
-
-Extracted verbatim from commands.py (the god-module split). Holds the task /
-entry CLI handlers. Depends only on commands_shared (upward) + leaf domain
-modules (core / work_model / store), never on commands.py — acyclic (SPEC 方針4).
-commands.py re-imports these names so `import commands; commands.cmd_task_add()`
-and the dispatch dict keep resolving.
-"""
-
 import json
 import os
 import sys
@@ -15,8 +6,8 @@ from typing import Optional
 
 from store import get_store
 import core
-import next_action  # ms-166 e-6911: priority-aware "next move" ordering
-import occupation  # ms-143: profession-generic target/entry primitives
+import next_action
+import occupation
 import work_model
 
 from commands_shared import (
@@ -32,18 +23,7 @@ from commands_shared import (
 )
 
 
-# --- entry purge ---
-
 def cmd_entry_purge():
-    """Hard-delete an entry record (e-N) — duplicate-ID recovery (e-863).
-
-    The entry-level analogue of cmd_milestone_purge. Loads via
-    load_project_unsafe so it works on a project that fails validation, and
-    falls back to an unsafe save while residual duplicates remain.
-
-    Cloud mode (e-1030): routes through the server purge endpoint, which is
-    owner-only.
-    """
     entry_id = os.environ.get("BEACON_ENTRY_ID", "")
     reason = os.environ.get("BEACON_REASON", "")
     index_str = os.environ.get("BEACON_INDEX", "")
@@ -68,7 +48,6 @@ def cmd_entry_purge():
                   file=sys.stderr)
             sys.exit(1)
 
-    # ms-84 Phase 2 (e-2036): Store.purge_entry unifies cloud + local paths.
     store = get_store()
     try:
         data = store.load_project()
@@ -122,8 +101,6 @@ def cmd_entry_purge():
             _print_residual_dups(dup_report)
 
 
-# --- task family ---
-
 def cmd_task_add():
     description = os.environ.get("BEACON_DESCRIPTION", "")
     ms_id = os.environ.get("BEACON_MS_ID", "")
@@ -134,15 +111,8 @@ def cmd_task_add():
     priority = os.environ.get("BEACON_PRIORITY", "")
     motivation = os.environ.get("BEACON_MOTIVATION", "")
     acceptance_criteria = os.environ.get("BEACON_ACCEPTANCE_CRITERIA", "")
-    deadline = os.environ.get("BEACON_DEADLINE", "")  # ms-139 e-4949
-    # ms-126: priority mandatory on the human path; machine callers opt into the
-    # ``untriaged`` sentinel via ``--untriaged`` (BEACON_ALLOW_UNTRIAGED=1).
+    deadline = os.environ.get("BEACON_DEADLINE", "")
     allow_untriaged = os.environ.get("BEACON_ALLOW_UNTRIAGED", "") == "1"
-    # ms-126 / e-4222: refuse the untriaged escape hatch on a human session — a
-    # person must pick a real priority; only machine / AI paths may defer with
-    # the untriaged sentinel. See _human_untriaged_bypass_refused. Checked before
-    # the ms-81 re-open prompt so a human --untriaged is rejected up front,
-    # regardless of the target milestone's state.
     if _human_untriaged_bypass_refused():
         print(f"Error: {_HUMAN_UNTRIAGED_REFUSED_MSG}", file=sys.stderr)
         sys.exit(1)
@@ -150,13 +120,6 @@ def cmd_task_add():
     data = load_project()
     target = occupation.resolve_target(data, ms_id)
 
-    # ms-81 e-1919: re-open prompt for done MS. Adding a task to a done
-    # milestone creates a zombie (= the e-1916 write gate then blocks any
-    # commit/done against it, so it would stay in todo forever). Per SPEC
-    # §5 the right move is to surface the choice: re-open into observing
-    # (the natural recovery slot) or active, or abort. Interactive only;
-    # in the non-interactive Skill / hook path we proceed with a warning
-    # so the Skill report can flag the audit trail rather than block.
     if target.get("status") == "done":
         if sys.stdin.isatty():
             print(
@@ -186,7 +149,6 @@ def cmd_task_add():
             elif choice in ("", "n"):
                 print("  aborted (no task added)", file=sys.stderr)
                 sys.exit(1)
-            # "s" falls through and adds the task without changing status
         else:
             print(
                 f"[ms-81 re-open warning] adding to done MS [{target['id']}] "
@@ -196,10 +158,6 @@ def cmd_task_add():
                 file=sys.stderr,
             )
 
-    # ms-43 / e-2281 — stamp the human author on the task so the Web UI
-    # surfaces the creator label (= 起票者) instead of the legacy
-    # ``"claude"`` literal in ``meta.created_by``. Same resolution path
-    # as cmd_milestone_add / cmd_operation_open.
     author = _resolve_current_author(data)
     try:
         eid = core.task_add(data, ms_id, description, entry_type=entry_type,
@@ -209,8 +167,6 @@ def cmd_task_add():
                             deadline=deadline, author=author or None,
                             allow_untriaged=allow_untriaged)
     except ValueError as e:
-        # ms-126: clean CLI error for the "priority is required" forcing
-        # function (and the existing "Invalid priority").
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     save_project(data)
@@ -218,30 +174,11 @@ def cmd_task_add():
     print(f"Added {entry_type} [{eid}] to {work_model.target_label(target)}: {description}{from_str}")
 
 
-# ms-166 e-6997: ``_record_task_done_decision`` was REMOVED from here.
-#
-# それは CLI の handler だけが呼ぶ writer で、同じ状態 (タスクが done) に到達する
-# もう 1 つの経路 — ``beacon pr approve`` の自動完了 (``core.task_done`` を直に呼ぶ) —
-# は判断記録を 1 件も残さなかった。独立 judge の実測: 本番の直近 300 件で task-done は
-# 39 件あるが PR 承認由来は 0 件。**AI が単独で下した done 判断**こそ最も監査が要るのに、
-# そこだけが落ちていた。
-#
-# ms-154 e-5650 が捕まえたかった中身 (帰属を route から推測せず実際に渡す / 根拠は実
-# link だけ / 空 evidence は裏付け無しの監査シグナルとして正直に残す) はそのまま
-# ``core._stage_task_done_decision`` に移した。**全ての経路が通る唯一の場所**に置いた
-# ので、どの入口から閉じても記録が出る。書き込みは保存後の ``decision_outbox.flush``
-# で、保存後の data でそのタスクが本当に done かを述語で確認してから走る。
-# 失敗契約の単一真実源は変わらず ``commands_shared.best_effort_decision_write``。
-
-
 def cmd_task_done():
     entry_id = os.environ.get("BEACON_ENTRY_ID", "")
     progress = os.environ.get("BEACON_PROGRESS", "")
     reason = _require_reason_or_skip("task done")
-    outcome = os.environ.get("BEACON_OUTCOME", "")  # ms-166 e-6600
-    # ms-166 e-6898: 受入条件の節ごとの判定。関門本体は
-    # terminal_gate.require_ac_adjudication が持つ (= 押印層で効くので、この
-    # handler を経ない経路も同じ要求に従う)。ここは env を読んで渡すだけ。
+    outcome = os.environ.get("BEACON_OUTCOME", "")
     import terminal_gate as _tg
     ac_verdicts = _tg.ac_verdicts_from_env()
     ac_waive = _tg.ac_waive_from_env()
@@ -249,15 +186,6 @@ def cmd_task_done():
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     data = load_project()
-    # ms-81 e-1916: status gate. Look up the entry's parent MS first so we
-    # can warn if the MS isn't write-authorised. The PR-merge sub-branch
-    # below also goes through the same gate.
-    # ms-143: locate through the manifest-driven occupation.find_target_entry
-    # (same (target, arm_list, entry, index) shape) so the ``task done`` verb no
-    # longer names data['milestones'] itself. Operation entries are out of Target
-    # scope here (dead for this verb — operation tasks use `operation task done`);
-    # a miss simply skips the gate and falls through to core.task_done, which
-    # raises the same "Entry not found" as before.
     import occupation
     result = occupation.find_target_entry(data, entry_id)
     if result:
@@ -267,13 +195,6 @@ def cmd_task_done():
         ):
             sys.exit(1)
         if entry.get("type") == "pr":
-            # ms-119 e-7463 (PR #855 独立保守性): PR を merged と記録する経路は
-            # `beacon pr merge` だけでなくここにもあった。ここは関門も GitHub の
-            # 確認も通らずに「Merged PR」と出していたので、`pr merge` を直しても
-            # 「記録は merged・GitHub は OPEN」がこの経路で残った。task done は
-            # 取り込みの動詞ではないので **GitHub では何もせず**、GitHub 上で
-            # MERGED を確かめられたときだけ記録する。それ以外は記録を変えずに止め、
-            # 取り込む口 (`beacon pr merge`) を案内する。
             from commands_shared import resolve_pr_head
             _num = core._extract_pr_number_from_url(
                 (entry.get("meta") or {}).get("url", ""))
@@ -294,9 +215,6 @@ def cmd_task_done():
                 sys.exit(1)
             ms, entry = core.pr_merge(data, entry_id, date=today)
             core.update_progress(ms, progress)
-            # ms-160 e-6688: print AFTER the write lands. save_project exits
-            # non-zero when the lost-update guard trips, so anything printed
-            # above it is a success line for a write that never happened.
             save_project(data)
             print(f"Merged PR [{entry_id}]: {entry['description']}")
             print("  (GitHub 上で取り込み済みを確認して記録しました。GitHub は"
@@ -304,10 +222,6 @@ def cmd_task_done():
             if progress:
                 print(f"  Progress: {ms.get('progress', 0)}%")
             return
-    # ms-166 e-6997: 判断記録はデータ層の seam (core.task_done → decision_outbox) が
-    # 出すので、この handler は「誰が決めたか / 何を根拠にしたか」を渡すだけ。
-    # 以前はここが別途 POST しており、同じ状態へ到達する PR 承認の自動完了が
-    # 記録を 1 件も残していなかった (= 1 経路だけに置いた記録)。
     _decided_by = os.environ.get("BEACON_DECIDED_BY", "").strip()
     _evidence = [ln.strip() for ln in
                  os.environ.get("BEACON_DONE_EVIDENCE", "").splitlines() if ln.strip()]
@@ -316,26 +230,16 @@ def cmd_task_done():
                                    outcome=outcome, ac_verdicts=ac_verdicts,
                                    ac_waive=ac_waive, decided_by=_decided_by,
                                    evidence=_evidence,
-                                   # この経路の保存は commands_shared.save_project
-                                   # なので flush される (= 積んでよい)。
                                    capture_decision=True)
     except _tg.AcceptanceAdjudicationRequired as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     except ValueError as exc:
-        # 判定の形違い / 節の網羅漏れ。回復できる文面はすでに例外が持っている。
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     core.update_progress(ms, progress)
-    # ms-160 e-6688: the completion lines belong AFTER the write. Observed
-    # 2026-09-29: `beacon task done e-5981` printed "Done: [e-5981] ..." on
-    # stdout while save_project aborted on stderr ("Cloud project changed
-    # since it was read"); the task stayed todo. In a terminal the two streams
-    # interleave, so the success line is what the reader (human or AI) keeps.
     save_project(data, op={"op": "task_done", "entry_id": entry_id, "reason": reason})
     print(f"Done: [{entry_id}] {entry['description']}")
-    # ms-166 e-6898: 未達の節は done を止めないが、黙っては通さない。exit 0 で
-    # 済ませると未達が記録の奥に沈み、「done になった」だけが読み手に残る。
     import acceptance as _acceptance
     unmet = _acceptance.format_unmet_warning(
         (entry.get("meta") or {}).get("ac_adjudication"))
@@ -386,13 +290,6 @@ def cmd_task_list():
 
 
 def cmd_task_next():
-    """Print the next task to work on, chosen by priority (ms-166 e-6911).
-
-    The ordering rule lives in ``lib/next_action.py``; this is only the CLI
-    surface for it. /beacon-session-start Step 2.9 calls this instead of
-    eyeballing ``task list --json``, which is what let the documented
-    priority rule go unexecuted for its whole life.
-    """
     ms_id = os.environ.get("BEACON_MS_ID", "")
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     data = load_project()
@@ -469,7 +366,6 @@ def cmd_task_show():
         print(f"  Done when: {entry['acceptance_criteria']}")
     if entry.get("behavior"):
         print(f"  Behavior: {entry['behavior']}")
-    # Show PR-specific fields
     if entry.get("type") == "pr":
         meta = entry.get("meta", {})
         print(f"  PR status: {meta.get('pr_status', '-')}  Review: {meta.get('review_status', '-')}")
@@ -521,7 +417,7 @@ def cmd_task_update():
             acceptance_criteria=os.environ.get("BEACON_ACCEPTANCE_CRITERIA", ""),
             behavior=os.environ.get("BEACON_BEHAVIOR", ""),
             priority=os.environ.get("BEACON_PRIORITY", ""),
-            deadline=os.environ.get("BEACON_DEADLINE", ""),  # ms-139 e-4949
+            deadline=os.environ.get("BEACON_DEADLINE", ""),
         )
     except ValueError as e:
         print(str(e))
@@ -542,8 +438,6 @@ def cmd_task_delete():
 
 def cmd_task_cancel():
     entry_id = os.environ.get("BEACON_ENTRY_ID", "")
-    # ms-166 e-6893: route through the SAME shared gate `task done` uses, so the
-    # development cancel stops being the one terminal verb with no audit rule.
     reason = _require_reason_or_skip("task cancel")
     json_mode = os.environ.get("BEACON_JSON", "") == "1"
     data = load_project()

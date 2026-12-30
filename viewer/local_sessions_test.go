@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// 「このマシンで動いているセッション」の突き合わせ規則を固定する。
-//
-// ここを間違えると、別プロジェクトのセッションが混ざったり、逆に自分のものが
-// 出てこなくなる。実際 2026-09-09 に「OpenCode が動いているのに出てこない」と
-// 報告があり、この経路が丸ごと未接続だったことが分かった。
 func TestUnderRoot(t *testing.T) {
 	cases := []struct {
 		dir, root string
@@ -36,7 +31,6 @@ func TestUnderRoot(t *testing.T) {
 	}
 }
 
-// 符号化されたフォルダ名から元の場所を戻せること。
 func TestDecodeClaudeDir(t *testing.T) {
 	got := decodeClaudeDir("C--Users-dolph-Documents-Projects-beacon")
 	want := "C:/Users/dolph/Documents/Projects/beacon"
@@ -45,8 +39,6 @@ func TestDecodeClaudeDir(t *testing.T) {
 	}
 }
 
-// 古いものを落とすこと。何日も前に終わったセッションを「動いている」欄に
-// 並べると、いま何が起きているかが読めなくなる。
 func TestLocalSessionsDropsOldOnes(t *testing.T) {
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	rows := []LocalSessionRow{
@@ -61,7 +53,6 @@ func TestLocalSessionsDropsOldOnes(t *testing.T) {
 	}
 }
 
-// 新しい順に並ぶこと。いま動いているものを先に見せる。
 func TestLocalSessionsNewestFirst(t *testing.T) {
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	rows := []LocalSessionRow{
@@ -76,10 +67,7 @@ func TestLocalSessionsNewestFirst(t *testing.T) {
 	}
 }
 
-// ミリ秒の時刻は、文字列でも数値でも読めること。
-// 台帳の書き手が型を変えたときに黙って空になるのを防ぐ。
 func TestMsToTime(t *testing.T) {
-	// 時刻はどこで見ても同じになるよう UTC に揃える (現地時間ではない)。
 	want := "2026-09-09T11:52:06Z"
 	ms := int64(1788954726000)
 	if got := msToTime(float64(ms)); got != want {
@@ -95,19 +83,13 @@ func TestMsToTime(t *testing.T) {
 	}
 }
 
-// 生きていない番号を「動作中」と言わないこと。
 func TestProcessAliveRejectsInvalidPid(t *testing.T) {
 	if processAlive(0) || processAlive(-1) {
 		t.Error("無効な番号を動作中と判定している")
 	}
 }
 
-// 「そのセッションが動いているか」と「その道具が動いているか」を混ぜないこと。
-//
-// 道具単位の判定を全セッションに適用していた頃は、何時間も前に終わったものまで
-// 稼働中に見えていた (2026-09-10 に「稼働中 · 15 時間前」で発覚)。
 func TestPerSessionAndPerToolLivenessAreSeparate(t *testing.T) {
-	// セッション単位で確かめられない道具は Running を立てない。
 	row := LocalSessionRow{Tool: "codex", ToolRunning: true}
 	if row.Running {
 		t.Error("プロセス番号が分からないのに、このセッションが動いていると言っている")
@@ -117,8 +99,6 @@ func TestPerSessionAndPerToolLivenessAreSeparate(t *testing.T) {
 	}
 }
 
-// bridge の名乗り札 (<フォルダ>/.beacon/bridges/<sid>.json) の parent_pid と
-// ローカル行の PID を突き合わせて Beacon の識別子を引く経路 (e-6446)。
 func TestResolveBeaconSIDs(t *testing.T) {
 	dir := t.TempDir()
 	bridges := filepath.Join(dir, ".beacon", "bridges")
@@ -132,16 +112,14 @@ func TestResolveBeaconSIDs(t *testing.T) {
 	}
 	write("sv-aaa.json", `{"session_id":"sv-aaa","pid":900,"parent_pid":111}`)
 	write("sv-bbb.json", `{"session_id":"sv-bbb","pid":901,"parent_pid":222}`)
-	// 配信ジャーナル (.delivery.json) は名乗り札ではない — 読み飛ばすこと。
 	write("sv-aaa.delivery.json", `{"session_id":"sv-junk","parent_pid":111}`)
-	// 壊れた札は黙って無視 (best-effort)。
 	write("sv-broken.json", `{not json`)
 
 	rows := resolveBeaconSIDs([]LocalSessionRow{
 		{Tool: "claude-code", Directory: dir, PID: 111},
 		{Tool: "claude-code", Directory: dir, PID: 222},
-		{Tool: "claude-code", Directory: dir, PID: 333}, // 札なし → 空のまま
-		{Tool: "claude-code", Directory: dir},           // PID 不明 → 触らない
+		{Tool: "claude-code", Directory: dir, PID: 333},
+		{Tool: "claude-code", Directory: dir},
 	})
 	if rows[0].SessionID != "sv-aaa" {
 		t.Errorf("PID 111 の識別子: %q (want sv-aaa)", rows[0].SessionID)
@@ -154,7 +132,6 @@ func TestResolveBeaconSIDs(t *testing.T) {
 	}
 }
 
-// .beacon が無いフォルダでは何もしない (best-effort、素のプロジェクトを壊さない)。
 func TestResolveBeaconSIDsWithoutBeaconDir(t *testing.T) {
 	rows := resolveBeaconSIDs([]LocalSessionRow{
 		{Tool: "claude-code", Directory: t.TempDir(), PID: 111},

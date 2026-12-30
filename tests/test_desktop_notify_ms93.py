@@ -1,9 +1,3 @@
-"""Desktop notification fallback (ms-93 / e-2519 AC 3, SPEC §8-G option C).
-
-Pins the per-OS command shape and the best-effort contract (never raises,
-unknown platform / failing binary → False).
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -34,7 +28,6 @@ def test_macos_uses_osascript_display_notification():
 def test_macos_escapes_quotes_in_message():
     dn = _load()
     argv = dn.build_notify_command('t"itle', 'a "quote" and \\ back', platform="darwin")
-    # No raw unescaped double-quote breaks the AppleScript string literal.
     assert '\\"quote\\"' in argv[2]
     assert "\\\\ back" in argv[2]
 

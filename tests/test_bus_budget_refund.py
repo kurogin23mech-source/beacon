@@ -1,12 +1,3 @@
-"""Budget refund on held / failed send (ms-100 e-2999).
-
-The budget gate is a *pessimistic* decrement: it commits the slot before the
-send so the gate can't be raced. If the send is then held (qual gate) or fails
-(network / server), that slot was never used — it must be refunded so a failed
-send doesn't silently burn an autonomous-reply turn. This pins the refund
-primitive on both the CLI (Python) and MCP (Node) sides, and that a
-consume+refund round-trip nets to zero.
-"""
 from __future__ import annotations
 
 import json
@@ -23,8 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import cmd_bus  # noqa: E402  (ms-127 e-4803: bus handlers live here)
+import commands
+import cmd_bus
 
 BUS_BUDGET_MJS = REPO_ROOT / "channel" / "bus-budget.mjs"
 
@@ -50,8 +41,6 @@ def _read_used(root: Path) -> int:
     return json.loads(
         (root / ".beacon" / "bus-budget.json").read_text())["used"]
 
-
-# --- CLI (Python) side -----------------------------------------------------
 
 def test_cli_refund_gives_back_one_slot(project_dir):
     _write_budget(project_dir, total=3, used=2)
@@ -79,11 +68,8 @@ def test_cli_refund_noop_when_not_armed(project_dir):
 
 
 def test_cli_refund_noop_when_no_budget_file(project_dir):
-    # no budget file at all
     assert cmd_bus._bus_budget_refund_one() is False
 
-
-# --- MCP (Node) side -------------------------------------------------------
 
 def _have_node() -> bool:
     return shutil.which("node") is not None

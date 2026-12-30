@@ -1,37 +1,11 @@
 #!/usr/bin/env python3
-"""レビュー済みの帳簿を sha で持つ機構が「壊したとき実際に赤くなるか」を測る
-反転ハーネス (ms-119 e-6859)。
-
-**この機構は『緑なのに未レビュー』を消すために在る。** だから守る試験が偽の緑を
-出していたら、直す前より悪い (緑のガードは信頼されるので)。e-6859 の受入条件は
-「実施後にコミットを 1 本積むとゲートが赤に戻ることを **実測で** 確認すること
-(test-the-test)」を明示的に求めているので、ここがその実測。
-
-**初回の実測で、自分で書いた試験のうち 2 件が偽の緑だった** (2026-11-05):
-
-* ``sha_pinned is False`` の枝を丸ごと消しても緑 — 試験が sha 空の記録しか
-  見ておらず、「sha 空」の別の枝が代わりに拾っていた。枝が本当に効くのは
-  **sha を持ちながら pin していないと名乗る記録** のときなので、その形を足した。
-* 印を押す先を ``reviewed_sha`` から手元 HEAD に書き換えても緑 — 試験が 2 つを
-  同じ値にしていて区別できていなかった。``git rev-parse`` が空を返す形
-  (commit が 1 つも無いリポジトリ等、非 0 でも例外は飛ばないのでここに来る) で
-  区別が出るので、その形を足した。
-
-使い方: python3 scripts/invert-sha-scoped-review-gate-e6859.py
-終了コード: 全ケースが期待どおりなら 0、1 件でも外れるか SKIP なら 1
-(SKIP は緑と同じ害なので失敗として数える)。対象ファイルは毎ケース必ず元に戻す。
-
-**pytest から呼ばない。** 共有ファイルを in-place で書き換えるので、CI の並列
-worker が変異中のファイルを読む (ハーネス共通の穴 4、``invert_harness`` の
-docstring 参照)。
-"""
 from __future__ import annotations
 
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import invert_harness as ih  # noqa: E402
+import invert_harness as ih
 
 USAGE = "レビュー済みの帳簿を sha で持つ機構が「壊したとき実際に赤くなるか」を測る 反転ハーネス。"
 
@@ -53,18 +27,10 @@ STAMP_T = "tests/test_review_gate_stamp_visibility_e6873.py"
 EV_T = "tests/test_no_evidence_approval_countable_e7247.py"
 NUDGE_T = "tests/test_review_nudge_matches_the_gate_e7359.py"
 
-#: 壊す前に緑であることを確かめる母集団。関門 / 導出 / 印 / 開示の 4 面すべて。
 BASELINE = [GATE_T, SHA_T, CI_T, STAMP_T, EV_T, NUDGE_T]
 
 
-# --- 壊し方 -----------------------------------------------------------------
-#
-# どれも「e-6859 より前の形」か「寛容を一段緩めた形」。つまり **実際に起きていた
-# 欠陥か、起きやすい緩め方** を当てる (合成的な構文破壊は当てない —— それは
-# 「壊し方が下手」を「守られている」と読み違える穴 3 そのもの)。
-
 def gate_reads_the_trigger_files_again(src: str) -> str:
-    """関門を導出から「トリガーファイルの有無」に戻す = e-6859 の退行そのもの。"""
     anchor = "    ob = pr_review_obligations(pr_number, pr_repo)"
     assert anchor in src, "anchor not found (gate_reads_the_trigger_files_again)"
     return src.replace(anchor, (
@@ -75,61 +41,42 @@ def gate_reads_the_trigger_files_again(src: str) -> str:
 
 
 def credit_a_record_regardless_of_its_sha(src: str) -> str:
-    """実施記録を head と突き合わせず常に差し引く (= PR 単位の帳簿に戻る)。"""
     anchor = "        if head_known and rsha == head:"
     assert anchor in src, "anchor not found (credit_a_record_regardless_of_its_sha)"
     return src.replace(anchor, "        if head_known or True:", 1)
 
 
 def treat_an_unpinned_record_like_a_legacy_one(src: str) -> str:
-    """pin できなかった新記録を旧形式と同じ扱いにする。
-
-    旧形式のための寛容が **恒久的な抜け道** に変わる形 (gh が落ちていると
-    sha 無しの記録が増え、以後の全差分を覆う)。素朴に緩めると素通りする型。
-    """
     anchor = "        if pinned is False:"
     assert anchor in src, "anchor not found (treat_an_unpinned_record_like_a_legacy_one)"
     return src.replace(anchor, "        if False:", 1)
 
 
 def let_an_unknown_head_through_the_gate(src: str) -> str:
-    """head 不明でも関門を通す (= 止める側に倒す判断を外す)。"""
     anchor = '    if not ob.get("resolved"):'
     assert anchor in src, "anchor not found (let_an_unknown_head_through_the_gate)"
     return src.replace(anchor, "    if False:", 1)
 
 
 def write_the_ledger_without_a_sha(src: str) -> str:
-    """台帳レコードが sha を持たない (= 記録側を壊す)。
-
-    関門側が無傷でも、記録が差分を指していなければ同じ穴に戻る。
-    """
     anchor = '        "reviewed_sha": str(reviewed_sha or "").strip(),'
     assert anchor in src, "anchor not found (write_the_ledger_without_a_sha)"
     return src.replace(anchor, '        "reviewed_sha": "",', 1)
 
 
 def stamp_the_local_head_instead_of_the_reviewed_sha(src: str) -> str:
-    """印を「レビューした sha」でなく手元 HEAD に押す。"""
     anchor = '                            "--sha", reviewed_sha, "--pr", pr_number],'
     assert anchor in src, "anchor not found (stamp_the_local_head_instead_of_the_reviewed_sha)"
     return src.replace(anchor, '                            "--sha", local_sha, "--pr", pr_number],', 1)
 
 
 def stamp_without_checking_every_required_type(src: str) -> str:
-    """全種別の充足を見ずに印を押す = 1 種別の実施で今の head を緑にできた形
-    (PR #785 の事故の本体)。"""
     anchor = "    if _blocking:"
     assert anchor in src, "anchor not found (stamp_without_checking_every_required_type)"
     return src.replace(anchor, "    if False:", 1)
 
 
 def read_the_skip_log_with_the_ledger_spelling(src: str) -> str:
-    """免除ログを台帳の綴り (``pr_number`` / ``pr_repo``) で読む。
-
-    書き手は ``ref`` / ``repo`` を書くので、免除したのに関門が開かない状態
-    (しかも理由が表示されない) になる。
-    """
     anchor = '                rec_repo = str(rec.get("repo") or "").strip()'
     assert anchor in src, "anchor not found (read_the_skip_log_with_the_ledger_spelling)"
     return src.replace(anchor, (
@@ -139,7 +86,6 @@ def read_the_skip_log_with_the_ledger_spelling(src: str) -> str:
 
 
 def hardcode_the_required_set(src: str) -> str:
-    """必須種別を registry でなくリテラルで持つ = 関門と CI が別集合を見る形。"""
     anchor = ('    return [d["review"]\n'
               '            for d in batch_review_types_for_node("pr-open", registry=registry)]')
     assert anchor in src, "anchor not found (hardcode_the_required_set)"
@@ -147,35 +93,18 @@ def hardcode_the_required_set(src: str) -> str:
 
 
 def silence_the_weakening_disclosure(src: str) -> str:
-    """緑の意味を弱める開示 (旧形式 / pin 無し / 免除 / stale) を黙らせる。
-
-    差し引いた根拠を言わなくなると、関門の緑が黙って意味を変える。
-    """
     anchor = "def format_pr_review_obligation_disclosure(ob: dict) -> list:"
     assert anchor in src, "anchor not found (silence_the_weakening_disclosure)"
     return src.replace(anchor, anchor + "\n    return []", 1)
 
 
 def drop_the_live_github_guard_under_test(src: str) -> str:
-    """試験中の gh 遮断を外す = 試験が生きた GitHub に依存する形。
-
-    関門がこの問いを毎回立てるので、遮断が無いと試験全体が非 hermetic になる
-    (実測: 架空リポジトリ ``o/r`` で本物の GraphQL エラーが返った)。
-    """
     anchor = "    if (isinstance(gh_port.get_adapter(), gh_port.SubprocessGhAdapter)"
     assert anchor in src, "anchor not found (drop_the_live_github_guard_under_test)"
     return src.replace(anchor, "    if (False", 1)
 
 
-# --- 独立レビュー (PR #838, AX + 保守性) の指摘に対する修正への壊し方 -------
-
 def suppress_the_nudge_forever_again(src: str) -> str:
-    """促しの抑止を「マーカーが在れば永久」に戻す = AX① の退行。
-
-    judge が実機で再現した形。関門は止まるが、``BEACON_REVIEW_GATE_CI`` 未設定の
-    リポジトリでは ``gh pr merge`` / UI が関門を経由しないので、促しの空リストを
-    信じて直接マージ経路へ進むと、事故が読み取り専用の確認経路側から再発する。
-    """
     anchor = ("    marker = reviewed_marker_sha(pr_number, pr_repo)\n"
               "    if marker is None or not marker:\n"
               "        return False")
@@ -189,12 +118,6 @@ def suppress_the_nudge_forever_again(src: str) -> str:
 
 
 def drop_the_sha_from_the_decision_evidence(src: str) -> str:
-    """追記記録から sha を落とす = AX②。履歴がどこにも残らなくなる。
-
-    台帳は (PR, 種別) ごとに上書きなので、追記側に sha が無いと「以前は別の sha を
-    見ていた」が再現できない。この課題の核心価値 (どの差分を見たかを辿れる) が
-    自己矮小化する。
-    """
     anchor = ('                         + ([f"sha:{reviewed_sha}"] '
               "if reviewed_sha else [])),")
     assert anchor in src, "anchor not found (drop_the_sha_from_the_decision_evidence)"
@@ -202,7 +125,6 @@ def drop_the_sha_from_the_decision_evidence(src: str) -> str:
 
 
 def let_two_buckets_disclose_the_same_type(src: str) -> str:
-    """開示のバケツの排他を外す = AX③。「実施済み」と「免除」が同時に出る。"""
     anchor = ("    legacy_no_sha = [t for t in legacy_no_sha if t not in satisfied]\n"
               "    _already = set(satisfied) | set(legacy_no_sha)")
     assert anchor in src, "anchor not found (let_two_buckets_disclose_the_same_type)"
@@ -210,18 +132,12 @@ def let_two_buckets_disclose_the_same_type(src: str) -> str:
 
 
 def accept_any_string_as_a_sha(src: str) -> str:
-    """sha の形の検査を外す = AX④。貼り間違いでも成功を名乗る。"""
     anchor = '_SHA_SHAPE = re.compile(r"\\A[0-9a-fA-F]{7,64}\\Z")'
     assert anchor in src, "anchor not found (accept_any_string_as_a_sha)"
     return src.replace(anchor, '_SHA_SHAPE = re.compile(r".*", re.S)', 1)
 
 
 def hand_write_the_obligations_fake_again(src: str) -> str:
-    """試験の fake を本物から導出するのをやめ、手書きに戻す = 保守性②。
-
-    本物のキーが変わっても fake は古い形を返し続け、fake 経由の試験群だけが
-    偽の緑になる (judge が反転実験で実測した形)。
-    """
     anchor = "    base = review_spine.derive_pr_review_obligations("
     assert anchor in src, "anchor not found (hand_write_the_obligations_fake_again)"
     head = src[: src.index(anchor)]
@@ -235,13 +151,6 @@ def hand_write_the_obligations_fake_again(src: str) -> str:
 
 
 def stop_naming_which_sha_was_reviewed(src: str) -> str:
-    """開示の ``↺`` 行から「実施した差分」を落とす。
-
-    守る性質は保守性① と同じ (どの sha に対する実施だったかを言う = 次の一手が
-    分かる) だが、**事実の住所が移った** ので当て先も移した: 親レビューの
-    指摘 2 で「事実は開示に 1 箇所 / 理由は関門の文面」に分担を決めたため、
-    以前の当て先 (関門の文面側の ``detail``) はもう存在しない。
-    """
     anchor = ('            f"    \u21ba {s[\'review\']}: \u5b9f\u65bd\u306f '
               '{s[\'reviewed_sha\'][:12]} \u306b\u5bfe\u3059\u308b\u3082\u306e\u3067\u3001"')
     assert anchor in src, "anchor not found (stop_naming_which_sha_was_reviewed)"
@@ -251,12 +160,6 @@ def stop_naming_which_sha_was_reviewed(src: str) -> str:
 
 
 def claim_passage_against_the_recorded_sha(src: str) -> str:
-    """最後の名乗りを「いまの head」でなく「記録した sha」に対して評価する。
-
-    **ドッグフーディングで自分が踏んだ形** (2026-11-06)。過去の sha を正直に記録
-    すると「gate を通過できます」と出るのに、同じ瞬間に `review status` は未実施と
-    答えた = 名乗りと実態のズレ。
-    """
     anchor = "    _gate = pr_review_obligations(pr_number, pr_repo)\n    _where ="
     assert anchor in src, "anchor not found (claim_passage_against_the_recorded_sha)"
     return src.replace(anchor, (
@@ -264,13 +167,7 @@ def claim_passage_against_the_recorded_sha(src: str) -> str:
         "head_sha=_reviewed_sha)\n    _where ="), 1)
 
 
-# --- 独立レビュー 2 周目 (PR #838) の指摘に対する修正への壊し方 -------------
-
 def let_the_gate_recompute_the_verdict(src: str) -> str:
-    """関門が `passed` を読むのをやめ、自分で再計算する = AX 2 周目 high の退行。
-
-    判定の所有が 2 箇所に戻るので、新しい呼び出し元が一部を写し忘れる経路が開く。
-    """
     anchor = '    if ob.get("passed"):'
     assert anchor in src, "anchor not found (let_the_gate_recompute_the_verdict)"
     return src.replace(anchor, (
@@ -279,11 +176,6 @@ def let_the_gate_recompute_the_verdict(src: str) -> str:
 
 
 def make_json_mode_skip_the_verdict(src: str) -> str:
-    """`review status --json` が判定より前に return する = judge が実測した形。
-
-    README には「Exits 2 while anything is owed」と書いてあるのに、テキスト
-    モードにしか実装されていない状態に戻す。
-    """
     anchor = ("    _rc = 0 if ob.get(\"passed\") else 2\n"
               "    if json_mode:\n"
               "        print(json.dumps(ob, ensure_ascii=False))\n"
@@ -297,11 +189,6 @@ def make_json_mode_skip_the_verdict(src: str) -> str:
 
 
 def drop_the_merged_short_circuit_from_status(src: str) -> str:
-    """`review status` から merge 済みの早期 return を落とす。
-
-    関門は素通りさせるのに status は「未実施、approve / merge は止まります」と
-    言い、マージ済み PR にレビューの実行まで促す (judge が実測)。
-    """
     anchor = '    if ob.get("pr_state") in ("MERGED", "CLOSED"):\n        print(f"  \u2192 \u3053\u306e PR \u306f\u65e2\u306b'
     assert anchor in src, "anchor not found (drop_the_merged_short_circuit_from_status)"
     idx = src.index(anchor)
@@ -310,14 +197,12 @@ def drop_the_merged_short_circuit_from_status(src: str) -> str:
 
 
 def recompute_passed_in_the_test_stub(src: str) -> str:
-    """試験の共有 stub が `passed` を手書きする = fake 経由が偽の緑に戻る。"""
     anchor = '        base["passed"] = commands_shared._review_gate_passed(base)'
     assert anchor in src, "anchor not found (recompute_passed_in_the_test_stub)"
     return src.replace(anchor, '        base["passed"] = not base.get("owed")', 1)
 
 
 def recompute_the_required_set_in_ci(src: str) -> str:
-    """CI の required check が委譲をやめて自分で計算する = 真実源が 2 つに戻る。"""
     anchor = "    return review_spine.required_pr_open_review_types()"
     assert anchor in src, "anchor not found (recompute_the_required_set_in_ci)"
     return src.replace(anchor, (
@@ -326,7 +211,6 @@ def recompute_the_required_set_in_ci(src: str) -> str:
 
 
 def inline_the_report_decision_again(src: str) -> str:
-    """`review done` の分岐判定を純粋関数から外す (= 戻り値を無視して黙る)。"""
     anchor = "    for _stream, _text in _report[\"lines\"]:"
     assert anchor in src, "anchor not found (inline_the_report_decision_again)"
     end = src.index("    if _report[\"stamp_marker\"]:")
@@ -334,11 +218,6 @@ def inline_the_report_decision_again(src: str) -> str:
 
 
 def accept_a_short_sha_without_expanding_it(src: str) -> str:
-    """短縮 sha を伸ばさずそのまま記録する = ドッグフーディングで踏んだ形。
-
-    関門は完全一致で比べるので、短縮 sha の記録は一生一致しない (記録は残るのに
-    関門が一生開かない)。
-    """
     anchor = "        _full, _resolve_err = resolve_full_commit_sha(_reviewed_sha)"
     assert anchor in src, "anchor not found (accept_a_short_sha_without_expanding_it)"
     return src.replace(anchor, (
@@ -346,18 +225,12 @@ def accept_a_short_sha_without_expanding_it(src: str) -> str:
 
 
 def let_a_display_reader_read_owed_directly(src: str) -> str:
-    """表示側が `blocking` でなく `owed` を直接読む = 親レビュー AX high の退行。
-
-    `passed: True` の辞書に対して「関門はまだ開いていません」と矛盾する文言を
-    返せるようになる。
-    """
     anchor = "    gate_owed = review_blocking_types(ob)"
     assert anchor in src, "anchor not found (let_a_display_reader_read_owed_directly)"
     return src.replace(anchor, '    gate_owed = ob.get("owed") or []', 1)
 
 
 def make_blocking_compute_independently(src: str) -> str:
-    """`blocking` を関門が読む値と無関係に計算する = 答えが 2 つに戻る。"""
     anchor = ("    passed = ob.get(\"passed\")\n"
               "    if passed is None:\n"
               "        passed = _review_gate_passed(ob)")
@@ -366,7 +239,6 @@ def make_blocking_compute_independently(src: str) -> str:
 
 
 def restate_the_stale_fact_in_the_block_error(src: str) -> str:
-    """stale の事実 (sha の対応) を関門の文面にも書く = 同じ事実が 2 回出る。"""
     anchor = ('    return (f"\\n  うち {len(stale)} 件は **一度実施済みですが、その後コミットが"\n'
               '            f"積まれた** ため再度要ります (どの種別がどの差分に対する実施だったかは"')
     assert anchor in src, "anchor not found (restate_the_stale_fact_in_the_block_error)"
@@ -377,61 +249,36 @@ def restate_the_stale_fact_in_the_block_error(src: str) -> str:
 
 
 def drop_the_head_sha_from_the_bundle(src: str) -> str:
-    """bundle から head_sha を落とす = 独立 AX レビュー 4 周目 high の退行。
-
-    `--reviewed-sha` に渡すべき値の供給源が消えるので、judge が読んでいる間の
-    push で「見ていない sha」が実施済みとして記録される継ぎ目が戻る。
-    """
     anchor = '        "head_sha": str(head_sha or "").strip(),'
     assert anchor in src, "anchor not found (drop_the_head_sha_from_the_bundle)"
     return src.replace(anchor, "", 1)
 
 
 def resolve_the_head_apart_from_the_diff(src: str) -> str:
-    """head を差分収集と別の瞬間に解決する (= 常に空を返す) 形に戻す。"""
     anchor = "    head_sha, _state, _err = resolve_pr_head(pr, resolved)"
     assert anchor in src, "anchor not found (resolve_the_head_apart_from_the_diff)"
     return src.replace(anchor, '    head_sha, _state, _err = "", "", ""', 1)
 
 
 def silently_drop_reviewed_sha_with_target(src: str) -> str:
-    """--target で --reviewed-sha を黙って捨てる = AX 4 周目 high の退行。
-
-    当て先は ``commands_shared.decide_review_done_argument_error`` (引数の両立規則
-    5 つの置き場)。もとは ``commands.cmd_review_done`` の前置きに直接在ったが、
-    独立保守性レビュー medium (2026-11-10) を受けて純粋関数へ移した。**規則の
-    中身は変えていない** ので、測る対象はそのまま移動先に付け替えるだけでよい。
-    """
     anchor = "    if target_id and reviewed_sha:"
     assert anchor in src, "anchor not found (silently_drop_reviewed_sha_with_target)"
     return src.replace(anchor, "    if False:", 1)
 
 
 def let_the_override_branch_read_owed(src: str) -> str:
-    """override 分岐が blocking でなく owed を直読みする = 保守性 4 周目の退行。"""
     anchor = "    pending = review_blocking_types(ob)\n    if override:"
     assert anchor in src, "anchor not found (let_the_override_branch_read_owed)"
     return src.replace(anchor, '    pending = ob.get("owed") or []\n    if override:', 1)
 
 
-# --- backlog (e-7247 / e-7029 / e-7359) への壊し方 --------------------------
-
 def stop_counting_no_evidence_approvals(src: str) -> str:
-    """証拠ゼロ承認のタグを落とす = e-7247 の受入条件 2 の退行。
-
-    記録は残るが数える経路が消えるので、監査する人が「何件あるか」に答えられない。
-    """
     anchor = "            evidence.append(NO_REVIEW_EVIDENCE_ACK_TAG)"
     assert anchor in src, "anchor not found (stop_counting_no_evidence_approvals)"
     return src.replace(anchor, "            pass", 1)
 
 
 def call_the_optin_path_an_ai_approval_again(src: str) -> str:
-    """承認の注記を override の種類を見ない形に戻す = e-7029 の退行。
-
-    人間の正当な opt-in でも「AI セッションが承認」と出て、警告の情報量が
-    実質ゼロになる。
-    """
     anchor = '    if signal == "ai-session-unguarded":'
     assert anchor in src, "anchor not found (call_the_optin_path_an_ai_approval_again)"
     return src.replace(anchor, (
@@ -442,19 +289,12 @@ def call_the_optin_path_an_ai_approval_again(src: str) -> str:
 
 
 def let_a_satisfied_nudge_keep_nagging(src: str) -> str:
-    """もう止めていない促しを下げるのをやめる = e-7359 の退行。
-
-    fork で実施しても親の促しが出続け、促しと関門の意味が再び割れる。
-    """
     anchor = "            if rtype in blocking:\n                continue"
     assert anchor in src, "anchor not found (let_a_satisfied_nudge_keep_nagging)"
     return src.replace(anchor, "            if True:\n                continue", 1)
 
 
 def retire_a_nudge_even_when_the_head_is_unknown(src: str) -> str:
-    """head 不明でも促しを下げる = 促しを「出す側に倒す」判断を外す。"""
-    # 当て先: head 不明の枝ごと落とす (AC4 の開示を足したときに 2 つの if に
-    # 分かれたので、以前の 1 行の形はもう無い)。
     anchor = "        if not head:"
     assert anchor in src, "anchor not found (retire_a_nudge_even_when_the_head_is_unknown)"
     idx = src.index(anchor)
@@ -462,7 +302,6 @@ def retire_a_nudge_even_when_the_head_is_unknown(src: str) -> str:
     return src[:idx] + src[end:]
 
 
-#: (表示名, 対象ファイル, 壊し方, 赤くなるべき試験)
 EXPECT_RED = [
     ("関門が導出でなくトリガーファイルを読む (e-6859 の退行そのもの)",
      PR, gate_reads_the_trigger_files_again,
@@ -514,7 +353,6 @@ EXPECT_RED = [
     ("試験中の gh 遮断を外す (試験が生きた GitHub に依存する形)",
      SHARED, drop_the_live_github_guard_under_test,
      f"{SHA_T}::test_resolve_pr_head_does_not_touch_live_github_under_test"),
-    # --- 独立レビュー (PR #838) の指摘に対する修正 ---
     ("促しの抑止を「マーカーが在れば永久」に戻す (AX①)",
      TRIG, suppress_the_nudge_forever_again,
      f"{SHA_T}::test_the_nudge_refires_after_a_commit_is_pushed "
@@ -543,7 +381,6 @@ EXPECT_RED = [
     ("最後の名乗りを「記録した sha」に対して評価する (ドッグフーディングで踏んだ形)",
      CMDS, claim_passage_against_the_recorded_sha,
      f"{SHA_T}::test_review_done_asks_the_real_head_not_the_recorded_sha"),
-    # --- 独立レビュー 2 周目 (PR #838) の指摘に対する修正 ---
     ("関門が passed を読まず自分で再計算する (AX 2 周目 high)",
      PR, let_the_gate_recompute_the_verdict,
      f"{SHA_T}::test_the_gate_reads_passed_instead_of_recomputing"),
@@ -575,7 +412,6 @@ EXPECT_RED = [
          "    value = str(value or \"\").strip()\n    return value, \"\"", 1),
      f"{SHA_T}::test_a_shortened_sha_is_expanded_at_the_entrance "
      f"{SHA_T}::test_an_unresolvable_sha_is_refused_not_recorded"),
-    # --- 親セッションのレビュー (2026-11-06) の指摘に対する修正 ---
     ("表示側が blocking でなく owed を直接読む (親レビュー AX high の退行)",
      SHARED, let_a_display_reader_read_owed_directly,
      f"{SHA_T}::test_no_reader_can_say_blocked_while_passed_is_true"),
@@ -587,7 +423,6 @@ EXPECT_RED = [
     ("stale の事実を関門の文面にも書く (同じ事実が 2 回出る)",
      SHARED, restate_the_stale_fact_in_the_block_error,
      f"{SHA_T}::test_the_stale_fact_is_stated_in_exactly_one_place"),
-    # --- 独立レビュー 4 周目 (PR #838) の指摘に対する修正 ---
     ("bundle から head_sha を落とす (AX 4 周目 high — 供給源が消える)",
      SPINE, drop_the_head_sha_from_the_bundle,
      f"{SHA_T}::test_the_bundle_names_which_diff_the_judge_saw"),
@@ -604,7 +439,6 @@ EXPECT_RED = [
      PR, let_the_override_branch_read_owed,
      f"{GATE_T}::test_the_override_branch_reads_the_blocking_set "
      f"{GATE_T}::test_gate_override_proceeds_with_audit"),
-    # --- backlog (e-7247 / e-7029 / e-7359) ---
     ("証拠ゼロ承認のタグを落とす (e-7247 — 数える経路が消える)",
      TARGET, stop_counting_no_evidence_approvals,
      f"{EV_T}::test_a_no_evidence_approval_is_countable"),

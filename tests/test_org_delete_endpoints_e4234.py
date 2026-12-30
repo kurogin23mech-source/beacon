@@ -1,16 +1,3 @@
-"""Org delete + owner-only destructive endpoint tests (ms-118 / e-4234).
-
-Pins the contract of:
-  * DELETE /api/orgs/{org_id}                    — delete org (owner only)
-  * DELETE /api/orgs/{org_id}/members/{target}   — remove member, now owner ONLY
-                                                   (e-4232 の owner/admin から厳格化)
-
-Headline invariants:
-  - **owner-only destructive**: admin can add members but cannot remove them or
-    delete the org (both 403). member/non-member likewise rejected.
-  - **personal org は削除不可** (400).
-  - delete touches ONLY the org store, never a project (participation-only).
-"""
 from __future__ import annotations
 
 import copy
@@ -24,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # noqa: E402,F401
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+import firestore_client
+from fastapi.testclient import TestClient
+import app as app_module
 
 
 _orgs: dict[str, dict] = {}
@@ -108,14 +95,10 @@ def _seed_org(owner="u1"):
 
 def _add_member(oid, uid, email, role="member"):
     _users[email] = (uid, {"email": email})
-    _impersonate("u1")  # owner adds
+    _impersonate("u1")
     r = client.post(f"/api/orgs/{oid}/members", json={"email": email, "role": role})
     assert r.status_code == 200, r.text
 
-
-# --------------------------------------------------------------------------
-# DELETE /api/orgs/{org_id}
-# --------------------------------------------------------------------------
 
 def test_delete_org_by_owner_ok():
     oid = _seed_org("u1")
@@ -124,7 +107,7 @@ def test_delete_org_by_owner_ok():
     assert r.status_code == 200, r.text
     assert r.json() == {"org_id": oid, "deleted": True}
     assert oid in _deleted
-    assert _project_saves == []  # project は触らない
+    assert _project_saves == []
 
 
 def test_delete_org_by_admin_is_403():
@@ -132,7 +115,7 @@ def test_delete_org_by_admin_is_403():
     _add_member(oid, "adm", "adm@x", role="admin")
     _impersonate("adm")
     r = client.delete(f"/api/orgs/{oid}")
-    assert r.status_code == 403  # admin でも org 削除は不可 (owner only)
+    assert r.status_code == 403
     assert oid not in _deleted
 
 
@@ -148,7 +131,7 @@ def test_delete_org_by_non_member_is_404():
     oid = _seed_org("u1")
     _impersonate("stranger")
     r = client.delete(f"/api/orgs/{oid}")
-    assert r.status_code == 404  # 非 member には存在を漏らさない
+    assert r.status_code == 404
 
 
 def test_delete_personal_org_is_400():
@@ -158,13 +141,9 @@ def test_delete_personal_org_is_400():
                                             now="2026-07-27T00:00:00+00:00")
     _impersonate("u1")
     r = client.delete(f"/api/orgs/{pid}")
-    assert r.status_code == 400  # personal org は削除不可
+    assert r.status_code == 400
     assert pid not in _deleted
 
-
-# --------------------------------------------------------------------------
-# DELETE member — tightened to owner-only (e-4232 は owner/admin だった)
-# --------------------------------------------------------------------------
 
 def test_remove_member_by_admin_now_403():
     oid = _seed_org("u1")
@@ -172,7 +151,7 @@ def test_remove_member_by_admin_now_403():
     _add_member(oid, "bob", "bob@x")
     _impersonate("adm")
     r = client.delete(f"/api/orgs/{oid}/members/bob")
-    assert r.status_code == 403  # e-4234: admin による member 削除は不可に厳格化
+    assert r.status_code == 403
 
 
 def test_remove_member_by_owner_still_ok():

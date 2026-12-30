@@ -1,11 +1,3 @@
-"""CLI verb wiring for Operation pause/resume (ms-160 e-5814).
-
-The core mechanism (core.operation_pause/resume) and the fire-suppression consumer
-(cmd_trigger.py, e-5484) already existed; e-5814 added the operator-facing verb.
-These lock the bash → commands.py → core → save path end-to-end so a paused
-Operation's scheduled fire is actually suppressible from the CLI.
-"""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 BEACON = REPO / "bin" / "beacon"
 sys.path.insert(0, str(REPO / "lib"))
-import core  # noqa: E402
+import core
 
 
 def _beacon(cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -64,13 +56,11 @@ def test_resume_returns_to_idle(tmp_path):
 
 
 def test_paused_operation_is_suppressed_from_firing(tmp_path):
-    # End-to-end: the verb sets paused, and the trigger-tick consumer skips it.
     cwd = _project(tmp_path)
     op_id = _open_active_op(cwd)
     _beacon(cwd, "operation", "pause", op_id)
     d = json.loads((cwd / ".beacon" / "project.json").read_text())
     op = next(o for o in d["operations"] if o["id"] == op_id)
-    # cmd_trigger.py:935 skips an op whose execution phase is PAUSED.
     assert core.operation_execution_phase(op) == core.EXECUTION_PHASE_PAUSED
 
 

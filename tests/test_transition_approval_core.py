@@ -1,9 +1,3 @@
-"""Data-layer tests for the transition-approval primitive wired into core.py.
-
-Verifies entry-id allocation + target lookup + persistence + find_entry
-integration for milestone (dev) and operation (ops), and that unsupported
-targets (sales opportunity — handled by the existing judge flow) raise.
-"""
 import os
 import sys
 
@@ -46,15 +40,12 @@ def test_approve_returns_new_state_for_caller_to_apply():
     eid = core.target_transition_approval_add(
         data, "ms-5", old_state="in_progress", new_state="done", intent="…",
     )
-    # this test pins the return-state contract, not the e-4205 evidence gate — so it
-    # ack's the (absent) evidence explicitly rather than attaching a record.
     entry, new_state = core.target_transition_approval_approve(
         data, eid, rationale="OK", actor="kida", allow_no_evidence=True,
     )
-    assert new_state == "done"                 # caller executes milestone_update(status="done")
+    assert new_state == "done"
     assert entry["status"] == "approved"
     assert entry["meta"]["approval_status"] == "approved"
-    # the milestone itself is NOT transitioned by approve (caller's job)
     assert data["milestones"][0]["status"] == "in_progress"
 
 
@@ -82,7 +73,6 @@ def test_operation_target_supported():
 
 def test_unsupported_target_raises():
     data = _fresh_data()
-    # sales opportunity is intentionally NOT wired here (existing judge is its gate)
     try:
         core.target_transition_approval_add(
             data, "opp-7", old_state="lead", new_state="qualified", intent="x",
@@ -94,7 +84,6 @@ def test_unsupported_target_raises():
 
 def test_approve_wrong_entry_type_raises():
     data = _fresh_data()
-    # a non-approval entry
     data["milestones"][0]["entries"].append({"id": "e-99", "type": "task", "meta": {}})
     try:
         core.target_transition_approval_approve(data, "e-99")

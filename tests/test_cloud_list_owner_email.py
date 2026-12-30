@@ -1,17 +1,3 @@
-"""ms-95 / e-2411 — beacon cloud list shows owner email.
-
-Companion to e-2288 (`beacon member list` owner row). The CLI shows
-"who do I ask about this project" before any per-project lookup.
-
-Pinned shape:
-  - server ``list_projects`` returns ``owner`` (user_id) + ``owner_email``
-    on every row (additive; existing keys preserved).
-  - text output renders ``(owner: <email>)`` suffix on the name line.
-  - JSON output (= ``BEACON_JSON=1``) passes the new fields through.
-  - Resolution failure (= missing user record) renders the row without
-    the owner suffix instead of crashing.
-"""
-
 from __future__ import annotations
 
 import re
@@ -32,8 +18,6 @@ class TestServerSideOwnerEmail:
         self.src = _read(FIRESTORE_PY)
 
     def test_list_projects_resolves_owner_email(self):
-        # Match the function body up to the next top-level def to extract
-        # the implementation we care about.
         m = re.search(
             r"def list_projects\([^)]*\)[^:]*:(.*?)\n\n\n",
             self.src,
@@ -58,7 +42,6 @@ class TestServerSideOwnerEmail:
         )
         assert m
         body = m.group(1)
-        # The N-projects-by-same-owner case must not hit get_user N times.
         assert "_email_cache" in body, (
             "list_projects should cache owner email per call to avoid "
             "N+1 user lookups (e-2411)."
@@ -72,7 +55,6 @@ class TestServerSideOwnerEmail:
         )
         assert m
         body = m.group(1)
-        # Failure to resolve email returns "" rather than raising — AC #3.
         assert "except Exception:" in body
 
 
@@ -89,8 +71,6 @@ class TestCliRendersOwnerEmail:
         assert m, "could not locate cmd_cloud_list"
         body = m.group(1)
         assert 'owner_email' in body
-        # The suffix format used by the CLI (= keep stable so the
-        # user-facing string doesn't regress silently).
         assert '"  (owner: ' in body
 
     def test_cmd_cloud_list_skips_when_email_missing(self):
@@ -101,16 +81,12 @@ class TestCliRendersOwnerEmail:
         )
         assert m
         body = m.group(1)
-        # Empty-string truthiness check OR explicit if-branch on owner_email.
         assert "if owner_email" in body or "owner_email else" in body, (
             "Empty owner_email must yield no suffix, not the literal "
             "string '(owner: )' (e-2411 AC #3)."
         )
 
     def test_json_mode_passes_through_owner_email(self):
-        """JSON output already returns server response verbatim; no
-        post-processing needed. Confirm cmd_cloud_list still uses
-        ``json.dumps(projects, ensure_ascii=False)``."""
         m = re.search(
             r"def cmd_cloud_list\(\)[^:]*:(.*?)\n\n\n",
             self.src,

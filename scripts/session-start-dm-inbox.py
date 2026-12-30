@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Single-pass DM inbox fetch for session-start (ms-85 e-3180).
-
-Consolidates the two DM detectors that session-start previously ran as
-separate blocks, each re-resolving project_id / user_id / id_token and
-opening its own HTTPS call:
-
-  * Step 1n   — pending cross-user DM *action* envelopes
-                (GET /api/projects/{pid}/dm/pending?receiver_user_id=...)
-  * Step 1n-2 — user-scoped information DM catch-up
-                (GET /api/projects/{pid}/bus?channel=dm&since=...)
-
-e-3180 keeps the two rendered sections byte-for-byte identical but resolves
-auth **once** and prints both sections from one invocation, halving the
-per-DM-detector setup and giving session-start a single call site instead of
-two. Server round-trip count for the DM concern is unchanged in the worst
-case (the two endpoints are distinct), but the duplicated credential
-resolution and the second ``python3`` process are removed.
-
-Output contract (unchanged):
-  * pending action section first (``format_pending_dm_summary``), then the
-    user-scoped catch-up section (``format_user_scoped_catchup``), each
-    omitted when empty. A blank line separates them only when both present.
-  * local mode / unauthenticated / endpoint failure -> that section is
-    silently skipped. Always exits 0.
-
-Call sites:
-  * /beacon-session-start Skill (Steps 1n + 1n-2, merged)
-"""
 from __future__ import annotations
 
 import datetime
@@ -52,7 +24,6 @@ def _read_json(path: str) -> dict:
 
 
 def _resolve_context() -> tuple[str, str, str, str]:
-    """Return (project_id, user_id, token, base) resolved once for both fetches."""
     cloud = _read_json(".beacon/cloud.json")
     auth = _read_json(os.path.expanduser("~/.beacon/auth.json"))
     project_id = str(cloud.get("project_id", "") or "")
@@ -70,14 +41,13 @@ def _get_json(url: str, token: str):
 
 
 def _pending_action_section(project_id, user_id, token, base) -> str:
-    """Step 1n: pending cross-user DM action envelopes."""
     from dm_pending import format_pending_dm_summary
     q = urllib.parse.urlencode({"receiver_user_id": user_id})
     url = f"{base}/api/projects/{project_id}/dm/pending?{q}"
     try:
         rows = _get_json(url, token)
     except Exception:
-        return ""  # endpoint unreachable -> silent skip
+        return ""
     try:
         return format_pending_dm_summary(rows)
     except Exception:
@@ -85,7 +55,6 @@ def _pending_action_section(project_id, user_id, token, base) -> str:
 
 
 def _since_iso() -> str:
-    """Last session-log created_at, else 7 days ago (unchanged from Step 1n-2)."""
     try:
         r = subprocess.run(
             ["beacon", "session", "log", "list", "--json"],
@@ -104,14 +73,13 @@ def _since_iso() -> str:
 
 
 def _catchup_section(project_id, user_id, token, base) -> str:
-    """Step 1n-2: user-scoped information DM catch-up."""
     from dm_pending import filter_user_scoped_catchup, format_user_scoped_catchup
     q = urllib.parse.urlencode({"channel": "dm", "since": _since_iso(), "limit": 100})
     url = f"{base}/api/projects/{project_id}/bus?{q}"
     try:
         events = _get_json(url, token)
     except Exception:
-        return ""  # endpoint unreachable -> silent skip
+        return ""
     rows = filter_user_scoped_catchup(events, user_id)
     return format_user_scoped_catchup(rows)
 
@@ -119,7 +87,7 @@ def _catchup_section(project_id, user_id, token, base) -> str:
 def main() -> int:
     project_id, user_id, token, base = _resolve_context()
     if not project_id or not user_id:
-        return 0  # local mode / unauthenticated -> silent skip
+        return 0
 
     sections = [
         _pending_action_section(project_id, user_id, token, base),

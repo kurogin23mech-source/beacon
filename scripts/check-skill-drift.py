@@ -1,42 +1,4 @@
 #!/usr/bin/env python3
-"""Skill drift detector for Beacon (ms-10 e-722).
-
-Compares each ``skills/*.md`` in the repo against the installed copy at
-``~/.claude/skills/<name>/SKILL.md`` and reports drift.
-
-Why this exists
----------------
-Skills are the runtime behavior of Claude Code Skills. Editing a Skill in
-the repo without re-installing leaves ``~/.claude/skills/`` stale — the
-next session on this machine will execute the old Skill while the repo
-shows the new one. This is the same drift pattern as e-712 (Tauri dist)
-and e-744 (frontend Web/Tauri), just on a different surface.
-
-This script does NOT auto-install; it only reports. Auto-install on
-commit is handled by the pre-commit hook when
-``BEACON_AUTO_SKILL_INSTALL=1`` is set, and the user-facing repair path
-is ``beacon skill install``.
-
-Companion convention
---------------------
-Files in ``skills/`` whose name starts with ``_`` are companion docs that
-``cmd_skill_install`` places inside the matching skill's directory under
-a derived filename (see ``cmd_skill_install`` for the rules). This script
-mirrors that placement so the comparison stays meaningful.
-
-Run modes
----------
-``--warn`` (default): print mismatches, exit 0 (for pre-commit).
-``--strict``        : print mismatches, exit 1 (for CI gate).
-``--json``          : machine-readable output (used by ``beacon doctor``).
-
-Exit codes
-----------
-0 = no drift (or warn-mode with drift)
-1 = drift in strict-mode
-2 = environment problem (no skills/ directory, etc.)
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -57,25 +19,16 @@ def _hash(path: Path) -> str:
 
 
 def _resolve_installed_skill(skill_dir: Path) -> Path:
-    """Return the installed skill file inside ``<dir>``.
-
-    Claude Code expects ``SKILL.md`` (uppercase), but historic versions of
-    ``cmd_skill_install`` wrote ``skill.md`` (lowercase). On case-insensitive
-    file systems (default macOS APFS) both resolve to the same file; on
-    Linux they don't. Look for whichever exists, preferring uppercase.
-    """
     upper = skill_dir / "SKILL.md"
     if upper.exists():
         return upper
     lower = skill_dir / "skill.md"
     if lower.exists():
         return lower
-    # Return upper as the canonical "expected" path even when missing.
     return upper
 
 
 def _classify(skills_dir: Path) -> tuple[list[Path], list[Path]]:
-    """Split skills/*.md into (skill files, companion files)."""
     skills: list[Path] = []
     companions: list[Path] = []
     for p in sorted(skills_dir.glob("*.md")):
@@ -86,12 +39,7 @@ def _classify(skills_dir: Path) -> tuple[list[Path], list[Path]]:
 def _resolve_companion_dest(
     companion: Path, skill_names: list[str], claude_skills: Path,
 ) -> Path | None:
-    """Mirror cmd_skill_install's mapping rule for companions.
-
-    ``_<skill>-<suffix>.md`` -> ``<claude_skills>/<skill>/<suffix>.md``.
-    Longest matching skill-name wins. Returns None if no skill matches.
-    """
-    base = companion.name[1:-3]  # strip leading "_" and trailing ".md"
+    base = companion.name[1:-3]
     match = ""
     for s in skill_names:
         if (base == s or base.startswith(s + "-")) and len(s) > len(match):
@@ -108,26 +56,6 @@ def collect_drift(
     skills_src: Path = SKILLS_SRC,
     claude_skills: Path | None = None,
 ) -> dict:
-    """Return a structured drift report.
-
-    Shape::
-
-        {
-          "ok": bool,
-          "skills_dir_missing": bool,
-          "no_install_dir": bool,
-          "drift": [
-            {"name": "beacon-log", "kind": "skill"|"companion",
-             "reason": "content_diff"|"not_installed"|"orphan_in_install",
-             "repo_path": "...", "installed_path": "..."},
-            ...
-          ],
-        }
-
-    ``orphan_in_install`` flags skills that exist in ``~/.claude/skills``
-    but no longer in the repo (likely a renamed skill). It is a softer
-    drift; the caller decides whether to warn.
-    """
     if claude_skills is None:
         claude_skills = Path(os.path.expanduser("~")) / ".claude" / "skills"
     report = {
@@ -141,8 +69,6 @@ def collect_drift(
         report["ok"] = False
         return report
     if not claude_skills.is_dir():
-        # No install dir at all: every repo skill is effectively "not installed".
-        # We still flag this so the user knows to run `beacon skill install`.
         report["no_install_dir"] = True
         report["ok"] = False
         skills, _companions = _classify(skills_src)
@@ -184,8 +110,6 @@ def collect_drift(
     for comp in companions:
         dest = _resolve_companion_dest(comp, skill_names, claude_skills)
         if dest is None:
-            # Orphan companion in repo (no matching skill). Skill-install
-            # itself prints a warning at install time, so re-surface here.
             report["drift"].append({
                 "name": comp.name,
                 "kind": "companion",

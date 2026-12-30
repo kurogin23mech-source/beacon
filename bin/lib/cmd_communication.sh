@@ -1,16 +1,6 @@
 # shellcheck shell=bash
-# beacon CLI — communication family (4 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_positional _require_audit_reason
 # requires-var: COMMANDS_PY BEACON_ACK_SENTINEL
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_communication_add() {
     ensure_project
@@ -74,7 +64,6 @@ cmd_communication_cancel() {
         echo "Usage: beacon communication cancel <comm-id> --reason <text> | --acknowledge"
         exit 1
     fi
-    # ms-166 e-6893/e-6895: 判断は python の 1 箇所。bash は転送のみ。
     BEACON_COMM_ID="$comm_id" BEACON_REASON="$reason" \
         BEACON_ACKNOWLEDGE="$acknowledge" \
         python3 "$COMMANDS_PY" communication_cancel

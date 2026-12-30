@@ -1,8 +1,3 @@
-"""Unit tests for the application-map → deliverable-changelog backfill parser
-(ms-161 e-5851). Drives ``parse_map`` on a fixture (no I/O, no cloud): asserts
-one entry per bullet, 大節→area tag / 小節→category, wedges captured verbatim,
-the seed marker added, and that the derived render introduces NO new drift
-(parity) vs the source — the honest "楔維持" contract."""
 import importlib.util
 import os
 import sys
@@ -42,7 +37,7 @@ scope: core
 
 def test_parse_one_entry_per_bullet():
     entries = seed.parse_map(FIXTURE)
-    assert len(entries) == 4  # 2 + 1 + 1 bullets; intro prose ignored
+    assert len(entries) == 4
 
 
 def test_parse_area_category_and_source():
@@ -50,9 +45,7 @@ def test_parse_area_category_and_source():
     e0 = entries[0]
     assert e0["category"] == "A1. 状態を一望する"
     assert e0["source"] == {"target_id": "root", "kind": "root"}
-    # area rides as an area: tag (大節)
     assert "area:A. 見失わない — 現在地と進捗の可視化" in e0["tags"]
-    # summary is the 散文 with wedges stripped
     assert e0["summary"] == "いま何が進行中かを1画面で把握できる"
 
 
@@ -61,7 +54,6 @@ def test_parse_captures_wedges_verbatim():
     e0 = entries[0]
     assert "cli:beacon status" in e0["tags"]
     assert "api:GET /api/projects" in e0["tags"]
-    # a later section's file/skill wedges too
     b1 = entries[-1]
     assert "skill:/beacon-spec" in b1["tags"]
     assert "file:lib/commands.py" in b1["tags"]
@@ -80,8 +72,6 @@ def test_second_area_switches_category_group():
 
 
 def test_derived_render_has_parity_with_source():
-    """The derived render must introduce no NEW drift vs the fixture source —
-    the wedge machine-check is preserved by derivation (e-5851)."""
     entries = seed.parse_map(FIXTURE)
     result = seed._reconcile_render(entries, source_text=FIXTURE)
     assert result["parity"] is True
@@ -90,15 +80,11 @@ def test_derived_render_has_parity_with_source():
 
 
 def test_parse_empty_map_returns_no_entries():
-    """A map with no bullets parses to [] (the main() guard turns this into a loud
-    error instead of an IndexError — PR#699 AX review)."""
     assert seed.parse_map("# title\n\nno bullets here\n") == []
     assert seed.parse_map("") == []
 
 
 def test_wedge_regex_built_from_shared_type_set():
-    """The parser's wedge types come from the shared vocabulary, so a new surface
-    type is picked up here without a second edit (PR#699 maintainability review)."""
     import deliverable_changelog as dc
     for t in dc.WEDGE_SURFACE_TYPES:
         assert seed._WEDGE_RE.search(f"- x `{t}:something`"), t

@@ -76,13 +76,11 @@ input[type=text] {
   <h1>Beacon</h1>
   <p class="tagline">プロジェクト招待</p>
 
-  <!-- Step 0: loading preview -->
   <div id="step-loading" class="step">
     <div class="step-label">招待情報を確認しています…</div>
     <div id="loading-status" class="status">…</div>
   </div>
 
-  <!-- Step 1: preview + sign in -->
   <div id="step-preview" class="step hidden">
     <div class="step-label">招待内容</div>
     <div class="preview">
@@ -97,7 +95,6 @@ input[type=text] {
     <div id="g_id_signin"></div>
   </div>
 
-  <!-- Step 2: display name -->
   <div id="step-name" class="step hidden">
     <div class="step-label">Step 2: 表示名 (display name)</div>
     <p class="note">
@@ -111,7 +108,6 @@ input[type=text] {
     </div>
   </div>
 
-  <!-- Step 3: done + setup prompt -->
   <div id="step-done" class="step hidden">
     <div class="step-label">Step 3: 参加完了 — Claude Code のセットアップ</div>
     <p class="note" style="color:var(--accent);">
@@ -135,17 +131,8 @@ input[type=text] {
 </div>
 
 <script>
-// ms-78 e-1804 — /join/<token> landing page.
-// Flow:
-//   1. parse <token> from URL path
-//   2. GET /api/invitations/<token>  (no auth)  → render preview
-//   3. user signs in with Google → JWT id_token
-//   4. ask for display_name
-//   5. POST /api/invitations/<token>/accept  (auth)  → server adds member + persists display_name
-//   6. render Claude Code setup prompt (UC11-F6 template, doc id pk1CKCu...) with variables filled in
 const API_BASE = window.location.origin;
 
-// Parse path: /join/<token>
 const pathParts = window.location.pathname.split('/').filter(Boolean);
 const token = pathParts.length >= 2 && pathParts[0] === 'join' ? pathParts[1] : '';
 
@@ -177,10 +164,6 @@ function esc(s) {
   );
 }
 
-// UC11-F6 setup prompt template (doc id pk1CKCuiHVQLODbjaCpi, e-1808).
-// Variables: project_name / project_id / invite_token / role / inviter_name.
-// Mirrored from the SPEC doc — when the template changes, regenerate this
-// constant via the doc.
 function buildSetupPrompt(vars) {
   return `${vars.inviter_name} から Beacon プロジェクト「${vars.project_name}」 (${vars.role}) への招待を受けました。
 セットアップを進めてください。Beacon は AI / 人間が一緒にプロジェクトの記録を残す道具です。
@@ -253,7 +236,6 @@ async function loadPreview() {
       return;
     }
     preview = await res.json();
-    // populate preview fields
     document.getElementById('p-project').textContent = preview.project_name || preview.project_id;
     document.getElementById('p-role').textContent = preview.role || '';
     document.getElementById('p-email').textContent = preview.invited_email || '';
@@ -314,12 +296,10 @@ function handleCredentialResponse(response) {
   document.getElementById('status').textContent = `Signed in as ${authedEmail}`;
   document.getElementById('status').className = 'status';
 
-  // Show display name step
   document.getElementById('step-preview').classList.add('hidden');
   document.getElementById('step-name').classList.remove('hidden');
 
   const nameInput = document.getElementById('display-name');
-  // Best-effort default from Google profile name
   if (payload.name) nameInput.value = payload.name;
   nameInput.focus();
 
@@ -359,7 +339,6 @@ async function accept() {
       return;
     }
     const data = await res.json();
-    // Render setup prompt + project link
     const prompt = buildSetupPrompt({
       project_name: preview.project_name || preview.project_id,
       project_id: preview.project_id,
@@ -380,7 +359,6 @@ async function accept() {
         b.textContent = 'コピー完了';
         setTimeout(() => { b.textContent = 'prompt をコピー'; }, 1500);
       } catch (_) {
-        // Fall back: select the block so the user can ⌘C manually
         const range = document.createRange();
         range.selectNode(document.getElementById('setup-prompt'));
         const sel = window.getSelection();

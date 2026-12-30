@@ -1,17 +1,3 @@
-"""ms-120 / e-3907 (open 3役 + noun-mutate sub-parts).
-
-The base commit made `status` read-only and moved state changes to named intent
-verbs. This covers the two deferred sub-parts:
-
-  * `open` was a command verb in three lifecycle roles (create an Operation /
-    the open state value / activate-target). `operation open` is now a
-    deprecated alias of `operation create --status open`, and `incident open`
-    an alias of the canonical `incident add` — so `open` names only a STATE.
-  * noun-mutate: `account contact <acc> <name>` (a noun that creates) gains the
-    canonical verb form `account contact add`; the bare form stays as an alias.
-    (`summary` was also flagged but is already a loud-deprecated no-op — nothing
-    to verbify — so it is intentionally left unchanged.)
-"""
 from __future__ import annotations
 
 import json
@@ -27,10 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin" / "beacon"
 BASH = shutil.which("bash")
 sys.path.insert(0, str(ROOT))
-from beacon_cli import dispatch, main as main_mod  # noqa: E402
+from beacon_cli import dispatch, main as main_mod
 
-
-# --- bash alias / nudge behavior -------------------------------------------
 
 pytestmark_bash = pytest.mark.skipif(BASH is None, reason="bash not available")
 
@@ -57,7 +41,6 @@ def _run(proj, *args):
 def test_operation_open_is_deprecated_alias_with_nudge(proj):
     r = _run(proj, "operation", "open", "watch svc")
     assert "operation create --status open" in r.stderr
-    # It still creates (alias preserved): the op count grows.
     data = json.loads((proj / ".beacon" / "project.json").read_text())
     assert any(o.get("title") == "watch svc" for o in data["operations"])
 
@@ -73,7 +56,6 @@ def test_incident_open_is_deprecated_alias_with_nudge(proj):
     r = _run(proj, "incident", "open", "svc down", "-o", "op-1")
     assert "incident add" in r.stderr
     data = json.loads((proj / ".beacon" / "project.json").read_text())
-    # incident got created under op-1 despite the alias.
     op = next(o for o in data["operations"] if o["id"] == "op-1")
     assert any(e.get("type") == "incident" for e in op.get("entries", []))
 
@@ -103,8 +85,6 @@ def test_account_contact_add_is_canonical_no_nudge(proj):
     acc = next(a for a in data["accounts"] if a["id"] == "acc-1")
     assert any(c.get("name") == "Taro" for c in acc.get("contacts", []))
 
-
-# --- Windows dispatch parity for `account contact add` ----------------------
 
 @pytest.fixture
 def captured_call(monkeypatch):
