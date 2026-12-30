@@ -49,6 +49,8 @@ from types import SimpleNamespace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = "Inversion harness for check-skill-reference-drift.py."
+
 REPO = pathlib.Path(__file__).resolve().parent.parent
 GUARD = REPO / "scripts" / "check-skill-reference-drift.py"
 
@@ -386,4 +388,4 @@ def main() -> int:
 if __name__ == "__main__":
     # 入口は共有部品 1 箇所 (穴 4): 未知の引数は何も書かずに拒否し、repo 単位の
     # 排他ロックを取ってから本体を呼ぶ。ロックが取れなければ 1 行断って終わる。
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, REPO))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, REPO))

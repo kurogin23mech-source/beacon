@@ -51,6 +51,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = "メモ (session note) まわりの安全装置が、壊したとき実際に赤くなるかを測る 反転ハーネス。"
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NOTE = ROOT / "lib" / "cmd_note.py"
 BIN = ROOT / "bin" / "beacon"
@@ -296,4 +298,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, ROOT))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, ROOT))

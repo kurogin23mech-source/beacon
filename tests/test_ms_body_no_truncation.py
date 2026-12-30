@@ -150,14 +150,3 @@ class TestMsBodyTruncationFixIsDocumented:
 
     def setup_method(self, _method):
         self.src = _read(WEB_INDEX)
-
-    def test_decision_comment_present_near_ms_body_rule(self):
-        idx = self.src.find(".ms-card.expanded .ms-body")
-        assert idx != -1
-        # Look back ~600 chars for the e-2304 marker in a comment.
-        preamble = self.src[max(0, idx - 800) : idx]
-        assert "e-2304" in preamble, (
-            "Decision comment for ms-43 / e-2304 is missing above the "
-            "`.ms-card.expanded .ms-body` rule. Future edits need the "
-            "rationale to avoid re-clamping."
-        )

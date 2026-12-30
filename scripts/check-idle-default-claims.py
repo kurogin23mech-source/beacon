@@ -54,6 +54,8 @@ import re
 import sys
 from pathlib import Path
 
+USAGE = "盤の「自分で畳むか」の既定を、文面が実装と逆に言っていないか。"
+
 REPO = Path(__file__).resolve().parent.parent
 
 GO_CONST = REPO / "viewer" / "idle.go"
@@ -205,7 +207,7 @@ def find_claims():
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=USAGE)
     ap.add_argument("--strict", action="store_true", help="見つかったら exit 1")
     args = ap.parse_args()
 

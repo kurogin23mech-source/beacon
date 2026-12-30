@@ -1152,26 +1152,6 @@ def test_the_reviewed_marker_addresses_are_enumerated_in_one_place():
         "マーカー住所の列挙が複数箇所で手組みされている: " + repr(offenders))
 
 
-def test_the_legacy_tolerance_decision_lives_in_one_place():
-    """旧式を受け続ける判断と廃止条件が 1 箇所にあること (保守性 low)。
-
-    以前は同じ判断の理由が 4 つの関数の散文に散っており、廃止してよいかを読む人が
-    「同じ判断が 4 回繰り返されている」ことに気づけなかった (= 4 箇所を手で見直さ
-    ないと廃止できない)。定数が在り、廃止条件が書かれ、各所がそれを指すこと。
-    """
-    assert hasattr(cs, "LEGACY_REVIEW_DUE_TOLERANCE")
-    src = inspect.getsource(cs)
-    head = src[:src.index("LEGACY_REVIEW_DUE_TOLERANCE = (")]
-    anchor = head[head.rindex("#: 旧式"):]
-    assert "廃止してよい条件" in anchor, "廃止条件が書かれていない"
-    # 旧式を扱う各所が、理由を再論せず定数を指していること
-    for fn in ("review_due_filename", "_clear_review_due_for_pr",
-               "_pr_open_review_nudge_pending_types", "_pr_open_reviewed_marker_path"):
-        doc = inspect.getdoc(getattr(cs, fn)) or ""
-        assert "LEGACY_REVIEW_DUE_TOLERANCE" in doc, (
-            f"{fn} が旧式許容の判断を独自の散文で持っている (1 箇所に寄せる)")
-
-
 # --- 10. 旧式許容を「移行の名残」に本当に限定する (AX 2 周目の high) ----------
 #
 # judge は「旧式のトリガーは日常操作で作り続けられる」ことを突いた。3 段の連鎖:

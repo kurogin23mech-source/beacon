@@ -27,6 +27,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = "引退した判断種別のガードが「守る対象を壊したとき実際に赤くなるか」を測る 反転ハーネス。"
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VOCAB = ROOT / "lib" / "decision_vocab.py"
 CLI = ROOT / "lib" / "cmd_decision.py"
@@ -268,4 +270,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, ROOT))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, ROOT))

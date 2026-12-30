@@ -26,6 +26,8 @@ import re
 import sys
 from pathlib import Path
 
+USAGE = "ms-82 / e-1978 — UI text Japanese grep gate."
+
 JP_RE = re.compile(r"[぀-ゟ゠-ヿ一-龯]")
 TARGETS = (
     "server/static/index.html",
@@ -95,7 +97,7 @@ def scan_file(path: Path) -> list[tuple[int, str]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument(
         "--root",
         default=os.environ.get("REPO_ROOT") or os.getcwd(),

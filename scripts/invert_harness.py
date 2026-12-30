@@ -191,7 +191,7 @@ def parse_cli(argv, usage: str) -> None:
     if not args:
         return
     if args[0] in ("-h", "--help"):
-        print((usage or "").strip())
+        print(f"使い方: 引数なしで実行する\n\n{(usage or '').strip()}")
         raise SystemExit(0)
     print(f"error: このハーネスは引数を取りません (受け取った: {' '.join(args)})。",
           file=sys.stderr)

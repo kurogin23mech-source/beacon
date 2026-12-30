@@ -40,7 +40,7 @@ def _extract_fn() -> str:
         html = f.read()
     start = html.index("function renderRootHeader(root")
     # the pure fn ends at the next top-level comment block that follows it
-    end = html.index("// ms-162 — target 詳細サブタブの次元分類", start)
+    end = html.index("\nfunction ", start + 1)
     block = html[start:end]
     assert "root-header" in block, "renderRootHeader body not found"
     return block

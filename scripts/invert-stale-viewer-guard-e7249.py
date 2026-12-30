@@ -50,6 +50,10 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = """反転ハーネス: 建て直し忘れの検出 を壊したら赤くなるかを測る。
+
+python3 scripts/invert-stale-viewer-guard-e7249.py"""
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 TEST_FILES = (
@@ -256,4 +260,4 @@ def main() -> int:
 if __name__ == "__main__":
     # 入口は共有部品 1 箇所に寄せる (引数の裁き + 排他ロック)。
     # `tests/test_invert_harness_entrypoint_guards.py` がこれを AST で強制する。
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, pathlib.Path(REPO)))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, pathlib.Path(REPO)))

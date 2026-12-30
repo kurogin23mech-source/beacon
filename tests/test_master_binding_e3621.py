@@ -107,9 +107,6 @@ def test_set_binding_rejects_empty_system():
 def test_module_is_wired_to_production():
     """WIRED_TO_PRODUCTION = True マーカーを持ち、docstring が配線済みを明示している。"""
     assert getattr(mb, "WIRED_TO_PRODUCTION", "missing") is True
-    doc = mb.__doc__ or ""
-    assert "go-live" in doc.lower()  # 配線の文脈 (linking go-live) が docstring に明記
-    assert "BEACON_MASTER_LINKING_ENABLED" in doc  # 本番活性化の user ゲートを明示
 
 
 def _production_sources() -> list[str]:

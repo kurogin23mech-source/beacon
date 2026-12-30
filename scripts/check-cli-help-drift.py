@@ -92,6 +92,8 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
+USAGE = "CLI help drift detector for Beacon."
+
 ROOT = Path(__file__).resolve().parent.parent
 BIN_BEACON = ROOT / "bin" / "beacon"
 # ms-127 e-4867: bin/beacon's noun-family cmd_<verb>() bodies are being split
@@ -2305,7 +2307,7 @@ def _format_text(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--bin", default=str(BIN_BEACON))

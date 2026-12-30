@@ -46,6 +46,8 @@ import os
 import sys
 from pathlib import Path
 
+USAGE = "Skill drift detector for Beacon."
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_SRC = ROOT / "skills"
 
@@ -258,7 +260,7 @@ def _format_text(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--strict", action="store_true",
                         help="Exit 1 on drift (CI mode). Default: exit 0 with warnings.")
     parser.add_argument("--json", action="store_true",

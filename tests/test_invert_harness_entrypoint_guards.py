@@ -206,7 +206,7 @@ def test_the_drift_guard_itself_fails_on_each_drift():
         "def run_one(t):\n    return ih.run_and_classify(t, ROOT)\n"
         "def main():\n    return 0\n"
         "if __name__ == '__main__':\n"
-        "    import sys\n    sys.exit(ih.guarded_main(main, sys.argv, __doc__, ROOT))\n")
+        "    import sys\n    sys.exit(ih.guarded_main(main, sys.argv, USAGE, ROOT))\n")
     assert _violations(good) == set()
     assert "own-collection-marks" in _violations(
         good + "_COLLECTION_FAILURE_MARKS = ('error in',)\n")
@@ -216,4 +216,4 @@ def test_the_drift_guard_itself_fails_on_each_drift():
         good.replace("return ih.run_and_classify(t, ROOT)",
                      "r = ih.run_pytest(t, ROOT)\n    return ih.classify_pytest_result(r[2], r[1])"))
     assert "no-guarded-entrypoint" in _violations(
-        good.replace("ih.guarded_main(main, sys.argv, __doc__, ROOT)", "main()"))
+        good.replace("ih.guarded_main(main, sys.argv, USAGE, ROOT)", "main()"))

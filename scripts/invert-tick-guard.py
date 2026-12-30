@@ -26,6 +26,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = "定期発火のガード 2 本 (構文木 + HTTP 配線) の各主張が「守る対象を壊したとき実際に赤くなるか」 を 1 件ずつ測る反転ハーネス。"
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP = ROOT / "server" / "app.py"
 # e-7066 follow-up: 壊す先は server/app.py だけではない。「配線は在るが毎回
@@ -366,4 +368,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, ROOT))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, ROOT))

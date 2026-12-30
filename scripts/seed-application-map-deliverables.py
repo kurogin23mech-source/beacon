@@ -46,6 +46,8 @@ sys.path.insert(0, os.path.join(REPO, "lib"))
 import deliverable_changelog as _dc  # noqa: E402
 import deliverable_map as _dm  # noqa: E402
 
+USAGE = """Backfill the hand-maintained application-map into surface-grained deliverable-changelog entries."""
+
 # The marker tag that identifies a backfilled entry — the idempotency key and a
 # provenance breadcrumb ("this row came from the v1 application-map migration").
 SEED_MARKER = "seed:application-map-v1"
@@ -168,7 +170,7 @@ def _load_map_text(args) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=USAGE)
     ap.add_argument("--doc-id", default="application-map",
                     help="source map CORE doc id (既定 application-map)")
     ap.add_argument("--file", default="",

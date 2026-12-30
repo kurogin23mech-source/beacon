@@ -45,6 +45,8 @@ import ast
 import pathlib
 import sys
 
+USAGE = "No test may write to a file of the repository it is testing."
+
 #: A module-level assignment whose source text mentions one of these is treated
 #: as a path into the checkout. Substrings, because the spellings in this repo
 #: vary (``REPO``, ``REPO_ROOT``, ``ROOT``, ``parents[1]``, ``parent.parent``).
@@ -131,7 +133,7 @@ def audit_file(path: pathlib.Path) -> list[tuple[int, str, str]]:
 
 def main() -> int:
     repo = pathlib.Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--tests-dir", default=str(repo / "tests"))
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()

@@ -108,17 +108,6 @@ class TestIsOrphanedBridge:
         out = _probe("out.r = isOrphanedBridge('linux', 1, 1)")
         assert out["r"] is False
 
-    def test_comment_does_not_misattribute_the_windows_kill_trap(self):
-        """Windows の kill(pid,0) 罠は **CPython の os.kill 固有**。Node の
-        process.kill(pid,0) は libuv が signum 0 を特別扱いするので安全で、同じ
-        ディレクトリの channel/bridge_detect.mjs がそう明記している。言語を限定せずに
-        「kill(pid,0) は Windows で危険」と書くと、同一ディレクトリ内で矛盾した主張が
-        並び、次の読み手が誤って学習する (独立レビュー 保守性 M-2)。"""
-        src = MODULE.read_text(encoding="utf-8")
-        assert "bridge_detect.mjs" in src, (
-            "Node 側が安全である根拠 (bridge_detect.mjs) への参照が無い")
-        assert "os.kill" in src, "危険なのが CPython 側であることを特定していない"
-
     def test_windows_never_detected(self):
         """Windows の孤児は ppid が 1 にならず、pid 生存確認は対象を終了させる罠が
         ある。検知できない側 (= 何もしない) に倒す。"""

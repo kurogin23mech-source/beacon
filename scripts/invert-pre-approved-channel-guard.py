@@ -28,6 +28,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih  # noqa: E402
 
+USAGE = "事前承認済み channel のガードが「守る対象を壊したとき実際に赤くなるか」を 1 件ずつ測る反転ハーネス。"
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PY_GATE = ROOT / "lib" / "dm_qualgate.py"
 JS_GATE = ROOT / "channel" / "bus-qualgate.mjs"
@@ -208,4 +210,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, ROOT))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, ROOT))

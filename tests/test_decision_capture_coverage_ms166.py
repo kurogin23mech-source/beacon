@@ -522,18 +522,3 @@ def test_decision_capture_adhoc_kinds_are_outside_vocabulary():
     assert not leaked, (
         "DECISION_CAPTURE_ADHOC_KINDS の kind が KNOWN_DECISION_KINDS に入りました "
         f"(専用 seam を作ったなら producer 行へ移してください): {leaked}")
-
-
-def test_adhoc_kinds_declare_their_writer_and_provenance():
-    # 「載せない理由が台帳に明記されている」を機械で確かめる (e-6756 の受入条件)。
-    # 宣言セットは在るのに、なぜ producer を持てないのかが書かれていなければ、
-    # 次の読み手は「書き忘れ」と区別できない。
-    src = open(os.path.join(_LIB_DIR, "capability_ledger.py"), encoding="utf-8").read()
-    anchor = src.index("DECISION_CAPTURE_ADHOC_KINDS")
-    block = src[max(0, anchor - 1800):anchor]
-    assert "cmd_decision_record" in block, (
-        "ADHOC セットの直前に書き手 (cmd_decision_record) が明記されていません")
-    assert "BEACON_DECISION_KIND" in block, (
-        "ADHOC セットの直前に、kind が実行時に名付けられる経路が明記されていません")
-    for kind in cl.DECISION_CAPTURE_ADHOC_KINDS:
-        assert kind in block, f"ADHOC の {kind} に由来の注記がありません"

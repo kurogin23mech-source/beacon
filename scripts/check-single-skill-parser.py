@@ -41,6 +41,8 @@ import ast
 import pathlib
 import sys
 
+USAGE = "Only one place may read which Skill a tool call names."
+
 #: The unambiguous key. See "Known limit" above for why it is the only one.
 SKILL_KEYS = frozenset({"skill"})
 
@@ -93,7 +95,7 @@ def census(repo: pathlib.Path) -> list:
 
 def main() -> int:
     repo = pathlib.Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--repo", default=str(repo))
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()

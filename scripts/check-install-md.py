@@ -41,6 +41,8 @@ import re
 import sys
 from pathlib import Path
 
+USAGE = "INSTALL.md static validator for Beacon."
+
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL_MD = ROOT / "INSTALL.md"
 
@@ -261,7 +263,7 @@ def _format_text(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--install-md", default=str(INSTALL_MD))

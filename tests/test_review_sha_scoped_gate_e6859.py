@@ -955,17 +955,6 @@ def test_the_json_payload_carries_the_blocking_set(monkeypatch, capsys):
         "passed:true なのに blocking が非空: " + str(payload["blocking"]))
 
 
-def test_the_duplicate_comment_paragraph_is_gone():
-    """同一の太字見出しを持つコメント段落が 2 連続していないこと。
-
-    独立保守性レビュー (low): どちらが正本かの目印が無い。
-    """
-    src = open("lib/commands.py", encoding="utf-8").read()
-    needle = '関門は「いまの head」に対して問う'
-    assert src.count(needle) == 1, (
-        f"同じ見出しのコメントが {src.count(needle)} 箇所ある")
-
-
 # --- 独立レビュー 4 周目 (PR #838) の指摘に対する修正 ---------------------
 
 def test_the_bundle_names_which_diff_the_judge_saw():

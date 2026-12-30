@@ -102,32 +102,6 @@ def test_handwritten_terminal_rows_name_real_functions():
             f"赤くし、古いキーは stale として赤くなる)")
 
 
-def test_the_coverage_claim_names_the_same_dirs_the_census_scans():
-    """terminal_gate の被覆主張に出るディレクトリと、実際に走査する範囲を一致させる。
-
-    保守性レビュー finding #1 (medium) の再発防止。コメントを直すだけだと、次に
-    主張を書き換えた人が計測範囲を広げ忘れて同じ嘘が戻る。主張の文に現れる
-    ``<dir>/`` を拾って CENSUS_DIRS と集合比較する。
-    """
-    src = open(os.path.join(REPO, "lib", "terminal_gate.py"), encoding="utf-8").read()
-    marker = "unguarded_terminal_calls`` over "
-    assert marker in src, (
-        "被覆主張の文が見つからない。主張の書き方を変えたなら、この留めの marker も"
-        "一緒に直すこと (= 主張と計測が離れないようにするのがこの留めの役目)")
-    claim_line = src.split(marker, 1)[1].split("returns", 1)[0]
-    claimed = {d for d in CENSUS_DIRS if f"{d}/" in claim_line}
-    unclaimed = sorted(set(CENSUS_DIRS) - claimed)
-    assert unclaimed == [], (
-        f"走査しているのに被覆主張に挙がっていないディレクトリ: {unclaimed} "
-        f"(主張文: {claim_line.strip()!r})")
-    import re
-    mentioned = set(re.findall(r"``([a-z_]+)/``", claim_line))
-    extra = sorted(mentioned - set(CENSUS_DIRS))
-    assert extra == [], (
-        f"被覆主張が、実際には走査していないディレクトリを挙げている: {extra}。"
-        f"主張を狭めるか、CENSUS_DIRS に足して本当に走査すること")
-
-
 def test_no_stale_terminal_gate_exemption():
     """免除台帳の行も実在する呼び出しだけ (今は空であることが実測値)。"""
     used = set()

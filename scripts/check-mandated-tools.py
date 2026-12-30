@@ -49,6 +49,8 @@ sys.path.insert(0, os.path.join(_REPO, "lib"))
 
 import cli_surface  # noqa: E402
 
+USAGE = "check-mandated-tools — a mandated tool must actually ship."
+
 #: The repo's own agent-instruction files. The USER's global ~/.claude/CLAUDE.md is
 #: deliberately out of scope: this checks what the REPOSITORY orders a clean
 #: install to do, which is the thing a clean install can actually be missing.
@@ -160,7 +162,7 @@ def audit(repo: str = "") -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=USAGE)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--repo", default="", help="repository root (default: this one)")
     args = ap.parse_args()

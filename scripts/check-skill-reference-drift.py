@@ -57,6 +57,8 @@ import re
 import sys
 from pathlib import Path
 
+USAGE = "Every Skill a producer names must exist on disk."
+
 REPO = Path(__file__).resolve().parent.parent
 
 # Where a Skill may live. A name resolving in ANY of these counts as existing.
@@ -586,7 +588,7 @@ def render(report: dict) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=USAGE)
     ap.add_argument("--strict", action="store_true",
                     help="exit 1 on findings (CI gate)")
     ap.add_argument("--json", action="store_true",

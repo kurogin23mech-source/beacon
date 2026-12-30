@@ -42,6 +42,11 @@ import argparse
 import os
 import sys
 
+USAGE = """server/ vs lib/ module name collision detector.
+
+python3 scripts/check-server-lib-collision.py            # warn mode (= pre-commit)
+python3 scripts/check-server-lib-collision.py --strict   # exit 1 if collision (= CI gate)"""
+
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER_DIR = os.path.join(REPO_ROOT, "server")
@@ -69,7 +74,7 @@ def _list_module_files(directory: str) -> set[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument(
         "--strict",
         action="store_true",

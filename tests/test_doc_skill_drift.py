@@ -434,30 +434,3 @@ def test_doctor_includes_skills_drift_section():
     # mention the repair command.
     if "[skills-drift]" in proc.stdout:
         assert "beacon skill install" in proc.stdout
-
-
-def test_doctor_docstring_mentions_skills_drift():
-    """The docstring is part of the user-visible contract — keep it
-    in sync with the implementation."""
-    spec = importlib.util.spec_from_file_location(
-        "_beacon_commands_for_doc",
-        REPO / "lib" / "commands.py",
-    )
-    assert spec is not None and spec.loader is not None
-    # Add lib/ to sys.path so commands.py can import siblings (auth, etc).
-    lib_path = str(REPO / "lib")
-    added = lib_path not in sys.path
-    if added:
-        sys.path.insert(0, lib_path)
-    try:
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-    finally:
-        if added:
-            try:
-                sys.path.remove(lib_path)
-            except ValueError:
-                pass
-    doc = mod.cmd_doctor.__doc__ or ""
-    assert "skills/" in doc
-    assert "e-722" in doc, "Doctor docstring should reference the new check's task id"

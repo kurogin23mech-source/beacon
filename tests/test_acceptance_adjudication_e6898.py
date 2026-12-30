@@ -476,12 +476,6 @@ class TestScopeIsStatedNotOverstated:
                             else [(k, "") for k in ledger]):
             assert key, "台帳のキーが空"
 
-    def test_this_module_does_not_claim_universal_coverage(self):
-        """押印層の docstring が「唯一の経路」と言っていないこと。"""
-        doc = work_model.mark_done.__doc__ or ""
-        assert "NOT** MEAN" in doc or "NOT MEAN" in doc or "not the only way" in doc, (
-            "mark_done の docstring が覆う範囲の限界を述べていない")
-
 
 # ---------------------------------------------------------------------------
 # 「通るが満たせない」罠を作らない

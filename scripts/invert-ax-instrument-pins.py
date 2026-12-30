@@ -22,6 +22,8 @@ W = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import invert_harness as ih
 
+USAGE = "AX レビューの計器を守るピンが「壊したとき実際に赤くなるか」を測る反転ハーネス。"
+
 ORIGIN = W / "skills/ax-review/principles.md"
 HARNESS = W / "skills/ax-review/SKILL.md"
 T = "tests/test_ax_review_instrument_e7340.py"
@@ -102,4 +104,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(ih.guarded_main(main, sys.argv, __doc__, W))
+    sys.exit(ih.guarded_main(main, sys.argv, USAGE, W))

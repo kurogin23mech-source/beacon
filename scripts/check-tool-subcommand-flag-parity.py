@@ -41,6 +41,8 @@ import os
 import re
 import sys
 
+USAGE = "check-tool-subcommand-flag-parity — the two frontends must agree PER SUBCOMMAND."
+
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BIN_BEACON = os.path.join(_REPO, "bin", "beacon")
 _DISPATCH = os.path.join(_REPO, "beacon_cli", "dispatch.py")
@@ -170,7 +172,7 @@ def audit(bin_path: str = "", dispatch_path: str = "") -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=USAGE)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--bin", default="",
                     help="path to the bash dispatcher to read "

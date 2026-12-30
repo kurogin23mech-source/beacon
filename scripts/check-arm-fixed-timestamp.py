@@ -38,6 +38,12 @@ import os
 import re
 import sys
 
+USAGE = """untrusted_turn.arm() hardcoded-timestamp date-bomb detector.
+
+python3 scripts/check-arm-fixed-timestamp.py            # warn mode (= pre-commit default)
+python3 scripts/check-arm-fixed-timestamp.py --strict   # exit 1 if violation (= CI / gate)
+python3 scripts/check-arm-fixed-timestamp.py <path> ...  # 特定ファイルのみ走査 (= staged files)"""
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(REPO_ROOT, "tests")
 
@@ -86,7 +92,7 @@ def _scan(path: str) -> "list[tuple[int, str]]":
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("paths", nargs="*", help="走査する *.py (省略時は tests/ 全体)")
     parser.add_argument(
         "--strict", action="store_true",
