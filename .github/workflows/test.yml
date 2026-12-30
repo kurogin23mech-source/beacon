@@ -110,6 +110,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r server/requirements.txt
           python -m pip install pyyaml httpx
+          python -m pip install -r requirements-comment-check.txt
 
       - name: Run pytest
         # ms-166 e-6816: PARALLEL, with the worker count PINNED. ~13min -> ~5min.
