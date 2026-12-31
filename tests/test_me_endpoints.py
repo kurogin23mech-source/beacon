@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client
+import store_router
 
 _projects: dict[str, dict] = {}
 _machines: dict[tuple[str, str], str] = {}
@@ -97,12 +97,6 @@ def mock_get_or_mint_session_by_tuple(
     }
 
 
-firestore_client.list_projects = mock_list_projects
-firestore_client.get_project = mock_get_project
-firestore_client.save_project = mock_save_project
-firestore_client.get_or_mint_machine = mock_get_or_mint_machine
-firestore_client.get_or_mint_session_by_tuple = mock_get_or_mint_session_by_tuple
-
 from fastapi.testclient import TestClient
 import app as app_module
 
@@ -116,12 +110,13 @@ client = TestClient(app_module.app)
 
 
 @pytest.fixture(autouse=True)
-def _reset():
-    firestore_client.list_projects = mock_list_projects
-    firestore_client.get_project = mock_get_project
-    firestore_client.save_project = mock_save_project
-    firestore_client.get_or_mint_machine = mock_get_or_mint_machine
-    firestore_client.get_or_mint_session_by_tuple = mock_get_or_mint_session_by_tuple
+def _reset(monkeypatch):
+    monkeypatch.setattr(store_router, "list_projects", mock_list_projects)
+    monkeypatch.setattr(store_router, "get_project", mock_get_project)
+    monkeypatch.setattr(store_router, "save_project", mock_save_project)
+    monkeypatch.setattr(store_router, "get_or_mint_machine", mock_get_or_mint_machine)
+    monkeypatch.setattr(store_router, "get_or_mint_session_by_tuple",
+                        mock_get_or_mint_session_by_tuple)
     app_module.app.dependency_overrides[app_module.require_auth] = _mock_require_auth
     reset_state()
     yield

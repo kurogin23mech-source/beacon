@@ -35,10 +35,13 @@ def test_mysql_dynamodb_sk_parity():
 
 
 def test_firestore_delete_cascade_includes_machine_keys():
-    import inspect
-    import firestore_client as fc
-    src = inspect.getsource(fc.delete_project)
-    assert "machine_keys" in src
+    import ast
+    path = os.path.join(os.path.dirname(__file__), "..", "server", "firestore_client.py")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    delete_project = next(n for n in ast.parse(text).body
+                          if isinstance(n, ast.FunctionDef) and n.name == "delete_project")
+    assert "machine_keys" in ast.get_source_segment(text, delete_project)
 
 
 @pytest.mark.parametrize("backend", ["firestore", "mysql", "dynamodb"])

@@ -282,16 +282,12 @@ def test_unreadable_note_count_blocks_deletion(repo, monkeypatch):
     _git("checkout", "-q", "main", cwd=root)
     _git("branch", "-f", "--no-track", "origin/main", "ms-9-fork-abc", cwd=root)
     notes = wt / ".beacon" / "session_notes.jsonl"
-    notes.write_text("x\n", encoding="utf-8")
-    notes.chmod(0o000)
-    try:
-        r = _cleanup(root, wt, env={"BEACON_FORK_CLEANUP_FORCE": "1"})
-        out = json.loads(r.stdout)
-        assert out["removed"] is False, "an unreadable note file was treated as empty"
-        assert any("件数を読めませんでした" in b for b in out["blockers"]), out
-        assert wt.exists()
-    finally:
-        notes.chmod(0o644)
+    notes.mkdir()
+    r = _cleanup(root, wt, env={"BEACON_FORK_CLEANUP_FORCE": "1"})
+    out = json.loads(r.stdout)
+    assert out["removed"] is False, "an unreadable note file was treated as empty"
+    assert any("件数を読めませんでした" in b for b in out["blockers"]), out
+    assert wt.exists()
 
 
 def test_absent_notes_still_allow_cleanup(repo):
