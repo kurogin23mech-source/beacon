@@ -176,6 +176,22 @@ def test_approve_refused_when_task_marked_blocks_attainment():
     assert data["milestones"][0]["entries"][0]["status"] == "pending"
 
 
+@pytest.mark.parametrize("task", [
+    _task("e-1", priority="medium"),
+    _task("e-1", status="in_progress", priority="high"),
+])
+def test_a_block_holds_even_on_a_task_the_gate_does_not_count(task, monkeypatch, capsys):
+    data = _data(_pending_entry(), tasks=[task])
+    _wire_disp(monkeypatch, data)
+    monkeypatch.setenv("BEACON_DISP_DISPOSITION", "blocks-attainment")
+    commands.cmd_target_attach_disposition()
+    assert "承認へ" not in capsys.readouterr().out
+    with pytest.raises(core.BacklogBlockedError):
+        core.target_transition_approval_approve(data, "e-A")
+    task["status"] = "done"
+    assert core.target_transition_approval_approve(data, "e-A")[1] == "observing"
+
+
 def test_blocks_attainment_can_be_skipped_with_ack():
     tasks = [_task("e-1", priority="highest")]
     data = _data(_pending_entry(), tasks=tasks)

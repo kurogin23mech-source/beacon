@@ -1529,7 +1529,7 @@ def _emit_attainment_context(target_id: str, *, pr: str = "", diff_ref: str = ""
     ]
     if backlog:
         gaps.append(
-            f"未着手の重要タスク (highest/high) が {len(backlog)} 件あります。各タスクに "
+            f"未着手のタスク ({_ta.BACKLOG_GATED_LABEL}) が {len(backlog)} 件あります。各タスクに "
             f"done / superseded[理由] / blocks-attainment の disposition を判定して"
             f"ください (attainment は AC 軸だが、未着手の重要作業は目的未達の強い "
             f"prior — 掃除機がある≠掃除した)。")
@@ -2747,6 +2747,10 @@ def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
                   "印は pending のまま残り、取り込めません。\n"
                   "    出口: `gh auth login` で読めるようにするか、"
                   "`BEACON_REVIEW_GATE_CI=1` を付けて明示的に押してください。",
+                  file=sys.stderr)
+        elif _why == "env":
+            print("  (ゲートの印は触っていません: 環境変数 BEACON_REVIEW_GATE_CI=0 で"
+                  "止めています。関門を使うリポジトリなら、外して打ち直してください)",
                   file=sys.stderr)
         else:
             print("  (ゲートの印は触っていません: このリポジトリはレビュー関門を"

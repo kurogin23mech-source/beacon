@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import datetime
 import json
 import os
 import sys
@@ -20,16 +21,18 @@ from commands_shared import (
 )
 
 
-def _until_was_explicit(until_spec: str, since_spec: str) -> bool:
-    return bool(os.environ.get("BEACON_UNTIL_EXPLICIT", "").strip())
+def _default_until(since: str) -> str:
+    today = datetime.date.today()
+    last_day = today - datetime.timedelta(days=1) if today.weekday() == 0 else today
+    return max(last_day.isoformat(), min(since, today.isoformat()))
 
 
 def _resolve_window(since_spec: str, until_spec: str):
-    def _bound(spec: str, flag: str, end: bool) -> str:
+    def _bound(spec: str, flag: str, end: bool, length_ok: bool = False) -> str:
         spec = (spec or "").strip()
         if not spec:
             return ""
-        if end and _dw.is_duration_spec(spec):
+        if end and not length_ok and _dw.is_duration_spec(spec):
             print(f"Error: {flag} takes a point in time, not a length of one "
                   f"({spec!r} means a span back from now, so it has no upper "
                   f"end of its own). Use a day (today / yesterday / last-week) "
@@ -44,16 +47,12 @@ def _resolve_window(since_spec: str, until_spec: str):
         return hi if end else lo
 
     since = _bound(since_spec, "--since", end=False)
-    range_upper = ""
-    if ".." in (since_spec or ""):
-        try:
-            range_upper = _dw.parse_since(since_spec)[1]
-        except ValueError:
-            range_upper = ""
-    if range_upper and not _until_was_explicit(until_spec, since_spec):
-        until = range_upper
-    else:
+    if until_spec.strip() or not since:
         until = _bound(until_spec, "--until", end=True)
+    elif _dw.is_calendar_date(since_spec.strip()):
+        until = _default_until(since)
+    else:
+        until = _bound(since_spec, "--since", end=True, length_ok=True)
     problem = _dw.validate_range(since, until,
                                  lower_flag="--since", upper_flag="--until")
     if problem:

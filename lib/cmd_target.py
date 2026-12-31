@@ -73,7 +73,7 @@ def _backlog_undisposed_message(eid: str, target_id: str, undisposed: list) -> s
     return (
         f"Error: 承認依頼 {eid} は未着手タスクの disposition が未完です "
         f"(ms-119 / e-4579、区分は ms-181 / e-6999)。\n"
-        f"  **数える区分**: {' / '.join(_ta.BACKLOG_GATED_PRIORITIES)} + 優先度未設定。\n"
+        f"  **数える区分**: {_ta.BACKLOG_GATED_LABEL}。\n"
         f"  **数えない区分**: {' / '.join(_ta.BACKLOG_UNGATED_PRIORITIES)} "
         f"(見た上で低いと判断済なので残余として扱う)。\n"
         f"  untriaged は『低い』ではなく『人がまだ判断していない』印なので数える側です"
@@ -307,7 +307,7 @@ def cmd_target_approve():
             print("  ⚠ 独立レビュー証拠なしで承認されました "
                   "(--acknowledge-no-evidence) — この遷移は監査対象です (ms-119 / e-4205)。")
         if _gate.get("backlog_check_skipped"):
-            print("  ⚠ 未着手の重要タスク (highest/high) の disposition ゲートを "
+            print(f"  ⚠ 未着手のタスク ({_ta.BACKLOG_GATED_LABEL}) の disposition ゲートを "
                   "skip して承認されました (--acknowledge-undisposed-backlog) — "
                   "この遷移は監査対象です (ms-119 / e-4579)。")
 
@@ -404,9 +404,12 @@ def cmd_target_attach_disposition():
         _gap = _ta.format_backlog_gap(
             remaining, target_id=_rtid,
             spec_updated_at=_spec_updated_at_for_target(_rtid))
+        _blocking = core.tasks_blocking_attainment(_tgt[0], entry)
+        if _blocking:
+            print(_ta.format_blocks_attainment(_blocking, target_id=_rtid))
         if _gap:
             print(_gap)
-        else:
+        elif not _blocking:
             print(f"  全 backlog disposition 済 — 承認へ: "
                   f"beacon target approve {entry_id} [--rationale <text>]")
 

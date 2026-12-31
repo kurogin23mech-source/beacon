@@ -55,25 +55,6 @@ def _build_probe_tree(tmpdir: Path) -> Path:
     return root
 
 
-def bash_handlers_for_path(tokens, tree: Path, shim: Path) -> set:
-    import subprocess
-    env = dict(os.environ)
-    env.pop("BEACON_PROJECT_FILE", None)
-    env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
-    env["BEACON_SESSION_KIND"] = "human"
-    try:
-        proc = subprocess.run(
-            ["bash", str(tree / "bin" / "beacon"), *tokens],
-            capture_output=True, text=True, cwd=str(tree), env=env,
-            stdin=subprocess.DEVNULL, timeout=20)
-    except subprocess.TimeoutExpired:
-        return set()
-    out = proc.stdout + proc.stderr
-    return {line.split(_MARK, 1)[1].strip()
-            for line in out.splitlines() if _MARK in line
-            and line.split(_MARK, 1)[1].strip()}
-
-
 def _probe(argv, tree: Path, shim: Path, extra_env=None) -> set:
     import subprocess
     env = dict(os.environ)

@@ -82,6 +82,8 @@ BACKLOG_GATED_PRIORITIES = ("highest", "high", "untriaged")
 
 BACKLOG_UNGATED_PRIORITIES = ("medium", "low", "lowest")
 
+BACKLOG_GATED_LABEL = " / ".join(BACKLOG_GATED_PRIORITIES) + " / 優先度未設定"
+
 DISPOSITION_VERDICTS = ("done", "superseded", "blocks-attainment")
 
 

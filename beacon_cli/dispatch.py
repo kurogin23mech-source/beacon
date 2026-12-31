@@ -4431,14 +4431,10 @@ def _handle_retro(root: Path, args: argparse.Namespace) -> int:
 
     if not since:
         since = _compute_default_since()
-    until_explicit = "1" if until else ""
-    if not until:
-        until = _compute_default_until()
 
     return _run_commands_py(root, "retro_prepare", {
         "BEACON_SINCE": since,
         "BEACON_UNTIL": until,
-        "BEACON_UNTIL_EXPLICIT": until_explicit,
         "BEACON_RETRO_CATCH_UP": "1" if catch_up else "",
     })
 
@@ -4452,16 +4448,6 @@ def _compute_default_since() -> str:
     else:
         since = today - datetime.timedelta(days=dow_bash - 1)
     return since.strftime("%Y-%m-%d")
-
-
-def _compute_default_until() -> str:
-    import datetime
-    today = datetime.date.today()
-    if today.weekday() == 0:
-        until = today - datetime.timedelta(days=1)
-    else:
-        until = today
-    return until.strftime("%Y-%m-%d")
 
 
 def _handle_stop(root: Path, args: argparse.Namespace) -> int:

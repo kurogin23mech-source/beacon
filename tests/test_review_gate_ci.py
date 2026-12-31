@@ -280,7 +280,8 @@ def test_explicit_opt_out_still_says_so(monkeypatch, capsys):
     monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "0")
     assert commands._review_gate_state() == (False, "env")
     commands._ci_flip_review_gate_success("42", reviewed_sha="abc123sha")
-    assert "使っていません" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "環境変数 BEACON_REVIEW_GATE_CI=0" in err and "使っていません" not in err, err
 
 
 def test_a_repo_without_the_variable_is_not_called_unreadable(monkeypatch):

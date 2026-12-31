@@ -387,7 +387,7 @@ INVERSIONS = [
     (
         "`--until <N>d` is accepted again and silently means today",
         "lib/cmd_retro.py",
-        "        if end and _dw.is_duration_spec(spec):\n",
+        "        if end and not length_ok and _dw.is_duration_spec(spec):\n",
         "        if False:\n",
         ["test_until_refuses_a_length_of_time_instead_of_meaning_today"],
     ),

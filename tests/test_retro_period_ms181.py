@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -320,27 +321,57 @@ def test_the_help_registry_documents_the_flags_and_their_period():
         "the description must say what each end means, not just name the flags"
 
 
-def test_a_range_in_since_keeps_its_upper_bound(monkeypatch):
-    monkeypatch.delenv("BEACON_UNTIL_EXPLICIT", raising=False)
-    since, until = cmd_retro._resolve_window("2026-11-01..2026-11-05", "today")
-    assert (since, until) == ("2026-11-01", "2026-11-05"), (
-        "範囲の上端が、フロントが埋めた --until の既定で上書きされている")
-
-
-def test_an_explicit_until_still_wins_over_the_range(monkeypatch):
-    monkeypatch.setenv("BEACON_UNTIL_EXPLICIT", "1")
+def test_an_explicit_until_still_wins_over_the_range():
     since, until = cmd_retro._resolve_window("2026-11-01..2026-11-05", "2026-11-30")
     assert (since, until) == ("2026-11-01", "2026-11-30")
 
 
-def test_a_non_range_since_is_unchanged(monkeypatch):
-    monkeypatch.delenv("BEACON_UNTIL_EXPLICIT", raising=False)
-    since, until = cmd_retro._resolve_window("2026-11-01", "2026-11-05")
-    assert (since, until) == ("2026-11-01", "2026-11-05")
+def test_two_plain_dates_are_used_as_given():
+    assert cmd_retro._resolve_window("2026-11-01", "2026-11-05") == ("2026-11-01", "2026-11-05")
 
 
-def test_retro_and_recap_agree_on_a_range(monkeypatch):
+@pytest.mark.parametrize("spec", ["today", "yesterday", "this-week", "last-week", "this-month",
+                                  "3d", "2w", "2026-11-01..2026-11-05"])
+def test_without_until_a_period_ends_where_recap_ends_it(spec):
     import date_window as _dw
-    monkeypatch.delenv("BEACON_UNTIL_EXPLICIT", raising=False)
+    assert cmd_retro._resolve_window(spec, "") == _dw.parse_since(spec)
+
+
+@pytest.mark.parametrize("today,since,until", [
+    ("2026-11-04", "2026-11-02", "2026-11-04"),
+    ("2026-11-09", "2026-11-02", "2026-11-08"),
+    ("2026-11-09", "2026-11-09", "2026-11-09"),
+])
+def test_without_until_a_single_date_runs_to_the_end_of_the_retro_week(
+        today, since, until, monkeypatch):
+    import datetime
+
+    class _Date(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(today)
+
+    monkeypatch.setattr(cmd_retro.datetime, "date", _Date)
+    assert cmd_retro._resolve_window(since, "") == (since, until)
+
+
+@pytest.mark.parametrize("no_bash", ["", "1"])
+def test_both_fronts_carry_the_end_the_person_typed(no_bash, tmp_path):
+    (tmp_path / ".beacon").mkdir()
+    (tmp_path / ".beacon" / "project.json").write_text(
+        json.dumps({"name": "t", "milestones": []}), encoding="utf-8")
+    env = {**os.environ, "BEACON_PROJECT_FILE": str(tmp_path / ".beacon" / "project.json"),
+           "BEACON_NO_BASH": no_bash, "PYTHONPATH": REPO}
+    front = ([sys.executable, "-m", "beacon_cli.main"] if no_bash
+             else ["bash", os.path.join(REPO, "bin", "beacon")])
+
+    def period(*flags):
+        done = subprocess.run([*front, "retro", "--prepare", *flags], cwd=tmp_path, env=env,
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        got = json.loads(done.stdout[done.stdout.index("{"):])["period"]
+        return got["since"], got["until"]
+
     spec = "2026-11-01..2026-11-05"
-    assert cmd_retro._resolve_window(spec, "today") == _dw.parse_since(spec)
+    assert period("--since", spec) == ("2026-11-01", "2026-11-05")
+    assert period("--since", spec, "--until", "2026-11-30") == ("2026-11-01", "2026-11-30")

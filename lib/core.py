@@ -1661,6 +1661,12 @@ def _all_target_task_ids(target: dict) -> list:
     return out
 
 
+def tasks_blocking_attainment(target: dict, entry: dict) -> list:
+    still_open = [t for t in _all_target_task_ids(target)
+                  if _ta.normalize_task_status(t.get("status")) not in ("done", "cancelled")]
+    return _ta.blocks_attainment_backlog(entry, still_open)
+
+
 def unstarted_priority_tasks(target: dict) -> list:
     out = []
 
@@ -1726,7 +1732,7 @@ def target_transition_approval_approve(data: dict, entry_id: str, *,
         gate = dict(gate or {})
         gate["no_evidence_ack"] = True
     backlog = unstarted_priority_tasks(container) if container else []
-    blocking = _ta.blocks_attainment_backlog(entry, backlog)
+    blocking = tasks_blocking_attainment(container, entry) if container else []
     undisposed = _ta.undisposed_backlog(entry, backlog)
     if blocking or undisposed:
         if not allow_undisposed_backlog:
