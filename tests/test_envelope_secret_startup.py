@@ -13,9 +13,7 @@ import envelope as envelope_mod
 
 
 def _run_startup_guard() -> None:
-    asyncio.get_event_loop().run_until_complete(
-        app_module._verify_envelope_secret_configured()
-    )
+    asyncio.run(app_module._verify_envelope_secret_configured())
 
 
 @pytest.fixture

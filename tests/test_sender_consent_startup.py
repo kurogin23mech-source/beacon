@@ -12,9 +12,7 @@ import app as app_module
 
 
 def _run_startup_guard() -> None:
-    asyncio.get_event_loop().run_until_complete(
-        app_module._verify_sender_consent_configured()
-    )
+    asyncio.run(app_module._verify_sender_consent_configured())
 
 
 @pytest.fixture

@@ -30,7 +30,10 @@ def _stub_discover_raising(exc: Exception):
 
 @pytest.fixture(autouse=True)
 def reset_env(monkeypatch):
+    from unittest import mock
     monkeypatch.delenv("BEACON_BUS_NO_LIVE_CHECK", raising=False)
+    with mock.patch.dict(sys.modules):
+        yield
 
 
 def test_non_dm_channel_skips(capsys):

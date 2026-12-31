@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO_ROOT / "server"))
 
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client
+import store_router
 
 _project_store: dict[str, dict] = {}
 _retro_store: dict[tuple[str, str], dict] = {}
@@ -75,33 +75,23 @@ PROJECT_ID = "retros-fixture"
 
 
 @pytest.fixture(autouse=True)
-def _install_mocks():
-    saved = {
-        "get_project": firestore_client.get_project,
-        "save_project": firestore_client.save_project,
-        "list_projects": firestore_client.list_projects,
-        "list_retros": getattr(firestore_client, "list_retros", None),
-        "get_retro": getattr(firestore_client, "get_retro", None),
-        "save_retro": getattr(firestore_client, "save_retro", None),
-    }
-    firestore_client.get_project = _mock_get_project
-    firestore_client.save_project = _mock_save_project
-    firestore_client.list_projects = _mock_list_projects
-    firestore_client.list_retros = _mock_list_retros
-    firestore_client.get_retro = _mock_get_retro
-    firestore_client.save_retro = _mock_save_retro
+def _install_mocks(monkeypatch):
+    for name, fn in {
+        "get_project": _mock_get_project,
+        "save_project": _mock_save_project,
+        "list_projects": _mock_list_projects,
+        "list_retros": _mock_list_retros,
+        "get_retro": _mock_get_retro,
+        "save_retro": _mock_save_retro,
+    }.items():
+        monkeypatch.setattr(store_router, name, fn)
 
     _project_store.clear()
     _retro_store.clear()
     _project_store[PROJECT_ID] = {"name": "Retro fixture", "milestones": []}
-    try:
-        yield
-    finally:
-        _project_store.clear()
-        _retro_store.clear()
-        for name, fn in saved.items():
-            if fn is not None:
-                setattr(firestore_client, name, fn)
+    yield
+    _project_store.clear()
+    _retro_store.clear()
 
 
 def _seed_weeks(weeks: list[str]) -> None:
