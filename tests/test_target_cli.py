@@ -1,14 +1,3 @@
-"""CLI tests for `beacon target` — 目的達成レビュー surface (ms-119 e-3912).
-
-Covers the CLI increment on top of the pure primitive + core wiring:
-  - review-request creates a pending approval (and rejects routine transitions)
-  - approve records the verdict AND executes the transition on the target
-  - reject records the verdict and leaves the target unchanged
-  - list surfaces pending requests
-  - `milestone done --review` opt-in routes a completion through the gate
-    instead of applying it directly (default path unchanged).
-"""
-
 import json
 import os
 import sys
@@ -16,10 +5,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
-import commands  # noqa: E402
-import cmd_milestone  # noqa: E402  (ms-127 e-4849: cmd_milestone_done moved here)
-import cmd_target  # noqa: E402  (ms-127 e-4852: cmd_target_* moved here)
-import transition_approval as _ta  # noqa: E402
+import commands
+import cmd_milestone
+import cmd_target
+import transition_approval as _ta
 
 
 def _write_project(tmp_path, milestones, operations=None):
@@ -41,11 +30,6 @@ def proj(tmp_path, monkeypatch):
                      "entries": []}],
     )
     monkeypatch.chdir(tmp_path)
-    # Keep the CLI hermetic: no reason gate prompts, deterministic actor.
-    # ms-127 e-4849/e-4852: cmd_milestone_done moved to cmd_milestone and the
-    # cmd_target_* handlers moved to cmd_target; each resolves these helpers in
-    # its own namespace (imported from commands_shared), so patch there too or the
-    # deterministic-actor claim silently breaks (the e-4320 rule).
     monkeypatch.setattr(commands, "_actor_str", lambda: "m/a")
     monkeypatch.setattr(commands, "_resolve_session_id", lambda: "sv-t")
     monkeypatch.setattr(cmd_milestone, "_actor_str", lambda: "m/a")
@@ -74,8 +58,6 @@ def _entries(data, tid):
             if e.get("type") == "target-transition-approval"]
 
 
-# --- review-request -------------------------------------------------------
-
 def test_review_request_creates_pending(proj, monkeypatch, capsys):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_TARGET_ID", "ms-5")
@@ -94,18 +76,14 @@ def test_review_request_creates_pending(proj, monkeypatch, capsys):
 
 
 def test_review_request_rejects_routine_transition(proj, monkeypatch):
-    # todo -> in_progress is a *start*, not an attainment claim → refused.
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_TARGET_ID", "ms-5")
     monkeypatch.setenv("BEACON_OLD_STATE", "todo")
     monkeypatch.setenv("BEACON_NEW_STATE", "in_progress")
     with pytest.raises(SystemExit):
         commands.cmd_target_review_request()
-    # Nothing persisted.
     assert _entries(_reload(proj), "ms-5") == []
 
-
-# --- approve → executes ---------------------------------------------------
 
 def test_approve_executes_milestone_completion(proj, monkeypatch):
     _clear_env(monkeypatch)
@@ -114,7 +92,6 @@ def test_approve_executes_milestone_completion(proj, monkeypatch):
     commands.cmd_target_review_request()
     eid = _entries(_reload(proj), "ms-5")[0]["id"]
 
-    # ms-119 / e-4205: approve now needs independent evidence attached first
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_ENTRY_ID", eid)
     monkeypatch.setenv("BEACON_EV_VERDICT", "attained")
@@ -128,7 +105,7 @@ def test_approve_executes_milestone_completion(proj, monkeypatch):
 
     data = _reload(proj)
     ms = next(m for m in data["milestones"] if m["id"] == "ms-5")
-    assert ms["status"] == "done"  # the transition actually executed
+    assert ms["status"] == "done"
     ent = _entries(data, "ms-5")[0]
     assert ent["meta"]["approval_status"] == "approved"
 
@@ -140,7 +117,6 @@ def test_approve_executes_operation_close(proj, monkeypatch):
     commands.cmd_target_review_request()
     eid = _entries(_reload(proj), "op-3")[0]["id"]
 
-    # ms-119 / e-4205: approve now needs independent evidence attached first
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_ENTRY_ID", eid)
     monkeypatch.setenv("BEACON_EV_VERDICT", "attained")
@@ -156,8 +132,6 @@ def test_approve_executes_operation_close(proj, monkeypatch):
     assert op["status"] == "closed"
 
 
-# --- reject → no transition ----------------------------------------------
-
 def test_reject_leaves_target_unchanged(proj, monkeypatch):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_TARGET_ID", "ms-5")
@@ -172,11 +146,9 @@ def test_reject_leaves_target_unchanged(proj, monkeypatch):
 
     data = _reload(proj)
     ms = next(m for m in data["milestones"] if m["id"] == "ms-5")
-    assert ms["status"] == "in_progress"  # NOT transitioned
+    assert ms["status"] == "in_progress"
     assert _entries(data, "ms-5")[0]["meta"]["approval_status"] == "rejected"
 
-
-# --- list -----------------------------------------------------------------
 
 def test_list_json_surfaces_pending(proj, monkeypatch, capsys):
     _clear_env(monkeypatch)
@@ -194,8 +166,6 @@ def test_list_json_surfaces_pending(proj, monkeypatch, capsys):
     assert rows[0]["meta"]["target_id"] == "ms-5"
 
 
-# --- opt-in routing on `milestone done --review` --------------------------
-
 def test_milestone_done_review_routes_to_gate(proj, monkeypatch, capsys):
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_MS_ID", "ms-5")
@@ -205,7 +175,6 @@ def test_milestone_done_review_routes_to_gate(proj, monkeypatch, capsys):
 
     data = _reload(proj)
     ms = next(m for m in data["milestones"] if m["id"] == "ms-5")
-    # Completion was NOT applied — it is pending human approval instead.
     assert ms["status"] == "in_progress"
     entries = _entries(data, "ms-5")
     assert len(entries) == 1
@@ -213,10 +182,7 @@ def test_milestone_done_review_routes_to_gate(proj, monkeypatch, capsys):
     assert entries[0]["meta"]["intent"] == "完了主張"
 
 
-# --- weak-AC gap surfacing (e-3911 §5 AC6) ---------------------------------
-
 def test_assess_criteria_strong_when_spec_present():
-    # A SPEC 原典 is enough written criteria → no gap (intent still required).
     assert _ta.assess_completion_criteria(has_spec=True, intent="done") == []
 
 
@@ -230,7 +196,7 @@ def test_assess_criteria_flags_no_written_criteria_and_no_intent():
 def test_assess_criteria_objective_counts_as_written():
     gaps = _ta.assess_completion_criteria(
         has_spec=False, objective="本番2週 incident ゼロ", intent="ok")
-    assert gaps == []  # objective は書かれた基準としてカウント
+    assert gaps == []
 
 
 def test_format_criteria_gap_empty_when_no_reasons():
@@ -238,21 +204,17 @@ def test_format_criteria_gap_empty_when_no_reasons():
 
 
 def test_review_request_surfaces_gap_for_weak_target(proj, monkeypatch, capsys):
-    # ms-5 in the fixture has no SPEC (get_store empty), no objective/AC.
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_TARGET_ID", "ms-5")
     monkeypatch.setenv("BEACON_NEW_STATE", "done")
-    # no intent → both gaps; request is still created (non-blocking).
     commands.cmd_target_review_request()
     out = capsys.readouterr().out
     assert "完了条件の gap" in out
     assert "hard-block はしません" in out
-    # The pending request WAS created despite the gap.
     assert len(_entries(_reload(proj), "ms-5")) == 1
 
 
 def test_review_request_no_gap_when_objective_set(proj, monkeypatch, capsys):
-    # Give ms-5 an objective → strong enough, no gap warning.
     data = commands.load_project()
     next(m for m in data["milestones"] if m["id"] == "ms-5")["objective"] = "AC 明確"
     commands.save_project(data, op={"op": "test-set-objective"})
@@ -265,7 +227,6 @@ def test_review_request_no_gap_when_objective_set(proj, monkeypatch, capsys):
 
 
 def test_milestone_done_default_applies_directly(proj, monkeypatch):
-    # Non-breaking: without --review, done still applies immediately.
     _clear_env(monkeypatch)
     monkeypatch.setenv("BEACON_MS_ID", "ms-5")
     monkeypatch.setenv("BEACON_REASON", "done now")

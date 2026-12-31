@@ -1,16 +1,3 @@
-"""WebSocket broadcast hydrates milestones from v2 subcollection (ms-43 e-1473).
-
-Locks in the contract that ``_on_snapshot`` re-hydrates milestones from the
-``projects/{id}/milestones`` subcollection before broadcasting, so a meta-only
-update on the parent doc (summary / members / heartbeat ping) does not push a
-``{milestones: []}`` frame and clear the WebUI's milestone list until reload.
-
-Bug pre-fix: ``_on_snapshot`` passed ``doc.to_dict()`` straight to
-``_broadcast``. v2 parent docs no longer carry ``milestones[]``, so any
-non-milestone write triggered an empty-list broadcast — observed as
-"milestones disappear, refresh brings them back" in the WebUI.
-"""
-
 from __future__ import annotations
 
 import os
@@ -23,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import app as app_module  # noqa: E402
+import app as app_module
 
 
 class _StubSnap:
@@ -70,7 +57,6 @@ class _StubDB:
 
 @pytest.fixture
 def patched_db(monkeypatch):
-    """Swap db.get_db() with a stub that yields configurable milestones."""
     state: dict = {"snaps": []}
 
     def _install(snaps: list[dict]) -> None:
@@ -84,7 +70,6 @@ def patched_db(monkeypatch):
 
 
 def test_hydrate_v2_milestones_reads_subcollection(patched_db):
-    """v2 (schema_version=2) data gets milestones re-attached from subcollection."""
     patched_db([
         {"id": "ms-1", "title": "first", "entries": []},
         {"id": "ms-2", "title": "second", "entries": []},
@@ -93,19 +78,16 @@ def test_hydrate_v2_milestones_reads_subcollection(patched_db):
         "name": "proj",
         "schema_version": 2,
         "summary": "updated summary",
-        # milestones intentionally absent — that's the v2 parent-doc shape
     }
     out = app_module._hydrate_v2_milestones("proj-abc", meta_only)
 
     assert [m["id"] for m in out["milestones"]] == ["ms-1", "ms-2"]
-    assert out["summary"] == "updated summary"  # other fields preserved
+    assert out["summary"] == "updated summary"
     assert out["schema_version"] == 2
 
 
 def test_hydrate_v1_passthrough_unchanged(patched_db):
-    """v1 (no schema_version) data passes through without hitting Firestore."""
     patched_db([
-        # Sentinel: if hydration runs anyway, we'd see these in the output.
         {"id": "should-not-appear", "title": "x", "entries": []},
     ])
     v1_data = {
@@ -114,14 +96,11 @@ def test_hydrate_v1_passthrough_unchanged(patched_db):
     }
     out = app_module._hydrate_v2_milestones("proj-legacy", v1_data)
 
-    # Identity preservation: same dict reference is the contract for the v1
-    # fast path (no copy needed when we don't touch anything).
     assert out is v1_data
     assert [m["id"] for m in out["milestones"]] == ["ms-existing"]
 
 
 def test_hydrate_failure_falls_back_to_original_data(monkeypatch):
-    """Firestore read failure must not drop the broadcast — return data unchanged."""
     def _exploding_get_db():
         raise RuntimeError("firestore is down")
 
@@ -133,6 +112,5 @@ def test_hydrate_failure_falls_back_to_original_data(monkeypatch):
     }
     out = app_module._hydrate_v2_milestones("proj-x", v2_data)
 
-    # Stale-but-present beats empty; broadcast continues without milestones key.
     assert out is v2_data
     assert "milestones" not in out

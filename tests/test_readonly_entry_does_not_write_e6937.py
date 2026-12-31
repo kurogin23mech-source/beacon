@@ -1,50 +1,3 @@
-"""読み取りを名乗る入口が保存ファイルを触らないことを測る (ms-166 e-6937)。
-
-経緯
-----
-クラウドモードでは ``.beacon/project.json`` は「クラウドの真値の手元ミラー」で、
-:meth:`store_api.StoreApi.load_project` が毎回これを書き戻していた。結果として
-**読み取りしかしない入口が必ずファイルを触っていた**。実測 (2026-10-15、本番の
-beacon プロジェクトで mtime を前後比較):
-
-====================================  ========
-``beacon status --json``              書く ⚠
-``beacon task list --ms ms-166``      書く ⚠
-``beacon task list`` (``--ms`` なし)   書く ⚠ (+ exit 1)
-``beacon pr sync --dry-run --json``   書く ⚠
-``beacon note list --json``           書かない
-``beacon doc list --scope core``      書かない
-====================================  ========
-
-note / doc の一覧が書かないのは、それらが子コレクションの口を読んでいて project
-文書 (``load_project``) を通らないため。つまり「クラウドでは読み取りがミラーを
-更新する」という一律の挙動であり、特定の 2 コマンドの癖ではなかった (起票時の
-記録はここを取り違えていた)。
-
-実害は 2 つ:
-
-1. ``beacon pr sync --dry-run`` は「下見であって何も変えない」ことを **名前で**
-   約束しているのに、保存ファイルの更新時刻が動く。レビューの原典が misleading と
-   呼ぶ型 (= 名乗りと実態のズレが利用者を誤診させる) そのもの。
-2. 原子的書き込みの途中半分 (``project.json.tmp``) が、全件テスト中に
-   「テストがゴミを残した」と誤報される窓を作る。
-
-対になる事実として、ローカル側の :class:`store_sqlite.SqliteStore` はミラーを
-**保存のときだけ** 書く (読みでは書かない)。クラウド側だけが非対称だった。
-
-この module が固定する契約
---------------------------
-* 手元のミラーが既にクラウドと同じ内容なら、読み取りは **一時ファイルも作らず**
-  ファイルを一切触らない (更新時刻も inode も動かない)。
-* 読み取りの最中に実際に古かったときだけ追従し、そのときは **なぜ触ったのかを
-  stderr で述べる** (``--json`` を機械で読む側の stdout は汚さない)。
-* ミラーを更新する全ての呼び出し口が **立場 (read / save) を明示する**。既定値を
-  置かないので、新しい口が「黙って更新してよい」側の挙動を相続できない。
-
-空振り防止: 「書かない」試験だけだと、ミラー経路が丸ごと死んでも緑になる。
-初回 (= ミラー不在) では必ず書くことを同じ module で測り、両側を固定する。
-"""
-
 import ast
 import copy
 import io
@@ -66,8 +19,6 @@ STORE_API_PATH = os.path.join(LIB, "store_api.py")
 
 
 class FakeClient:
-    """ApiClient の代役。HTTP の境界を真似て毎回深いコピーを返す。"""
-
     def __init__(self, doc):
         self._doc = copy.deepcopy(doc)
         self.get_calls = 0
@@ -80,7 +31,6 @@ class FakeClient:
         self._doc = copy.deepcopy(data)
         return {"status": "ok"}
 
-    # テスト側から「別の端末がクラウドを書き換えた」を起こす口。
     def remote_write(self, doc):
         self._doc = copy.deepcopy(doc)
 
@@ -100,16 +50,7 @@ def _stat(path):
     return (st.st_mtime_ns, st.st_ino, st.st_size)
 
 
-# --------------------------------------------------------------------------
-# 空振り防止 — ミラー経路が生きていることを先に固定する
-# --------------------------------------------------------------------------
-
 def test_the_first_read_still_writes_the_mirror(tmp_path):
-    """ミラー不在からの初回読み取りは書く (e-746 の約束はそのまま)。
-
-    この試験が無いと、以下の「触らない」試験群はミラー経路を丸ごと削っても緑に
-    なる = 偽の安全。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
 
@@ -120,11 +61,6 @@ def test_the_first_read_still_writes_the_mirror(tmp_path):
 
 
 def test_creating_the_mirror_and_refreshing_it_are_said_differently(tmp_path, capsys):
-    """「無かったので作成」と「古かったので追従」を同じ文面に畳まない。
-
-    畳むと、初回作成しか起きていないのに「クラウドより古かった」と読める嘘を
-    利用者に渡す (= この MS が消している名乗りのズレ)。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
 
@@ -140,16 +76,7 @@ def test_creating_the_mirror_and_refreshing_it_are_said_differently(tmp_path, ca
     assert MIRROR_REASON_CREATED not in refreshed
 
 
-# --------------------------------------------------------------------------
-# 本題 — 同じ内容なら触らない
-# --------------------------------------------------------------------------
-
 def test_a_second_read_of_the_same_document_does_not_touch_the_mirror(tmp_path):
-    """更新時刻・inode・サイズのどれも動かない (= 一切触っていない)。
-
-    内容比較ではなく **ファイルを触ったか** で測る。内容で測ると、書き直して同じ
-    内容になった場合と区別できない (それが直前の挙動そのものだった)。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     s.load_project()
@@ -163,17 +90,6 @@ def test_a_second_read_of_the_same_document_does_not_touch_the_mirror(tmp_path):
 
 
 def test_a_second_read_does_not_reach_the_write_path_at_all(tmp_path, monkeypatch):
-    """同じ内容のときは **原子的置き換えの口に触らない**。
-
-    「作って消す」では全件テスト中の誤報の窓が残るので、消えたかではなく書き込みの
-    契機そのものが無いことを測る。
-
-    最初の版は ``builtins.open`` を見張っていた。だが書き込みを共有の primitive に
-    寄せた時点で、そこは ``tempfile.mkstemp`` + ``os.fdopen`` を使うので
-    ``builtins.open`` には現れない —— **その版はこの PR の途中で偽の緑に変わって
-    いた** (独立レビューが同じ型を警告していた)。書き込みを行う 1 つの関数を直接
-    見張る形にして、実装の下回りの選び方に依存しないようにする。
-    """
     import local_writer
 
     cache = tmp_path / ".beacon" / "project.json"
@@ -192,7 +108,6 @@ def test_a_second_read_does_not_reach_the_write_path_at_all(tmp_path, monkeypatc
 
 
 def test_the_write_path_is_reached_when_the_content_differs(tmp_path, monkeypatch):
-    """空振り防止: 上の見張りが「何も見ていない」のではないことを固定する。"""
     import local_writer
 
     cache = tmp_path / ".beacon" / "project.json"
@@ -211,11 +126,6 @@ def test_the_write_path_is_reached_when_the_content_differs(tmp_path, monkeypatc
 
 
 def test_a_read_that_finds_the_mirror_behind_refreshes_it_and_says_why(tmp_path, capsys):
-    """他の端末が書いた後の読み取りでは追従し、**理由を述べる**。
-
-    追従そのものは e-746 の約束 (手元のミラーが古いまま放置されると Tauri の初回
-    描画が古い世界を映す)。黙ってやらないのがこの課題の分。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     s.load_project()
@@ -235,7 +145,6 @@ def test_a_read_that_finds_the_mirror_behind_refreshes_it_and_says_why(tmp_path,
 
 
 def test_the_read_time_disclosure_is_said_once_per_process(tmp_path, capsys):
-    """同じプロセスで何度追従しても開示は 1 回 (= 連続読みで騒がない)。"""
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     s.load_project()
@@ -252,7 +161,6 @@ def test_the_read_time_disclosure_is_said_once_per_process(tmp_path, capsys):
 
 
 def test_a_save_refreshes_the_mirror_without_the_read_time_note(tmp_path, capsys):
-    """保存側は黙って更新してよい (利用者はファイルが変わることを期待している)。"""
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     s.load_project()
@@ -267,7 +175,6 @@ def test_a_save_refreshes_the_mirror_without_the_read_time_note(tmp_path, capsys
 
 
 def test_a_save_that_changes_nothing_also_does_not_touch_the_mirror(tmp_path):
-    """内容比較は立場に関係なく効く (= 同じ内容の保存でもファイルを触らない)。"""
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     s.load_project()
@@ -278,18 +185,7 @@ def test_a_save_that_changes_nothing_also_does_not_touch_the_mirror(tmp_path):
     assert _stat(cache) == before
 
 
-# --------------------------------------------------------------------------
-# 立場を黙って相続できないことを構造で固定する
-# --------------------------------------------------------------------------
-
 def test_every_mirror_call_site_states_its_origin():
-    """``_write_mirror`` の全ての呼び出し口が ``origin=`` を明示する。
-
-    ここを既定値で済ませると、読み側の新しい口が「黙って更新してよい」挙動を
-    相続して、この課題が消した穴が黙って戻る。守る状態への **全ての書き手を
-    列挙する** のが要点なので、呼び出しを構文木から数える (文字列一致にすると
-    docstring の言及に反応する / 改行で跨ぐ呼び出しを見落とす)。
-    """
     tree = ast.parse(io.open(STORE_API_PATH, encoding="utf-8").read())
 
     calls = []
@@ -312,7 +208,6 @@ def test_every_mirror_call_site_states_its_origin():
 
 
 def test_the_origin_argument_has_no_default():
-    """既定値を置かない = 書き忘れが実行時に落ちる (黙って片側に倒れない)。"""
     tree = ast.parse(io.open(STORE_API_PATH, encoding="utf-8").read())
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.FunctionDef) and n.name == "_write_mirror")
@@ -323,7 +218,6 @@ def test_the_origin_argument_has_no_default():
 
 
 def test_an_unknown_origin_is_refused(tmp_path):
-    """知らない立場は拒否する (綴り間違いが片側の挙動に黙って倒れない)。"""
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
     with pytest.raises(ValueError) as exc:
@@ -332,20 +226,10 @@ def test_an_unknown_origin_is_refused(tmp_path):
     assert MIRROR_ORIGIN_SAVE in str(exc.value)
 
 
-# --------------------------------------------------------------------------
-# 入口の実測 — 読み取りしかしない verb がファイルを触らない
-# --------------------------------------------------------------------------
-
 def test_a_read_only_verb_does_not_touch_the_mirror(tmp_path, monkeypatch, capsys):
-    """全ての verb が通る継ぎ目 (``commands_shared.load_project``) で測る。
-
-    verb を 1 つずつ並べて測る形にしなかったのは、母集団が 346 動詞あり、並べた
-    一覧が次の verb で古くなるため。読み取りが書く経路はここ 1 箇所なので、
-    継ぎ目で閉じれば「読み取りを名乗る入口」全体に効く。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     store = _make_store(DOC, cache)
-    store.load_project()           # 初回 = ミラー作成
+    store.load_project()
     before = _stat(cache)
     capsys.readouterr()
 
@@ -360,20 +244,7 @@ def test_a_read_only_verb_does_not_touch_the_mirror(tmp_path, monkeypatch, capsy
     assert capsys.readouterr().err == ""
 
 
-# --------------------------------------------------------------------------
-# 下見 (``--dry-run``) は記録そのものも書かない
-# --------------------------------------------------------------------------
-
 def test_the_dry_run_branch_returns_before_any_save():
-    """``pr sync --dry-run`` の分岐が、保存に到達する前に戻ることを構文木で測る。
-
-    ミラーを触らなくなっても、下見が記録そのものを書いてしまえば約束は破れている。
-    文字列一致ではなく構文木で見るのは、``save_project`` の綴りが docstring や
-    コメントに出てくるため (= 説明文に反応する偽の緑を避ける)。
-
-    空振り防止: 下見の **外** には保存が在ることも同時に測る。保存呼び出しが丸ごと
-    消えても緑になる形にはしない。
-    """
     import ast as _ast
     path = os.path.join(LIB, "cmd_pr.py")
     tree = _ast.parse(io.open(path, encoding="utf-8").read())
@@ -398,17 +269,7 @@ def test_the_dry_run_branch_returns_before_any_save():
         "cmd_pr_sync に保存呼び出しが 1 つも無い — この試験が空振りしている")
 
 
-# --------------------------------------------------------------------------
-# 書くのに何も返さない組み合わせを消したことを固定する
-# --------------------------------------------------------------------------
-
 def test_listing_without_a_target_names_the_candidates(monkeypatch, capsys):
-    """``task list`` を対象指定なしで叩いたとき、黙って空を返さない。
-
-    実測 (2026-10-15): 進行中の target が複数ある状態では候補を名指しして終了
-    コード 1 で止まる。黙って空の一覧を返すと、呼ぶ側が「データが無い」と誤読
-    する (= 起票時の実害 3)。ここはその挙動を**固定する**ための退行試験。
-    """
     import cmd_task
 
     data = {
@@ -431,28 +292,10 @@ def test_listing_without_a_target_names_the_candidates(monkeypatch, capsys):
     assert capsys.readouterr().out == "", "止まるべき呼び出しが一覧を出している"
 
 
-# --------------------------------------------------------------------------
-# 独立 AX レビュー (misleading): 開示文が測っていない原因を断定していた
-# --------------------------------------------------------------------------
-
 def test_the_disclosure_does_not_blame_an_external_writer(tmp_path, capsys):
-    """保存の直後に同じコマンドが読み戻しても「別の誰かが書いた」と言わない。
-
-    ``commands_shared.verify_cloud_write_persisted`` は書き込みが本当に残ったかを
-    確かめるため、``save_project`` の直後に *同じコマンドの中で* ``load_project``
-    する (``milestone add`` / ``doc add`` が採用済み)。そしてサーバは PUT した本文を
-    書き換えて保存する (owner 自動付与等 —— その関数の docstring が明記している)。
-    つまり **自分の保存だけが原因で** ミラーとクラウドが食い違う。
-
-    初版の文面は「クラウドより古かったので追従しました」で、これは測っていない
-    原因 (= 外部の書き手) の断定だった。読み手は別セッションの書き込みを疑って
-    無用な待ちや再実行に入る。言ってよいのは「最新ではなかった」までで、誰が
-    書いたかは知らない。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     s = _make_store(DOC, cache)
 
-    # サーバ側の正規化を再現する: PUT した本文に owner を足して保存する。
     class NormalisingClient(FakeClient):
         def put_project(self, project_id, data):
             stored = copy.deepcopy(data)
@@ -465,7 +308,7 @@ def test_the_disclosure_does_not_blame_an_external_writer(tmp_path, capsys):
     capsys.readouterr()
 
     s.save_project({"name": "p", "summary": "v2", "milestones": []})
-    s.load_project()          # = verify_cloud_write_persisted の読み戻し
+    s.load_project()
 
     err = capsys.readouterr().err
     assert MIRROR_REASON_REFRESHED in err, (
@@ -475,21 +318,10 @@ def test_the_disclosure_does_not_blame_an_external_writer(tmp_path, capsys):
             f"測っていない原因を断定している ({blame}): {err!r}")
 
 
-# --------------------------------------------------------------------------
-# 独立 AX レビュー (low): 置き換えが失敗したとき一時ファイルを残さない
-# --------------------------------------------------------------------------
-
 def test_a_failed_replace_leaves_no_temp_file(tmp_path, capsys):
-    """ミラーのパスが普通のファイルでないとき、`.tmp` を残さず・毎回作らない。
-
-    置き場がディレクトリ等だと ``os.replace`` が失敗する。以前はその経路で
-    作りかけの一時ファイルをそのまま残し、読み取りのたびに作り直していた ——
-    この PR が「一時ファイルの誤報の窓を閉じた」と名乗った実害が、その前提下では
-    戻っていた。
-    """
     cache = tmp_path / ".beacon" / "project.json"
     cache.parent.mkdir(parents=True)
-    cache.mkdir()                      # ← 普通のファイルでない
+    cache.mkdir()
     s = _make_store(DOC, cache)
 
     s.load_project()
@@ -501,43 +333,14 @@ def test_a_failed_replace_leaves_no_temp_file(tmp_path, capsys):
         "ミラーを更新できなかったことが黙って消えている")
 
 
-# --------------------------------------------------------------------------
-# 独立保守性レビュー (high): ミラーを書く口を 1 つに数える
-# --------------------------------------------------------------------------
-
-# project.json を書く口の台帳。ミラーの書き込み (write_mirror_if_changed) と、
-# ローカルモードでは project.json 自身が真値源になる本書き込み (atomic_apply) の
-# 2 つで、どちらも lib/local_writer.py に在る —— **書く作法を知っている場所は
-# 1 モジュール** という形。新しい書き手が別の file に生えたら下の census が赤くなる。
 MIRROR_WRITERS = {("local_writer", "write_mirror_if_changed"),
                   ("local_writer", "atomic_apply"),
                   ("local_writer", "_atomic_replace_bytes")}
 
 
 def test_the_mirror_has_exactly_one_writer():
-    """``.beacon/project.json`` を書き換える口が 1 つであることを数える。
-
-    独立レビューが実測した: この PR はクラウド側の書き込み口だけを硬くしたが、
-    同じ物理ファイルを書く **2 つ目の口** が既に在った
-    (``commands_shared._mirror_auto_execute_channels_to_local`` —— 原子的でもなく、
-    内容比較も開示も通らない)。しかも私の AST 検査は ``lib/store_api.py`` だけを
-    歩いていたので、その 2 つ目が見えなかった。**守る状態への全ての書き手を
-    列挙する** という既出の教訓を、同じ形でまた踏んだ。
-
-    数え方: 本番コード (lib/ と server/) の中で「project.json を指す式」を書き込み用
-    に開く / 原子的に置き換える呼び出しを構文木から拾い、台帳に載っている関数の外に
-    無いことを見る。
-
-    **この検査が見ていないもの** (= 残る限界、名乗りを広げないために明記する):
-    置き場の綴りがここに挙げた名前のどれでもない場合 (例えば文字列リテラルを
-    その場で組み立てる形) は見えない。綴りの列挙は狭すぎて破れる側の失敗なので、
-    「ミラーの置き場を保持しうる名前」を下に列挙し、**その列挙自体が実表面を
-    捉えていること** を件数で固定する。
-    """
     import ast as _ast
 
-    # ミラーの置き場を保持しうる名前。増えたら census が 0 件側に倒れないよう、
-    # 下で「実際に 1 件以上見えている」ことを確かめる。
     PATH_NAMES = {"project_file", "cache_path", "mirror_path", "_mirror_path",
                   "_project_file", "pj_path", "project_json"}
     WRITE_CALLS = {"replace", "_atomic_replace_bytes", "mkstemp", "open"}
@@ -599,12 +402,6 @@ def test_the_mirror_has_exactly_one_writer():
 
 
 def test_the_sqlite_sibling_also_skips_an_unchanged_mirror(tmp_path, monkeypatch):
-    """ローカルの SQLite 側も同じ primitive を通る (= 毎回書かない)。
-
-    独立保守性レビュー medium: 元の実害 (一時ファイルと更新時刻の churn) は
-    「読みで書く」ではなく **「毎回書く」** という性質なので、クラウド側だけ直すと
-    同じ症状を追う人が真似る先を失う。
-    """
     import local_writer
     from store_sqlite import SqliteStore
 
@@ -616,16 +413,16 @@ def test_the_sqlite_sibling_also_skips_an_unchanged_mirror(tmp_path, monkeypatch
 
     store = SqliteStore(str(proj))
     store.populate_if_empty(doc)
-    store.load_project()          # 保存の baseline を取る (= lost-update 検出用)
+    store.load_project()
 
     calls = []
     real = local_writer._atomic_replace_bytes
     monkeypatch.setattr(local_writer, "_atomic_replace_bytes",
                         lambda path, out: calls.append(path) or real(path, out))
 
-    store.save_project(copy.deepcopy(doc))      # 内容は同じ
+    store.save_project(copy.deepcopy(doc))
     assert calls == [], f"同じ内容の保存でミラーを書き直している: {calls}"
 
     doc2 = dict(store.load_project(), summary="v2")
-    store.save_project(doc2)                     # 内容が違う
+    store.save_project(doc2)
     assert calls == [str(proj)], "内容が変わったのにミラーを書いていない"

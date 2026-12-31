@@ -1,10 +1,3 @@
-"""Tests for the deploy-marker writer in lib/commands.py (ms-105 e-4607).
-
-`beacon deploy record` force-moves the `deployed-prod` git tag so the
-deploy-health monitor has a token-free truth source for "what prod should
-serve". These pin the gate predicate and that a failed tag/push is surfaced
-(not silently swallowed) — an AX review 2026-07-30 finding.
-"""
 from __future__ import annotations
 
 import sys
@@ -13,11 +6,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
-import commands  # noqa: E402
-import cmd_deploy  # noqa: E402  (ms-127 e-4815: deploy handlers live here)
+import commands
+import cmd_deploy
 
-
-# --- _is_default_prod_backend (the marker-move gate) -----------------------
 
 def test_gate_true_for_prod_default_and_empty_backend():
     assert cmd_deploy._is_default_prod_backend("prod", "") is True
@@ -33,8 +24,6 @@ def test_gate_false_for_non_prod_environment():
     assert cmd_deploy._is_default_prod_backend("staging", "") is False
     assert cmd_deploy._is_default_prod_backend("", "default") is False
 
-
-# --- _update_deployed_prod_marker (tag + push, best-effort but observable) --
 
 def _ok(*a, **k):
     from types import SimpleNamespace
@@ -53,8 +42,6 @@ def test_marker_empty_rev_is_noop():
 
 
 def test_marker_push_failure_is_surfaced_not_swallowed():
-    # tag succeeds, push raises → result carries the error even in json_mode
-    # (the AX finding: a --json caller must be able to detect a failed push).
     calls = {"n": 0}
 
     def flaky(cmd, **kw):

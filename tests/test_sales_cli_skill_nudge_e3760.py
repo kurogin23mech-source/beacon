@@ -1,12 +1,3 @@
-"""CLI-layer tests for e-3760 — 営業エンティティの直叩き → skill soft 誘導 (nudge).
-
-The user-facing sales verbs (``opportunity add`` / ``account add`` /
-``doc add --account``) print a soft nudge toward the matching ``/beacon-sales-*``
-skill when called directly, **but still execute** (hard block はしない, master=
-人間). A skill's own call sets ``BEACON_SALES_SKILL_CALL=1`` to suppress the nudge.
-Dev / non-account doc adds are unaffected. The nudge goes to stderr so ``--json``
-stdout stays clean.
-"""
 from __future__ import annotations
 
 import json
@@ -18,8 +9,8 @@ import pytest
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import commands  # noqa: E402
-import sales_entities as se  # noqa: E402
+import commands
+import sales_entities as se
 
 NUDGE = "💡"
 
@@ -54,7 +45,6 @@ def test_account_add_direct_nudges_but_executes(sales_cwd, monkeypatch, capsys):
     commands.cmd_account_add()
     err = capsys.readouterr().err
     assert NUDGE in err and "/beacon-sales-card" in err
-    # still executed → the account was persisted
     assert any(a["name"] == "Acme" for a in _read_accounts(sales_cwd))
 
 
@@ -98,7 +88,6 @@ def test_doc_add_with_account_nudges_to_dossier(sales_cwd, monkeypatch, capsys):
 
 
 def test_doc_add_without_account_does_not_nudge(sales_cwd, monkeypatch, capsys):
-    # dev / 一般 doc add (no --account) must stay silent — the nudge is sales-only.
     _clear(monkeypatch)
     monkeypatch.setenv("BEACON_TITLE", "設計メモ")
     monkeypatch.setenv("BEACON_SCOPE", "core")

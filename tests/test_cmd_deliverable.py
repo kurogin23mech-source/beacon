@@ -1,15 +1,3 @@
-"""CLI-surface tests for `beacon deliverable list` (ms-155 e-5666, PR #679 AX).
-
-The AX review of the resolver PR flagged that a resolve FAILURE must be visible at
-the process boundary — not buried in a stdout line. These tests pin that contract:
-
-  * ``--json`` carries a top-level ``{mode, items}`` discriminator (pointer vs
-    resolved) so a consumer never mistakes pointers for produced value.
-  * ``--resolve --json`` adds ``all_resolved`` + ``unresolved`` so partial failure
-    is detectable without iterating every entry.
-  * ``--resolve`` exits non-zero when a pointer cannot be resolved (2 = partial,
-    1 = total), 0 when everything resolves.
-"""
 from __future__ import annotations
 
 import sys
@@ -22,7 +10,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
-import cmd_deliverable as cd  # noqa: E402
+import cmd_deliverable as cd
 
 
 def _run(monkeypatch, capsys, *, resolve, rows, json_mode=True):
@@ -53,7 +41,7 @@ def test_pointer_json_has_mode_discriminator(monkeypatch, capsys):
     assert code == 0
     assert payload["mode"] == "pointer"
     assert payload["items"] == rows
-    assert "all_resolved" not in payload   # only meaningful for resolved mode
+    assert "all_resolved" not in payload
 
 
 def test_resolved_json_signals_full_success(monkeypatch, capsys):
@@ -76,7 +64,7 @@ def test_resolve_partial_failure_exits_2_and_flags_unresolved(monkeypatch, capsy
     ]
     code, out = _run(monkeypatch, capsys, resolve=True, rows=rows)
     payload = _json.loads(out.out)
-    assert code == 2                       # partial
+    assert code == 2
     assert payload["all_resolved"] is False
     assert payload["unresolved"] == ["gone"]
 
@@ -85,7 +73,7 @@ def test_resolve_total_failure_exits_1(monkeypatch, capsys):
     rows = [{"target_class": "milestone", "projector": "doc", "ref": "gone",
              "resolved": {"found": False, "error": "document 'gone' not found"}}]
     code, _out = _run(monkeypatch, capsys, resolve=True, rows=rows)
-    assert code == 1                       # total
+    assert code == 1
 
 
 def test_resolve_warnings_go_to_stderr_not_stdout(monkeypatch, capsys):
@@ -100,17 +88,9 @@ def test_resolve_warnings_go_to_stderr_not_stdout(monkeypatch, capsys):
                                return_value=rows):
             cd.cmd_deliverable_list()
     out = capsys.readouterr()
-    assert "未解決" in out.err            # warning on stderr
-    assert "未解決" not in out.out        # not on stdout
+    assert "未解決" in out.err
+    assert "未解決" not in out.out
 
-
-# ---------------------------------------------------------------------------
-# Curation surface — add / retire / supersede / map (ms-161 e-5902/e-5903/e-5851).
-#
-# These drive the CLI cmd functions over an in-memory ``data`` dict: ``load_project``
-# returns it, ``save_project`` records that it was called (so we assert the mutation
-# persisted through the same seam every write verb uses). No cloud / disk touched.
-# ---------------------------------------------------------------------------
 
 _VERB_FN = {
     "add": lambda: cd.cmd_deliverable_add(),
@@ -121,9 +101,6 @@ _VERB_FN = {
 
 
 def _drive(monkeypatch, verb, argv, data):
-    """Run deliverable ``verb`` with ``argv`` (the flags after the verb) against a
-    shared ``data`` dict. ``load_project`` returns it; ``save_project`` asserts it
-    persisted the SAME dict. Returns (exit_code, saved_flag)."""
     monkeypatch.setattr(sys, "argv", ["commands.py", f"deliverable_{verb}", *argv])
     saved = {"called": False}
 
@@ -132,9 +109,6 @@ def _drive(monkeypatch, verb, argv, data):
         saved["called"] = True
 
     code = 0
-    # Stub the write-through (doc regeneration) — these tests pin the CHANGELOG
-    # mutation; the doc sync is covered separately (test_deliverable_doc_sync) and
-    # would otherwise reach the real store.
     with mock.patch.object(cd, "load_project", return_value=data), \
          mock.patch.object(cd, "save_project", side_effect=_save), \
          mock.patch.object(cd, "_regenerate_map"):
@@ -162,16 +136,12 @@ def test_add_appends_surface_grained_entry_with_wedges(monkeypatch, capsys):
     assert entry["id"] == "dlv-1"
     assert entry["source"] == {"target_id": "root", "kind": "root"}
     assert entry["category"] == "状態を一望する"
-    # --area became an area: tag, ordered before the wedges
     assert entry["tags"][0] == "area:見失わない"
     assert "cli:beacon status" in entry["tags"]
-    # persisted into the root changelog
     assert data[cd._dc.CHANGELOG_KEY][0]["id"] == "dlv-1"
 
 
 def test_add_allows_multiple_entries_for_one_target(monkeypatch, capsys):
-    """e-5902 の核: 1 target が複数 surface を記帳できる（lib append に
-    (target,category) dedup が無いので CLI 経路で 2 本目が通る）。"""
     data = {"name": "P", "profession": "dev"}
     _add(monkeypatch, capsys, data,
          "--title", "a", "--summary", "sa", "--category", "cat",
@@ -186,7 +156,6 @@ def test_add_allows_multiple_entries_for_one_target(monkeypatch, capsys):
 
 def test_add_bad_input_exits_1(monkeypatch, capsys):
     data = {"name": "P"}
-    # empty title is rejected by normalize_deliverable_entry → exit 1, no save
     code, saved = _drive(
         monkeypatch, "add",
         ["--title", "", "--summary", "s", "--category", "c"], data)
@@ -202,7 +171,6 @@ def test_retire_flips_status_and_drops_from_map(monkeypatch, capsys):
     code, saved = _drive(monkeypatch, "retire", ["dlv-1", "--reason", "廃止"], data)
     assert code == 0 and saved
     assert data[cd._dc.CHANGELOG_KEY][0]["status"] == "retired"
-    # gone from the derived current-state map
     assert cd._dm.summarize_map(data)["total"] == 0
 
 
@@ -225,7 +193,6 @@ def test_supersede_replaces_predecessor(monkeypatch, capsys):
     log = data[cd._dc.CHANGELOG_KEY]
     assert log[0]["status"] == "superseded"
     assert log[1]["supersedes"] == "dlv-1"
-    # only the successor remains current
     active = cd._dm.summarize_map(data)
     assert active["total"] == 1
     assert active["categories"][0]["entries"][0]["title"] == "new"
@@ -242,4 +209,4 @@ def test_map_renders_derived_current_state(monkeypatch, capsys):
     assert code == 0
     out = capsys.readouterr().out
     assert "アプリケーション全貌マップ" in out
-    assert "`cli:beacon status`" in out       # wedge survives to the rendered map
+    assert "`cli:beacon status`" in out

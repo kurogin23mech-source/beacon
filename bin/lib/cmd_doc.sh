@@ -1,16 +1,5 @@
-# shellcheck shell=bash
-# beacon CLI — doc family (cmd_doc)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_flag
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_doc() {
     ensure_project
@@ -43,7 +32,7 @@ cmd_doc() {
                     --content)    doc_content="${2:-}"; shift 2 ;;
                     --bus-origin) doc_bus_origin="1"; shift ;;
                     --force)      doc_force="1"; shift ;;
-                    --stdin)      shift ;;  # stdin is handled by Python side
+                    --stdin)      shift ;;
                     -?*)           _guard_flag "$1" ;;
                     *)            doc_title="$1"; shift ;;
                 esac
@@ -86,9 +75,6 @@ cmd_doc() {
                     --account|--acc)      account_filter="${2:-}"; shift 2 ;;
                     --opportunity|--opp)  opportunity_filter="${2:-}"; shift 2 ;;
                     --target)           target_filter="${2:-}"; shift 2 ;;
-                    # e-3895: `--all` is the universal "show hidden too" flag
-                    # (parallels milestone --all / incident --all); the
-                    # self-describing --include-trashed stays as an alias.
                     --all|--include-trashed)  include_trashed="1"; shift ;;
                     -?*) _guard_flag "$1" ;;
                     *) shift ;;
@@ -115,16 +101,8 @@ cmd_doc() {
             local doc_target=""
             local json_flag=""
             local doc_bus_origin=""
-            # e-1859: distinguish "flag absent" from "flag passed empty".
-            # Without this, --ms ms-1 on an op-scoped doc could not know
-            # whether the user explicitly wants to switch scope (= drop op)
-            # or accidentally keep both. The Python side treats the *_SET
-            # marker as "user explicitly set this; honor their value, even
-            # if empty (= clear the field)".
             local doc_ms_set=""
             local doc_op_set=""
-            # ms-131 e-4497: same absent-vs-empty marker for --target so
-            # `--target ""` detaches (clears the linkage).
             local doc_target_set=""
 
             while [[ $# -gt 0 ]]; do
@@ -241,8 +219,6 @@ cmd_doc() {
                 python3 "$COMMANDS_PY" doc_image_upload
             ;;
         table)
-            # ms-131 e-4496 — table-doc (行×列の構造化ドキュメント) 操作。
-            # 行の書き込みは型検査と履歴追記を必ず通す唯一の経路。
             shift
             local table_sub="${1:-}"
             shift 2>/dev/null || true
@@ -269,7 +245,6 @@ cmd_doc() {
             done
             case "$table_sub" in
                 create)
-                    # create: title は位置引数 or --title。
                     [[ -z "$t_title" && ${#t_pos[@]} -gt 0 ]] && t_title="${t_pos[0]}"
                     if [ -z "$t_title" ] || [ -z "$t_columns" ]; then
                         echo "Usage: beacon doc table create \"title\" --columns '<json>' [--scope ...] [--ms|--op|--target id] [--id slug] [--json]"
@@ -292,12 +267,9 @@ cmd_doc() {
                         BEACON_JSON="$t_json" python3 "$COMMANDS_PY" doc_table_add_row
                     ;;
                 set-cell)
-                    # positional: <doc-id> <row-id> <col-key> [value]
                     t_doc_id="${t_doc_id:-${t_pos[0]:-}}"
                     t_row_id="${t_pos[1]:-}"
                     t_col_key="${t_pos[2]:-}"
-                    # A 4th positional counts as an explicitly-provided value, so
-                    # a forgotten value is rejected downstream (not written empty).
                     if [[ -z "$t_value_set" && ${#t_pos[@]} -gt 3 ]]; then
                         t_value="${t_pos[3]}"; t_value_set="1"
                     fi
@@ -337,8 +309,6 @@ cmd_doc() {
                     echo "  set-cell <doc-id> <row-id> <col-key> <val>  セルを更新 (過去値は履歴に残る)"
                     echo "  rm-row   <doc-id> <row-id>                  行を削除 (soft-delete)"
                     echo "  show     <doc-id>                           表を描画 (--json で構造)"
-                    # AX review of PR #544: an unknown subcommand (typo) must be a
-                    # non-zero exit so a caller checking $? doesn't read success.
                     exit 1
                     ;;
             esac

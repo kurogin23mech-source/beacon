@@ -42,7 +42,7 @@ mode の語彙は **kernel が単一定義を持つ** (`lib/review_spine.py` の
 機械で照合する)。
 
 - **`diff`** (PR レビュー / 1 変更の完了主張): 対象は変更差分。問いは「**この変更は
-  既存コードの変えやすさを新規に劣化させるか / 既存の保守性欠陥に触れているか**」。
+  既存コードの変えやすさを新規に劣化させるか / 既存の保守性欠陥を悪化させるか**」。
   軽量。現状の主用途。
 - **`whole-target`** (target の完了節目): 対象は target の記録済みコミット台帳 +
   現在のソース。問いは「**target が残した構造が保守しやすいか**」。finding の単位は
@@ -98,7 +98,9 @@ judge が repo を歩かずに確認するための材料。
    一貫性 / 速いフィードバック) を、それぞれ独立したレンズとして diff に当てる。
 2. 各レンズで「この変更は次の AI の安全な変更を妨げるか」を、**局所推論の視点**で
    判定する (= 変更対象の局所だけを見て、全体を知らずに安全に変えられるか)。
-3. drift (変えにくさの新規持ち込み / 既存欠陥への接触) ごとに finding を 1 件起こす。
+3. 見つけた候補を **原典 §4 の指摘の条件** に当て、すべて満たすものだけを finding に
+   する。壊れ方は、できるだけ実際に変えて確かめる。作業中のフォルダは
+   変えず、複製したもので試す。
 4. **機械ガードで既に閉じている性質は二重に挙げない** (原典 §4)。対象リポが
    cli-drift / parity 等のガードで単一真実源・一貫性を構造強制しているなら、それは
    `faithful_observations` に回し、ガードが無い残余だけを finding にする。
@@ -116,10 +118,13 @@ judge が repo を歩かずに確認するための材料。
       "principle": "§原則 4 疎結合 (原典のどの原則か)",
       "location": "file:func / 行 (どこの話か)",
       "observed": "コードが実際にどう組まれているか (観測事実)",
-      "why_hard_to_change": "次の AI が局所だけ読んで安全に変えられない理由",
+      "likely_change": "起こりそうな変更 (何を、なぜ変えるときか)",
+      "missed_location": "そのとき見落とす場所 (file:func / 行)",
+      "breakage": "その結果、どの入力や状態で何が壊れるか",
+      "why_undetected": "テストや検査が赤くならないことを、どう確かめたか。確かめられなければ「未確認」と理由",
       "structural_fix": "変えやすくする構造的な直し方 (助言)",
-      "origin": "introduced | touched",
-      "severity": "high | medium | low",
+      "origin": "introduced | worsened | existing",
+      "severity": "high | medium",
       "confidence": "high | medium | low"
     }
   ],
@@ -135,19 +140,15 @@ judge が repo を歩かずに確認するための材料。
 ### 出力スキーマ規約
 
 - `principle`: 原典の **どの原則** に照らした finding かを必ず示す。
-- `observed` / `why_hard_to_change` を **必ず対で書く**。「コードはこう組まれている /
-  だから次の AI がこう変えにくい」の対比が drift の証拠。片方だけの断定は禁止。
+- `likely_change` / `missed_location` / `breakage` / `why_undetected` は **すべて必須**。
+  1 つでも書けないものは finding にしない (原典 §4)。
 - `structural_fix`: 「お願い」ではなく **構造の直し方** を書く (関数を切り出す / 単一
   真実源に寄せる / 継ぎ目を作る等)。
-- `origin` (初回 dogfood の skill_gap より): この変更が保守性欠陥を **`introduced`
-  (新規に持ち込んだ)** のか、既存の負債に **`touched` (触れた・実質拡大した)** のかを
-  区別する。diff mode では「巨大な既存 god module に倣って足した」ような finding は
-  `touched` であり、author の diff 起因の劣化 (`introduced`) と severity だけでは
-  混ざる。この軸があると author に公平で、修正の優先順位も付けやすい (`introduced`
-  を優先、`touched` は別途の負債返済 task へ)。
-- `severity`: 原典 §4 に従う (high=安全な変更が実質不可能 / medium=妨げるが注意すれば
-  可 / low=読みにくいが変更は安全)。
-- `confidence` (任意): 確信が持てないが変えにくさの疑いが濃いものは `low` で残す。
+- `origin`: `introduced` (この変更が持ち込んだ) / `worsened` (前からある問題を、この
+  変更が悪化させた) / `existing` (前からある)。変更差分のレビューでは `existing` を
+  指摘しない (原典 §4 の条件 3)。
+- `severity`: 原典 §4 に従う。値は `high` / `medium` だけ。
+- `confidence` (任意): 必須の欄は書けるが、確信が持てないものは `low` を付ける。
 - `faithful_observations`: 良い構造 + ガードで閉じている性質。無ければ空配列。
 - `skill_gaps` は **必須**。空なら空配列。
 - **助言・非 blocking**: findings は「ここが変えにくい、直すか?」の提示まで。verdict を
@@ -156,6 +157,8 @@ judge が repo を歩かずに確認するための材料。
 
 ## やらないこと
 
+- **原典 §4 の条件を満たさないものを、どの欄にも書かない。** コメントと docstring の
+  内容も指摘しない。
 - 正しさ (バグ) のレビューはしない (PR レビューの領分)。動くかは問わない。
 - SPEC 忠実度のレビューはしない (思想レビューの領分)。
 - interface の使いやすさ (AX) のレビューはしない (`ax-review` の領分、オペレータが違う)。

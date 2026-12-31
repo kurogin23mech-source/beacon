@@ -1,13 +1,3 @@
-"""ms-146 — the pieces that turn a pile of notes into a signal:
-
-  * e-5347: a cancelled work item leaves the remaining-count denominator.
-  * e-5338: a declared field may constrain its value to a fixed set, enforced on
-    EVERY write path.
-  * e-5337: declaration-driven time-budget tracking, so the engine can say
-    "this has spent more than it said it would" without knowing what an
-    executive is.
-"""
-
 import json
 import os
 import sys
@@ -16,11 +6,11 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_target  # noqa: E402
-import target_descriptor as td  # noqa: E402
-import target_engine as te  # noqa: E402
-import work_model as wm  # noqa: E402
+import commands
+import cmd_target
+import target_descriptor as td
+import target_engine as te
+import work_model as wm
 
 
 UNDERTAKING = {
@@ -56,13 +46,7 @@ def _target():
     return data, rec
 
 
-# ---------------------------------------------------------------------------
-# e-5347 — a cancelled item is no longer OWED.
-# ---------------------------------------------------------------------------
-
 def test_cancelled_items_leave_the_remaining_count():
-    """Deciding NOT to do something is the point of this class; a total that does
-    not shrink tells the owner their decision changed nothing."""
     data, rec = _target()
     for desc_text in ("構成を起こす", "スライドを作る", "配布資料を作る"):
         te.add_work_item(data, UNDERTAKING, rec["id"], desc_text)
@@ -76,7 +60,6 @@ def test_cancelled_items_leave_the_remaining_count():
 
 
 def test_cancelling_never_inflates_the_done_count():
-    """``work_items_done`` keeps meaning "actually finished"."""
     data, rec = _target()
     te.add_work_item(data, UNDERTAKING, rec["id"], "やる")
     te.add_work_item(data, UNDERTAKING, rec["id"], "やらない")
@@ -88,7 +71,6 @@ def test_cancelling_never_inflates_the_done_count():
 
 
 def test_a_cancelled_item_is_still_readable():
-    """Out of the denominator, NOT out of the record — nothing is deleted."""
     data, rec = _target()
     te.add_work_item(data, UNDERTAKING, rec["id"], "やらない")
     te.cancel_work_item(data, UNDERTAKING, rec["id"], f"{rec['id']}-w1",
@@ -99,10 +81,6 @@ def test_a_cancelled_item_is_still_readable():
     assert stored[0]["meta"]["cancel_reason"] == "スコープ訂正"
 
 
-# ---------------------------------------------------------------------------
-# e-5338 — declared choices, enforced on every write path.
-# ---------------------------------------------------------------------------
-
 def test_evidence_accepts_a_declared_choice():
     data, rec = _target()
     ev = te.add_evidence(data, UNDERTAKING, rec["id"], summary="通し1本",
@@ -111,7 +89,6 @@ def test_evidence_accepts_a_declared_choice():
 
 
 def test_evidence_refuses_a_value_outside_the_choices():
-    """A near-miss spelling would break "効いてない twice in a row" detection."""
     data, rec = _target()
     with pytest.raises(te.TargetEngineError) as e:
         te.add_evidence(data, UNDERTAKING, rec["id"],
@@ -124,8 +101,6 @@ def test_choices_are_enforced_at_create_and_at_phase_advance():
     desc = json.loads(json.dumps(UNDERTAKING))
     desc["fields"].append({"key": "mode", "label": "様式", "type": "string",
                            "choices": ["A", "B"]})
-    # A leading phase so the target does NOT start already inside the phase whose
-    # field we want to test the advance into.
     desc["phases"].insert(0, {"key": "not_started", "label": "やってない"})
     desc["phases"][1]["fields"].append(
         {"key": "risk", "label": "リスク", "type": "string",
@@ -155,10 +130,6 @@ def test_choices_declaration_is_validated():
     dup["evidence_fields"][0]["choices"] = ["a", "a"]
     assert td.validate_descriptor(dup)
 
-
-# ---------------------------------------------------------------------------
-# e-5337 — time budget vs recorded spend.
-# ---------------------------------------------------------------------------
 
 def test_budget_status_totals_spend_from_evidence():
     data, rec = _target()
@@ -190,7 +161,6 @@ def test_overrunning_the_target_budget_is_detected():
 
 
 def test_spend_with_no_linked_item_still_counts_toward_the_target():
-    """Time spent without naming an item is still time spent."""
     data, rec = _target()
     te.advance_target(data, UNDERTAKING, rec["id"], to_phase="started",
                       fields={"time_budget_h": "1"})
@@ -224,16 +194,11 @@ def test_a_class_declaring_no_budget_tracking_is_untouched():
 
 
 def test_unparseable_numbers_do_not_break_the_read():
-    """One malformed note must not make the whole overrun read fail."""
     data, rec = _target()
     te.add_evidence(data, UNDERTAKING, rec["id"],
                     fields={"moved": "効いた", "spent_h": "だいたい2時間"})
     assert te.budget_status(UNDERTAKING, rec)["spent_total"] == 0.0
 
-
-# ---------------------------------------------------------------------------
-# CLI grammar for both.
-# ---------------------------------------------------------------------------
 
 _ENV = ("BEACON_TC_KIND", "BEACON_TC_FIELDS", "BEACON_TC_REQUIRED_FIELDS",
         "BEACON_TC_WI_FIELDS", "BEACON_TC_REQUIRED_WI_FIELDS",
@@ -277,7 +242,6 @@ def test_cli_parses_a_pipe_separated_choice_list(proj, monkeypatch):
 
 
 def test_cli_refuses_a_single_choice(proj, monkeypatch):
-    """One choice is not a choice — almost certainly a typo for a list."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_EV_FIELDS", "moved:効いたか:string:効いた\n")
     with pytest.raises(SystemExit):
@@ -286,7 +250,6 @@ def test_cli_refuses_a_single_choice(proj, monkeypatch):
 
 def test_cli_budget_tracking_requires_declared_fields(proj, monkeypatch,
                                                       capsys):
-    """Pointing the tracker at an undeclared field would report 0 spent forever."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_BUDGET_TRACKING",
                        "time_budget_h:budget_h:nope_h")
@@ -304,10 +267,6 @@ def test_cli_budget_tracking_lands_when_the_fields_exist(proj, monkeypatch):
     cmd_target.cmd_target_class_update()
     assert _desc(proj)["budget_tracking"]["evidence_spend_field"] == "spent_h"
 
-
-# ---------------------------------------------------------------------------
-# e-5338 — "this stopped working": a STREAK of ineffective evidence.
-# ---------------------------------------------------------------------------
 
 STALLING = json.loads(json.dumps(UNDERTAKING))
 STALLING["stall_signal"] = {"evidence_field": "moved", "value": "効いてない",
@@ -338,8 +297,6 @@ def test_two_ineffective_in_a_row_stalls():
 
 
 def test_something_that_works_resets_the_streak():
-    """Diminishing returns is a shape over time; a target that struggled early
-    and then found its footing must NOT be told to stop."""
     data, rec = _stalling_target()
     _ev(data, rec, "効いてない")
     _ev(data, rec, "効いてない")
@@ -350,12 +307,10 @@ def test_something_that_works_resets_the_streak():
 
 
 def test_evidence_silent_about_effect_does_not_reset_the_streak():
-    """A note that says nothing about effect is silence, not a recovery."""
     data, rec = _stalling_target()
     _ev(data, rec, "効いてない")
     te.add_evidence(data, STALLING, rec["id"], summary="移動しただけ",
                     fields={"moved": "効いてない"})
-    # an evidence record carrying no value for the field at all
     te.list_evidence(rec).append({"id": "x", "summary": "メモ"})
     assert te.stall_status(STALLING, rec)["stalled"] is True
 
@@ -374,7 +329,6 @@ def test_stop_signals_reports_both_kinds_and_never_acts():
     kinds = {s["kind"] for s in te.stop_signals(STALLING, rec)}
     assert "budget_target" in kinds
     assert "stall" in kinds
-    # reporting only — the target is not moved or closed (設計方針2)
     assert te.current_phase(rec) == "started"
     assert not work_model_is_done(rec)
 
@@ -403,7 +357,6 @@ def test_cli_stall_signal_requires_a_declared_evidence_field(proj, monkeypatch,
 
 def test_cli_stall_signal_value_must_be_a_declared_choice(proj, monkeypatch,
                                                           capsys):
-    """A marker the field can never hold would look guarded while being blind."""
     monkeypatch.setenv("BEACON_TC_KIND", "undertaking")
     monkeypatch.setenv("BEACON_TC_EV_FIELDS",
                        "moved:効いたか:string:効いた|効いてない\n")

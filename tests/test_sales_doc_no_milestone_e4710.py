@@ -1,17 +1,3 @@
-"""Regression test for the sales-doc-in-a-milestone-less-project bugs
-(ms-134 e-4710 / e-4711 / e-4712), fixed structurally by e-4720.
-
-Before the fix, ``doc add`` / ``doc update`` recorded their side-effect entry
-via the dev concrete ``core.save_entry(ms_id=…)``, which auto-picks the active
-milestone and RAISES "No active milestone" in a project that has none — every
-sales project. So the document write succeeded but the command exited non-zero
-(e-4710) and the raised error shadowed ``--account`` linkage (e-4711).
-
-This test drives the REAL CLI (``bin/beacon``) against a temp sales project with
-zero milestones and asserts every doc verb exits 0 — the end-to-end proof that
-the occupation abstraction (``record_target_entry``) no-ops instead of erroring.
-"""
-
 import json
 import os
 import subprocess
@@ -48,18 +34,15 @@ def _run(cwd, *args):
 
 
 def test_doc_add_no_target_succeeds_in_sales(sales_project):
-    """e-4710: a doc with no Target in a milestone-less project exits 0."""
     r = _run(sales_project, "doc", "add", "顧客メモ", "--scope", "memo",
              "--content", "初回接触の所感")
     assert r.returncode == 0, r.stderr
 
 
 def test_doc_add_linked_to_account_succeeds_and_resolves(sales_project):
-    """e-4711: --account links the doc and the write completes (exit 0)."""
     r = _run(sales_project, "doc", "add", "Acme dossier", "--scope", "memo",
              "--account", "acc-1", "--content", "組織図メモ")
     assert r.returncode == 0, r.stderr
-    # the linkage resolves via `doc list --account`.
     lst = _run(sales_project, "doc", "list", "--account", "acc-1", "--json")
     assert lst.returncode == 0, lst.stderr
     docs = json.loads(lst.stdout)
@@ -67,7 +50,6 @@ def test_doc_add_linked_to_account_succeeds_and_resolves(sales_project):
 
 
 def test_doc_update_succeeds_in_sales(sales_project):
-    """e-4710 (update case): updating a doc in a sales project exits 0."""
     _run(sales_project, "doc", "add", "Acme dossier", "--scope", "memo",
          "--account", "acc-1", "--content", "v1")
     r = _run(sales_project, "doc", "update", "acme-dossier", "--content", "v2")
@@ -75,7 +57,6 @@ def test_doc_update_succeeds_in_sales(sales_project):
 
 
 def test_doc_delete_succeeds_in_sales(sales_project):
-    """e-4712: a doc can be removed in a sales project (exit 0)."""
     _run(sales_project, "doc", "add", "捨てるメモ", "--scope", "memo",
          "--content", "x")
     r = _run(sales_project, "doc", "delete", "捨てるメモ", "--reason", "cleanup")

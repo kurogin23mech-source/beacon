@@ -1,13 +1,3 @@
-"""Target-linkage tests for table-docs (ms-131 e-4497).
-
-A table-doc links to any Target via the *same* frontmatter mechanism regular
-docs use (SPEC 方針6 — 汎用). Covers: create linked to milestone / opportunity /
-acquisition; the linked doc surfaces under `doc list --target/--ms`; the sales
-Target must exist; and attach → detach → relink via the shared
-`doc update --target` (the detach = `--target ""`, added uniformly so it works for
-every doc, tables included).
-"""
-
 from __future__ import annotations
 
 import json
@@ -27,9 +17,6 @@ def _run(args, **kw):
 
 
 def _seed_sales_entity(project_dir: Path, collection: str, entity: dict):
-    # ms-148 e-5414: SQLite is the source of truth; project.json is only a
-    # read-only mirror, so editing it directly no longer reaches the CLI. Seed
-    # the entity THROUGH the store (the CLI subprocess reads the same db).
     import sys
     sys.path.insert(0, str(REPO / "lib"))
     from store_sqlite import SqliteStore
@@ -43,15 +30,6 @@ def _seed_sales_entity(project_dir: Path, collection: str, entity: dict):
 
 
 def _must(args, **kw):
-    """Run a setup command and, on failure, put the child's own words in the report.
-
-    ``check=True`` with ``capture_output=True`` raises CalledProcessError whose
-    message carries only the exit status — the subprocess's stderr is attached to
-    the exception but pytest never prints it. A setup command that fails
-    intermittently then leaves no diagnosable trace at all (observed on CI: this
-    fixture's ``beacon init`` failing on 1 of 6 parallel workers, exit 1, reason
-    unknowable from the log). Assert instead, with stdout/stderr inlined.
-    """
     proc = subprocess.run([str(BEACON_BIN)] + args, text=True,
                           capture_output=True, **kw)
     assert proc.returncode == 0, (
@@ -114,22 +92,18 @@ def test_detach_and_relink(proj):
           "--scope", "memo", "--target", "acq-1"])
     assert _linked_ids("--target", "acq-1") == ["獲得"]
 
-    # Detach via the shared mechanism (--target "") — clean exit, unlinked.
     d = _run(["doc", "update", "獲得", "--target", ""])
     assert d.returncode == 0, d.stderr
     assert _linked_ids("--target", "acq-1") == []
 
-    # Relink, and the table payload survives the round-trip.
     _run(["doc", "update", "獲得", "--target", "acq-1"])
     assert _linked_ids("--target", "acq-1") == ["獲得"]
     show = _run(["doc", "table", "show", "獲得"])
     assert show.returncode == 0
-    assert "| name |" in show.stdout  # table columns survived detach→relink
+    assert "| name |" in show.stdout
 
 
 def test_detach_on_plain_markdown_doc(proj):
-    """The detach extension is uniform: it works for regular markdown docs too
-    (not just tables), proving it follows the shared linkage mechanism."""
     _seed_sales_entity(proj, "acquisitions", {"id": "acq-2", "status": "active"})
     subprocess.run([str(BEACON_BIN), "doc", "add", "メモ", "--scope", "memo",
                     "--target", "acq-2", "--content", "body"],

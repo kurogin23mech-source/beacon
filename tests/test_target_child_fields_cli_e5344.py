@@ -1,13 +1,3 @@
-"""ms-146 e-5344 — CLI layer: `--field key=value` on `beacon target work-item add`
-and `beacon target evidence add` reaches the engine, and the value it wrote is
-echoed back.
-
-Separate from the engine tests because the CLI is where the two failure modes a
-user actually hits live: a flag that parses but never reaches the engine (a
-silent drop), and a write that lands but prints nothing (indistinguishable from
-a no-op — the AX病理 ms-120 exists to remove).
-"""
-
 import json
 import os
 import sys
@@ -16,8 +6,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_target  # noqa: E402
+import commands
+import cmd_target
 
 
 UNDERTAKING = {
@@ -80,7 +70,6 @@ def test_work_item_field_flag_reaches_the_record(proj, monkeypatch, capsys):
     cmd_target.cmd_target_work_item()
     items = _stored(proj, "work_items")
     assert items[0]["budget_h"] == "2"
-    # echoed back — a write the user cannot see is indistinguishable from a no-op
     assert "budget_h = 2" in capsys.readouterr().out
 
 
@@ -129,10 +118,6 @@ def test_undeclared_field_is_refused_not_dropped(proj, monkeypatch):
     assert _stored(proj, "work_items") == []
 
 
-# ---------------------------------------------------------------------------
-# ms-146 e-5348 — the cancel verb at the CLI layer.
-# ---------------------------------------------------------------------------
-
 def _add_item(monkeypatch):
     monkeypatch.setenv("BEACON_WI_ACTION", "add")
     monkeypatch.setenv("BEACON_TARGET_CLASS", "undertaking")
@@ -145,7 +130,6 @@ def _add_item(monkeypatch):
 
 
 def test_cancel_requires_a_reason(proj, monkeypatch):
-    """A cancel with no reason is the record that reads worst later."""
     _add_item(monkeypatch)
     monkeypatch.setenv("BEACON_WI_ACTION", "cancel")
     monkeypatch.setenv("BEACON_WI_ITEM_ID", "ut-1-w1")
@@ -169,7 +153,6 @@ def test_cancel_with_a_reason_records_it(proj, monkeypatch, capsys):
 
 
 def test_list_shows_a_cancelled_item_as_cancelled(proj, monkeypatch, capsys):
-    """A cancel the list cannot show is a silent no-op wearing a different hat."""
     _add_item(monkeypatch)
     monkeypatch.setenv("BEACON_WI_ACTION", "cancel")
     monkeypatch.setenv("BEACON_WI_ITEM_ID", "ut-1-w1")

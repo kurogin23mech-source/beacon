@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""graph-migration-coverage.py — 移行台帳の cluster が navigate で引けるか疎通確認 (ms-156 e-5544)
-
-SPEC 受入条件6 (顧客結合の証明): コード理解グラフが投機的な over-engineering でなく、
-最初の顧客 = target 中心移行 (ms-150) の役に立つことを、**移行台帳
-(paradigm-migration-ledger) の各 cluster (継ぎ目) を変更前に navigate で引ける**か
-で示す。移行の fork は cluster を消化する前にこの疎通で「所属 module ＋ 契約 ＋
-guard test ＋ 隣接」を引き、丸ごと読まずに navigate できる。
-
-このスクリプトは台帳の cluster 群を取得し、code-graph の seam として navigate 可能かを
-横断照合する。全 cluster が covered なら疎通 OK (exit 0)、未 cover の cluster が在れば
-「グラフがその移行顧客をまだ載せていない gap」として exit 1。
-
-使い方:
-  python3 scripts/graph-migration-coverage.py            # 生きた台帳 + グラフを照合
-  python3 scripts/graph-migration-coverage.py --json
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -28,10 +11,10 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 
-import code_graph  # noqa: E402
-import code_graph_query as query  # noqa: E402
-import code_graph_store  # noqa: E402
-import table_doc  # noqa: E402
+import code_graph
+import code_graph_query as query
+import code_graph_store
+import table_doc
 
 LEDGER_DOC_ID = code_graph_store.LEDGER_DOC_ID
 NODES_DOC_ID = code_graph_store.NODES_DOC_ID
@@ -47,7 +30,6 @@ def _beacon_doc_show(doc_id: str) -> str:
 
 
 def ledger_cluster_axes(ledger_content: str) -> list[str]:
-    """移行台帳 (table-doc) から cluster の axis を初出順・重複除去で返す。"""
     model = table_doc.parse_table(ledger_content)
     axes: list[str] = []
     for row in table_doc.active_rows(model):

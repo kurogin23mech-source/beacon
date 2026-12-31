@@ -1,38 +1,4 @@
 #!/usr/bin/env python3
-"""INSTALL.md static validator for Beacon (ms-10 e-722).
-
-The goal here is narrow: catch the specific drift that bit us before — a
-``gcloud run deploy`` example with a flag that gcloud doesn't accept
-(``--build-arg`` was the trigger). It also flags a small set of
-brew/pipx command shapes that are known to break copy-pasters.
-
-What it checks
---------------
-1. Every fenced ``bash``/``sh`` code block in INSTALL.md is scanned for
-   commands that match a configured **command shape**.
-2. For each shape, a list of **deprecated/forbidden flags** and
-   **required flags** is enforced.
-3. Extra heuristics catch the common copy-paste-and-edit failure modes:
-   * unbalanced backslash continuations (line ending in ``\\`` followed
-     by a blank line or another command),
-   * empty mandatory positional (e.g. ``brew install <missing>``).
-
-What it deliberately does NOT check
------------------------------------
-* Whether the **content** of a deploy is correct (region, project, etc.)
-  — only the syntactic shape.
-* Whether ``pipx`` is installed on the user's machine.
-* Prose explaining the commands — meaning-level review stays manual.
-  This boundary is recorded in the README "Doc & Skill auto-sync scope"
-  section so the maintainer knows what they still have to read by eye.
-
-Run modes
----------
-``--warn``  (default): print findings, exit 0 (for pre-commit).
-``--strict``         : print findings, exit 1 (for CI gate).
-``--json``           : machine-readable output.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,28 +7,17 @@ import re
 import sys
 from pathlib import Path
 
+USAGE = "INSTALL.md static validator for Beacon."
+
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL_MD = ROOT / "INSTALL.md"
 
-
-# ---------------------------------------------------------------------------
-# Command-shape rules.
-# ---------------------------------------------------------------------------
-# Each rule:
-#   match    : regex applied to a normalised single-line command. The
-#              normalisation joins backslash-continuations onto one line
-#              before matching so multi-line gcloud examples are handled.
-#   forbid   : list of flag tokens that must NOT appear. Each entry is the
-#              full ``--flag-name`` (no value).
-#   require  : list of flag tokens that MUST appear (any one is OK if
-#              listed as a tuple).
-#   why      : explanation surfaced to the user.
 
 RULES = [
     {
         "name": "gcloud run deploy",
         "match": re.compile(r"\bgcloud\s+run\s+deploy\b"),
-        "forbid": ["--build-arg"],  # gcloud uses --set-build-env-vars
+        "forbid": ["--build-arg"],
         "require_any": [("--set-build-env-vars", "--substitutions", "--no-source")],
         "why": (
             "gcloud run deploy does not accept `--build-arg` (Docker CLI flag). "
@@ -71,12 +26,10 @@ RULES = [
     },
     {
         "name": "brew install",
-        # Match either `brew install <pkg>` or `brew install --cask <pkg>` etc.
         "match": re.compile(r"\bbrew\s+install\b"),
         "forbid": [],
         "require_any": [],
         "why": "",
-        # Brew install requires at least one positional package after flags.
         "needs_positional": True,
     },
     {
@@ -95,16 +48,13 @@ _END_FENCE_RE = re.compile(r"^```\s*$", re.MULTILINE)
 
 
 def _extract_code_blocks(text: str) -> list[tuple[int, str]]:
-    """Return (start_line, block_body) for each ```bash / ```sh block."""
     blocks: list[tuple[int, str]] = []
     pos = 0
     while True:
         m = _FENCE_RE.search(text, pos)
         if not m:
             break
-        # Compute the line number of the opening fence.
         line_no = text.count("\n", 0, m.start()) + 1
-        # Body starts right after the newline of the opening fence.
         body_start = text.find("\n", m.end()) + 1
         end = _END_FENCE_RE.search(text, body_start)
         if not end:
@@ -116,16 +66,10 @@ def _extract_code_blocks(text: str) -> list[tuple[int, str]]:
 
 
 def _normalise_continuations(block: str) -> list[str]:
-    """Join lines ending in ``\\`` so a single logical command is one line.
-
-    Also strip leading prompt markers (``$ ``, ``# `` for shell prompts)
-    and comments.
-    """
     out: list[str] = []
     buf: list[str] = []
     for raw in block.splitlines():
         line = raw.rstrip()
-        # Strip prompt markers
         stripped = line.lstrip()
         if stripped.startswith("$ "):
             stripped = stripped[2:]
@@ -135,7 +79,6 @@ def _normalise_continuations(block: str) -> list[str]:
                 buf = []
             continue
         if stripped.startswith("#"):
-            # Comment line — flush any pending command, skip
             if buf:
                 out.append(" ".join(buf).strip())
                 buf = []
@@ -152,24 +95,19 @@ def _normalise_continuations(block: str) -> list[str]:
 
 
 def _extract_flags(cmd: str) -> list[str]:
-    """Return flag tokens (``--name``) in their bare form, ignoring values."""
     flags: list[str] = []
     for tok in cmd.split():
         if tok.startswith("--"):
-            # `--name=value` → `--name`
             flag = tok.split("=", 1)[0]
             flags.append(flag)
     return flags
 
 
 def _has_positional(cmd: str, verb_match: re.Match[str]) -> bool:
-    """After the matched verb, is there any non-flag positional token?"""
     tail = cmd[verb_match.end():].split()
     for tok in tail:
         if tok.startswith("-"):
             continue
-        # Strip any value of preceding `--flag=...` already handled above.
-        # A bare word is a positional.
         return True
     return False
 
@@ -196,7 +134,6 @@ def collect_findings(path: Path = INSTALL_MD) -> dict:
                 if not m:
                     continue
                 flags = _extract_flags(cmd)
-                # Forbid check
                 for bad in rule.get("forbid", []):
                     if bad in flags:
                         findings.append({
@@ -207,7 +144,6 @@ def collect_findings(path: Path = INSTALL_MD) -> dict:
                             "near_line": start_line,
                             "why": rule.get("why", ""),
                         })
-                # Require-any check
                 for req_group in rule.get("require_any", []):
                     if isinstance(req_group, str):
                         req_group = (req_group,)
@@ -220,7 +156,6 @@ def collect_findings(path: Path = INSTALL_MD) -> dict:
                             "near_line": start_line,
                             "why": rule.get("why", ""),
                         })
-                # Positional check
                 if rule.get("needs_positional") and not _has_positional(cmd, m):
                     findings.append({
                         "rule": rule["name"],
@@ -261,7 +196,7 @@ def _format_text(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--install-md", default=str(INSTALL_MD))

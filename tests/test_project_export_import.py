@@ -1,11 +1,3 @@
-"""Unit tests for `beacon project export --backup` and `project import`
-(ms-14 e-828).
-
-Focused on local mode since the CI environment doesn't have cloud auth.
-Cloud-mode export reuses the same ZIP layout, validated indirectly by
-the manifest schema checks.
-"""
-
 from __future__ import annotations
 
 import json
@@ -23,7 +15,6 @@ sys.path.insert(0, _LIB)
 
 @pytest.fixture
 def local_project(monkeypatch):
-    """Set up a local .beacon/ tree with project, doc, changelog, retro."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         beacon_dir = root / ".beacon"
@@ -70,8 +61,6 @@ def local_project(monkeypatch):
         monkeypatch.setenv("BEACON_PROJECT_FILE", str(beacon_dir / "project.json"))
         monkeypatch.delenv("BEACON_CLOUD", raising=False)
         monkeypatch.setenv("BEACON_OPERATIONS_BACKEND", "local")
-        # ms-95 e-2441: monkeypatch.delitem auto-restores. Raw pop leaks the
-        # deletion → adjacent test_api mocks vanish.
         monkeypatch.delitem(sys.modules, "firestore_client", raising=False)
 
         yield root
@@ -133,7 +122,7 @@ def test_export_refuses_existing_output(local_project, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         commands.cmd_project_export()
     assert exc.value.code == 1
-    assert output.read_text() == "placeholder"  # untouched
+    assert output.read_text() == "placeholder"
 
 
 def test_export_requires_output(monkeypatch, local_project):
@@ -154,30 +143,21 @@ def test_round_trip_preserves_payload(local_project, monkeypatch):
     restored = target / ".beacon"
     assert restored.is_dir()
 
-    # project.json payload identical (modulo whitespace and the store's
-    # schema_version stamp — ms-148 e-5414: export snapshots the SQLite truth,
-    # which carries schema_version=3, while the untouched source mirror does not.
-    # The payload is what must round-trip, not that stamp).
     def _payload(d):
         return {k: v for k, v in d.items() if k != "schema_version"}
     original = json.loads((local_project / ".beacon" / "project.json").read_text())
     extracted = json.loads((restored / "project.json").read_text())
     assert _payload(original) == _payload(extracted)
 
-    # documents preserved
     assert (restored / "documents" / "doc-one.md").read_text() == \
         "---\nscope: core\ntitle: doc-one\n---\nhello\n"
 
-    # changelog preserved
     assert "milestone_add" in (restored / "changelog.jsonl").read_text()
 
-    # retro preserved
     assert (restored / "retro" / "2026-W22.md").read_text() == "# retro W22\n"
 
-    # config preserved
     assert json.loads((restored / "config.json").read_text())["retro_day"] == "friday"
 
-    # import marker present
     marker = json.loads((restored / ".import_manifest.json").read_text())
     assert marker["schema_version"] == 1
     assert marker["project_name"] == "demo"
@@ -247,13 +227,7 @@ def test_import_rejects_unsafe_paths(local_project, monkeypatch, tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
-# --- ms-142 e-5115: backup integrity count covers a sales project's work -------
-
 def test_export_counts_sales_work_items(tmp_path, monkeypatch, capsys):
-    """A sales project's backup manifest counts Opportunity activities /
-    communications in ``top_level_entries`` — the old dev-``entries``-only walk
-    scored a sales project's work as 0 (ms-142 e-5115). Dev-invariance is pinned
-    by test_export_writes_manifest_and_payload (top_level_entries == 2)."""
     import sales_entities as se
 
     beacon_dir = tmp_path / ".beacon"
@@ -281,6 +255,5 @@ def test_export_counts_sales_work_items(tmp_path, monkeypatch, capsys):
 
     with zipfile.ZipFile(output) as zf:
         manifest = json.loads(zf.read("manifest.json"))
-    # 1 Opportunity Target, 2 activities counted (not 0 as under the old walk).
     assert manifest["entry_counts"]["milestones"] == 1
     assert manifest["entry_counts"]["top_level_entries"] == 2

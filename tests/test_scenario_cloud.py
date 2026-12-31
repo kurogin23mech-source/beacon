@@ -1,12 +1,3 @@
-"""ms-136 e-4701 — cloud-ephemeral runner tests (mocked, no live cloud).
-
-Per the leader-ratified verification boundary: dev tests mock the ApiClient and
-never touch a live cloud; the real cloud-ephemeral run is user-verified. These
-pin the orchestration — non-prod refusal, disposable_project usage, guaranteed
-teardown (incl. on exception), residue naming caught by the orphan classifier,
-inbound rejection, tier routing, and the L_api bisect layer.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -17,13 +8,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "lib"))
 
-import scenario_cloud as sc  # noqa: E402
-import scenario_runner as sr  # noqa: E402
-import scenario_bisect as sb  # noqa: E402
+import scenario_cloud as sc
+import scenario_runner as sr
+import scenario_bisect as sb
 
 
 class _MockClient:
-    """Records the disposable_project lifecycle calls without any network."""
     def __init__(self):
         self.created = []
         self.archived = []
@@ -57,8 +47,6 @@ def _passing_steps(scenario, workdir, eid, beacon_bin, env):
             "failure": None, "passed": True}
 
 
-# --- non-prod refusal (belt with guard_prod_project_write) -------------------
-
 def test_refuses_production_endpoint():
     mc = _MockClient()
     with pytest.raises(sc.ScenarioError):
@@ -66,10 +54,8 @@ def test_refuses_production_endpoint():
             _cloud_scenario(),
             client_factory=lambda: (mc, "https://beacon-ai.dev"),
             _step_runner=_passing_steps)
-    assert mc.created == []  # never even attempted to create on prod
+    assert mc.created == []
 
-
-# --- disposable_project usage + guaranteed teardown -------------------------
 
 def test_creates_and_tears_down_ephemeral_project():
     mc = _MockClient()
@@ -80,12 +66,10 @@ def test_creates_and_tears_down_ephemeral_project():
         _step_runner=_passing_steps)
     assert report["mode"] == "cloud"
     assert report["passed"] is True
-    # created a non-prod project with the residue-prefixed id ...
     assert len(mc.created) == 1
     eid = mc.created[0][0]
     assert eid.startswith(sc.TEST_RESIDUE_PREFIX)
     assert report["ephemeral_project_id"] == eid
-    # ... and tore it down (archived on exit)
     assert mc.archived == [eid]
 
 
@@ -100,19 +84,14 @@ def test_teardown_runs_even_on_journey_exception():
             _cloud_scenario(),
             client_factory=lambda: (mc, "https://nonprod.example.com"),
             _step_runner=boom)
-    # structural finally in disposable_project guarantees teardown
     assert len(mc.created) == 1
     assert mc.archived == [mc.created[0][0]]
 
-
-# --- residue naming is caught by the orphan classifier (no silent leak) ------
 
 def test_residue_prefix_is_flagged_by_orphan_classifier():
     import project_cleanup
     assert project_cleanup._matches_test_name(sc.TEST_RESIDUE_PREFIX + "1786279000")
 
-
-# --- minimal start: inbound_stimulus rejected in cloud tier -----------------
 
 def test_inbound_stimulus_rejected_in_cloud_tier():
     scenario = _cloud_scenario()
@@ -124,10 +103,8 @@ def test_inbound_stimulus_rejected_in_cloud_tier():
             scenario,
             client_factory=lambda: (mc, "https://nonprod.example.com"),
             _step_runner=_passing_steps)
-    assert mc.created == []  # rejected before touching the cloud
+    assert mc.created == []
 
-
-# --- tier routing + validation ----------------------------------------------
 
 def test_run_scenario_routes_cloud_tier(monkeypatch):
     called = {}
@@ -137,7 +114,6 @@ def test_run_scenario_routes_cloud_tier(monkeypatch):
         return {"mode": "cloud", "passed": True}
 
     monkeypatch.setattr(sc, "run_cloud_scenario", fake_run_cloud)
-    # scenario_runner imports scenario_cloud locally; patch the attribute it uses
     import scenario_cloud
     monkeypatch.setattr(scenario_cloud, "run_cloud_scenario", fake_run_cloud)
     report = sr.run_scenario(_cloud_scenario())
@@ -151,8 +127,6 @@ def test_unknown_tier_rejected():
     with pytest.raises(sr.ScenarioError):
         sr.run_scenario(scenario)
 
-
-# --- L_api bisect layer (cloud mode) ----------------------------------------
 
 def test_cloud_failure_localizes_to_L_api():
     report = {

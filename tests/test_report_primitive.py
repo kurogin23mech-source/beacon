@@ -1,11 +1,3 @@
-"""Tests for lib/report_primitive.py — the report / request primitives
-(ms-114 e-3741). Covers the constructors + required-field enforcement, schema
-validation (tolerant of extra keys), idempotency-key derivation, and the
-authoring-dispatch skeleton (no_rule / invalid / authored / duplicate), plus the
-SPEC AC3 transparency property: an existing write verb can route a report
-through the primitive without its canonical mutation changing, and a re-emitted
-report is authored exactly once."""
-
 import os
 import sys
 
@@ -13,10 +5,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import report_primitive as rp  # noqa: E402
+import report_primitive as rp
 
-
-# --- constructors ----------------------------------------------------------
 
 def test_make_report_defaults_and_mode():
     r = rp.make_report(kind="commit", actor="alice",
@@ -25,16 +15,12 @@ def test_make_report_defaults_and_mode():
     assert r["kind"] == "commit"
     assert r["actor"] == "alice"
     assert r["payload"] == {"hash": "abc123", "message": "feat: x"}
-    # every optional field defaults to empty, not missing (one stable shape) —
-    # including idempotency_key (report_key treats "" as "derive")
     for k in ("subject", "evidence", "occurred_at", "origin_verb", "session_id",
               "source", "idempotency_key"):
         assert k in r
 
 
 def test_make_report_envelope_shape_matches_schema():
-    """The constructor's output keys equal the schema fields (+ mode) so the two
-    can't drift: adding a schema field without wiring the constructor is caught."""
     r = rp.make_report(kind="commit", actor="a", payload={"hash": "x"})
     assert set(r) == set(rp.REPORT_SCHEMA) | {"mode"}
 
@@ -52,7 +38,6 @@ def test_make_report_copies_payload_and_evidence():
     r = rp.make_report(kind="commit", actor="a", payload=payload, evidence=evidence)
     payload["hash"] = "MUTATED"
     evidence.append("b")
-    # builder took a copy — later caller mutation must not leak into the report
     assert r["payload"] == {"hash": "a"}
     assert r["evidence"] == ["a"]
 
@@ -65,21 +50,17 @@ def test_make_request_requires_action_and_actor():
         rp.make_request(action="", actor="alice")
 
 
-# --- schema ----------------------------------------------------------------
-
 def test_describe_schema_is_isolated_copy():
     s = rp.describe_report_schema()
     s["kind"]["required"] = False
-    assert rp.REPORT_SCHEMA["kind"]["required"] is True  # module constant intact
+    assert rp.REPORT_SCHEMA["kind"]["required"] is True
 
 
 def test_report_schema_declares_required_core_fields():
     s = rp.describe_report_schema()
     assert s["kind"]["required"] and s["actor"]["required"] and s["payload"]["required"]
-    assert not s["subject"]["required"]  # subject may be resolved by the rule
+    assert not s["subject"]["required"]
 
-
-# --- validation ------------------------------------------------------------
 
 def test_validate_report_ok():
     r = rp.make_report(kind="commit", actor="a", payload={"hash": "x"})
@@ -87,7 +68,7 @@ def test_validate_report_ok():
 
 
 def test_validate_report_missing_required():
-    problems = rp.validate_report({"kind": "commit"})  # no actor / payload
+    problems = rp.validate_report({"kind": "commit"})
     assert any("actor" in p for p in problems)
     assert any("payload" in p for p in problems)
 
@@ -100,17 +81,14 @@ def test_validate_report_type_mismatch():
 
 def test_validate_report_tolerates_extra_keys():
     r = rp.make_report(kind="commit", actor="a", payload={"hash": "x"})
-    r["future_field"] = "ignored"  # forward-compat append-only
+    r["future_field"] = "ignored"
     assert rp.validate_report(r) == []
 
 
 def test_validate_report_empty_payload_is_present():
-    # an empty dict payload still counts as present (facts may live in subject)
     r = rp.make_report(kind="ping", actor="a", subject="ms-1", payload={})
     assert rp.validate_report(r) == []
 
-
-# --- idempotency -----------------------------------------------------------
 
 def test_report_key_explicit():
     r = rp.make_report(kind="commit", actor="a", payload={"hash": "x"},
@@ -122,7 +100,7 @@ def test_report_key_derived_is_stable_and_order_independent():
     r1 = rp.make_report(kind="commit", actor="a", subject="ms-1",
                         payload={"hash": "x", "message": "m"})
     r2 = rp.make_report(kind="commit", actor="a", subject="ms-1",
-                        payload={"message": "m", "hash": "x"})  # different insert order
+                        payload={"message": "m", "hash": "x"})
     assert rp.report_key(r1) == rp.report_key(r2)
 
 
@@ -133,14 +111,10 @@ def test_report_key_differs_on_different_facts():
 
 
 def test_report_key_distinguishes_nested_payload():
-    """A scalar-only signature silently collapsed reports that differ only in a
-    nested value; canonical-JSON signing keeps them distinct."""
     r1 = rp.make_report(kind="commit", actor="a", payload={"resolves": ["e-1"]})
     r2 = rp.make_report(kind="commit", actor="a", payload={"resolves": ["e-2"]})
     assert rp.report_key(r1) != rp.report_key(r2)
 
-
-# --- authoring dispatch skeleton -------------------------------------------
 
 def test_new_authoring_registry_is_empty():
     assert rp.new_authoring_registry() == {}
@@ -160,20 +134,18 @@ def test_apply_report_invalid():
 
 
 def test_apply_report_requires_seen_dict():
-    """`seen` must be a dict, validated BEFORE any rule runs — a set would only
-    fail on the post-mutation write, leaving a mutation applied but unrecorded."""
     rules = rp.new_authoring_registry()
     rp.register_authoring_rule(rules, "commit", lambda d, r: {"ok": True})
     r = rp.make_report(kind="commit", actor="a", payload={"hash": "x"})
     with pytest.raises(ValueError):
-        rp.apply_report({}, r, rules=rules, seen=set())  # a set, not a dict
+        rp.apply_report({}, r, rules=rules, seen=set())
 
 
 def test_register_rule_isolated_and_validated():
     rules = rp.new_authoring_registry()
     rp.register_authoring_rule(rules, "commit", lambda d, r: {"ok": True})
     assert rp.authoring_rule_for(rules, "commit") is not None
-    assert rp.authoring_rule_for({}, "commit") is None  # a different registry
+    assert rp.authoring_rule_for({}, "commit") is None
     with pytest.raises(ValueError):
         rp.register_authoring_rule(rules, "", lambda d, r: {})
     with pytest.raises(ValueError):
@@ -181,8 +153,6 @@ def test_register_rule_isolated_and_validated():
 
 
 def test_register_rule_no_silent_overwrite():
-    """Re-registering a kind raises unless replace=True — a silent swap of a live
-    authoring rule would change every later report's mutation with no signal."""
     rules = rp.new_authoring_registry()
     rp.register_authoring_rule(rules, "commit", lambda d, r: {"v": 1})
     with pytest.raises(ValueError):
@@ -192,10 +162,6 @@ def test_register_rule_no_silent_overwrite():
 
 
 def test_apply_report_authored_and_idempotent():
-    """AC3 transparency: a report routed through the primitive produces the same
-    canonical mutation an existing write verb would, and re-applying the same
-    report authors it exactly once (mirrors `beacon log`'s 'Already logged')."""
-    # a stand-in authoring rule that mimics `beacon log`: append a ledger entry.
     def author_commit(project_data, report):
         entry = {"hash": report["payload"]["hash"], "actor": report["actor"]}
         project_data.setdefault("log", []).append(entry)
@@ -212,7 +178,6 @@ def test_apply_report_authored_and_idempotent():
     assert first["status"] == "authored"
     assert data["log"] == [{"hash": "abc", "actor": "alice"}]
 
-    # re-emit the identical report (network retry / re-run) → deduped, no double write
     second = rp.apply_report(data, r, rules=rules, seen=seen)
     assert second["status"] == "duplicate"
-    assert data["log"] == [{"hash": "abc", "actor": "alice"}]  # unchanged
+    assert data["log"] == [{"hash": "abc", "actor": "alice"}]

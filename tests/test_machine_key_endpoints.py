@@ -1,17 +1,3 @@
-"""E2E endpoint tests for machine key management routes (ms-151 / e-5474).
-
-Drives the REAL app through an in-process TestClient (no network). Proves:
-
-- the 3 routes are mounted (POST/GET/DELETE /api/projects/{pid}/machine-keys[/{key_id}]),
-- issue returns the raw token ONCE + a redacted view (no secret_hash),
-- the issued token round-trips through machine_key.verify_token against the stored record,
-- list returns redacted views newest-first,
-- revoke stamps revoked_at (404 for unknown key),
-- the routes are owner-gated (a viewer gets 403).
-
-Auth is overridden (dependency_overrides) and the project load + store are stubbed,
-so the router body runs end-to-end without Firestore/MySQL credentials.
-"""
 from __future__ import annotations
 
 import os
@@ -24,11 +10,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-import app as app_module  # noqa: E402
-import routers_projects  # noqa: E402
-import machine_key as mk  # noqa: E402
+import app as app_module
+import routers_projects
+import machine_key as mk
 
 client = TestClient(app_module.app)
 
@@ -37,8 +23,6 @@ MK_PATH = f"/api/projects/{PID}/machine-keys"
 
 
 class _FakeDB:
-    """In-memory machine-key store keyed by (project_id, key_id)."""
-
     def __init__(self):
         self.rows: dict[tuple[str, str], dict] = {}
 
@@ -59,7 +43,6 @@ class _FakeDB:
         r = self.rows.get((project_id, key_id))
         if not r:
             return None
-        # e-5502 AX review A: 実 backend と同じく冪等 (既に失効済みなら保持)。
         if r.get("revoked_at"):
             return dict(r)
         r["revoked_at"] = revoked_at
@@ -68,11 +51,9 @@ class _FakeDB:
 
 @pytest.fixture
 def owner_env(monkeypatch):
-    """Auth = owner, project load stubbed to an owned project, store = FakeDB."""
     fake = _FakeDB()
     monkeypatch.setattr(routers_projects, "db", fake)
     monkeypatch.setattr(app_module, "_auth_enabled", True)
-    # _require_project_role loads the project then checks the caller's role.
     monkeypatch.setattr(
         app_module.operations, "load_project_consistent",
         lambda pid: {"owner": "u-owner", "members": [], "milestones": []},
@@ -97,13 +78,10 @@ def test_issue_returns_raw_once_and_stores_hash(owner_env):
     assert r.status_code == 200, (r.status_code, r.text)
     body = r.json()
     raw = body["key"]
-    # raw token は machine key の形で、この応答でしか得られない。
     assert mk.looks_like_machine_key(raw)
-    # redacted view は secret_hash を露出しない。
     assert "secret_hash" not in body["machine_key"]
     assert body["machine_key"]["label"] == "PE Lambda"
     assert body["machine_key"]["revoked"] is False
-    # 保存された record は hash のみ持ち、raw token が検証を通る。
     project_id, key_id, _ = mk.parse_token(raw)
     stored = owner_env.get_machine_key(project_id, key_id)
     assert "secret_hash" in stored
@@ -128,16 +106,13 @@ def test_revoke_marks_and_unknown_404(owner_env):
     r = client.delete(f"{MK_PATH}/{key_id}")
     assert r.status_code == 200, r.text
     assert r.json()["machine_key"]["revoked"] is True
-    # 失効後は verify が弾く。
     stored = owner_env.get_machine_key(PID, key_id)
     assert mk.verify_token(raw, stored) is None
-    # 存在しない key の失効は 404。
     r2 = client.delete(f"{MK_PATH}/does-not-exist")
     assert r2.status_code == 404, r2.text
 
 
 def test_revoke_is_idempotent(owner_env):
-    # e-5502 AX review A: 再 revoke しても最初の revoked_at を保持 (上書きしない)。
     raw = client.post(MK_PATH, json={}).json()["key"]
     _, key_id, _ = mk.parse_token(raw)
     first = client.delete(f"{MK_PATH}/{key_id}").json()["machine_key"]
@@ -147,7 +122,6 @@ def test_revoke_is_idempotent(owner_env):
 
 
 def test_viewer_forbidden(monkeypatch):
-    """A non-owner (viewer) is rejected by the owner gate (403), not served."""
     fake = _FakeDB()
     monkeypatch.setattr(routers_projects, "db", fake)
     monkeypatch.setattr(app_module, "_auth_enabled", True)

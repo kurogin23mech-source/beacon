@@ -1,14 +1,3 @@
-"""PostToolUse halt-check hook round-trip tests (ms-55 e-1721).
-
-Verifies that ``beacon_cli.hooks.halt_check`` correctly:
-  * detects the project root + session_id from the hook input
-  * reads the persisted halt request via lib/stop_signal
-  * emits a proper ``hookSpecificOutput`` JSON line when a halt is pending
-  * stamps ``acknowledged_at`` so a subsequent fire doesn't re-surface
-  * stays silent when no halt is pending / when not in a Beacon project
-  * never propagates exceptions to Claude Code
-"""
-
 from __future__ import annotations
 
 import io
@@ -24,13 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 
-import stop_signal  # noqa: E402
-from beacon_cli.hooks import halt_check  # noqa: E402
+import stop_signal
+from beacon_cli.hooks import halt_check
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """Bring up a fake beacon project with a session and halt request."""
     (tmp_path / ".beacon").mkdir()
     (tmp_path / ".beacon" / "project.json").write_text('{"name": "test"}')
     (tmp_path / ".beacon" / "session.json").write_text(
@@ -41,7 +29,6 @@ def project(tmp_path, monkeypatch):
 
 
 def _run_hook(stdin_payload: dict) -> tuple[str, int]:
-    """Invoke halt_check.main with the given stdin payload, capture stdout."""
     raw = json.dumps(stdin_payload)
     stdout_capture = io.StringIO()
     with mock.patch.object(sys, "stdin", io.StringIO(raw)), \
@@ -49,10 +36,6 @@ def _run_hook(stdin_payload: dict) -> tuple[str, int]:
         rc = halt_check.main()
     return stdout_capture.getvalue(), rc
 
-
-# ---------------------------------------------------------------------------
-# Surface assertions — hook stays silent when no halt is pending
-# ---------------------------------------------------------------------------
 
 def test_silent_when_not_in_project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -62,7 +45,6 @@ def test_silent_when_not_in_project(tmp_path, monkeypatch):
 
 
 def test_silent_when_no_session_id(project):
-    # Drop the session.json so neither source has an id.
     (project / ".beacon" / "session.json").unlink()
     out, rc = _run_hook({"cwd": str(project)})
     assert out == ""
@@ -74,10 +56,6 @@ def test_silent_when_no_halt_request(project):
     assert out == ""
     assert rc == 0
 
-
-# ---------------------------------------------------------------------------
-# Surface assertions — hook injects when a halt is pending
-# ---------------------------------------------------------------------------
 
 def test_injects_when_halt_pending(project):
     record = {
@@ -113,13 +91,10 @@ def test_ack_suppresses_next_fire(project):
         record, session_id="sv-A",
         beacon_dir=str(project / ".beacon"),
     )
-    # First fire surfaces + acknowledges.
     out1, _ = _run_hook({"cwd": str(project), "session_id": "sv-A"})
     assert "STOP SIGNAL" in out1
-    # Second fire stays silent (= acknowledged_at on disk).
     out2, _ = _run_hook({"cwd": str(project), "session_id": "sv-A"})
     assert out2 == ""
-    # The file still exists (= audit trail).
     saved = stop_signal.read_halt_request(
         "sv-A", beacon_dir=str(project / ".beacon"),
     )
@@ -146,12 +121,7 @@ def test_scoped_halt_injects_target_line(project):
     assert "test_fail" in ctx
 
 
-# ---------------------------------------------------------------------------
-# Failure resilience
-# ---------------------------------------------------------------------------
-
 def test_malformed_stdin_is_silent(project):
-    """A non-JSON stdin payload should still exit 0 with no output."""
     stdout_capture = io.StringIO()
     with mock.patch.object(sys, "stdin", io.StringIO("not json")), \
          mock.patch.object(sys, "stdout", stdout_capture):
@@ -171,7 +141,6 @@ def test_empty_stdin_is_silent(tmp_path, monkeypatch):
 
 
 def test_session_id_from_hook_input_when_session_json_missing(project):
-    """If session.json doesn't have session_id, fall back to harness."""
     (project / ".beacon" / "session.json").write_text("{}")
     record = {
         "scope": "global",

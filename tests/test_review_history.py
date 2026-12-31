@@ -1,8 +1,3 @@
-"""Unit tests for review_history (e-609) — the back-and-forth visibility
-fix that lets the timeline render
-    pending → changes_requested → pending → approved
-"""
-
 from __future__ import annotations
 
 import os
@@ -12,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import core  # noqa: E402
+import core
 
 
 def _project_with_pr_at_pending():
@@ -47,10 +42,6 @@ def _hist(data):
     return _get_pr(data)["meta"].get("review_history", [])
 
 
-# ---------------------------------------------------------------------------
-# Each transition records to review_history
-# ---------------------------------------------------------------------------
-
 def test_request_review_records_pending():
     data = _project_with_pr_at_pending()
     core.pr_request_review(data, "e-100")
@@ -81,35 +72,24 @@ def test_reject_records_rejected():
     assert h[-1]["status"] == "rejected"
 
 
-# ---------------------------------------------------------------------------
-# Full round-trip is preserved
-# ---------------------------------------------------------------------------
-
 def test_full_roundtrip_sequence_preserved():
-    """A realistic review back-and-forth must be visible end-to-end."""
     data = _project_with_pr_at_pending()
     core.pr_request_review(data, "e-100")
     core.pr_request_changes(data, "e-100", rationale="fix the test")
-    core.pr_request_review(data, "e-100")  # author re-requests after fixing
+    core.pr_request_review(data, "e-100")
     core.pr_approve(data, "e-100", rationale="ok now")
     statuses = [h["status"] for h in _hist(data)]
     assert statuses == ["pending", "changes_requested", "pending", "approved"]
 
 
 def test_history_heals_corrupted_field():
-    """If meta.review_history was somehow not a list, we must not crash."""
     data = _project_with_pr_at_pending()
     _get_pr(data)["meta"]["review_history"] = "garbage"
     core.pr_approve(data, "e-100")
-    # The corrupt value is replaced with a fresh list containing the new entry
     h = _hist(data)
     assert isinstance(h, list)
     assert h[-1]["status"] == "approved"
 
-
-# ---------------------------------------------------------------------------
-# Helper directly
-# ---------------------------------------------------------------------------
 
 def test_append_review_history_adds_at_actor():
     meta = {}

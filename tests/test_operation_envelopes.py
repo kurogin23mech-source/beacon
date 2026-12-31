@@ -1,11 +1,3 @@
-"""Integration tests for Operation envelope endpoints (ms-60 / e-1339).
-
-Covers the SPEC → approve → revoke → list round-trip and the error paths
-(missing SPEC, wrong op binding, malformed approved_actions, empty list).
-Uses an in-memory mock store mirroring the pattern in
-``test_envelope_integration.py``.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -20,15 +12,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 os.environ.setdefault("BEACON_ENVELOPE_SECRET", "operation-itest-secret")
 
-import firestore_client  # noqa: E402
+import firestore_client
 
 
-# ---------------------------------------------------------------------------
-# In-memory stores
-# ---------------------------------------------------------------------------
-
-_envelope_store: dict[str, dict[str, dict]] = {}  # project_id → env_id → record
-_doc_store: dict[str, dict[str, dict]] = {}       # project_id → doc_id → doc
+_envelope_store: dict[str, dict[str, dict]] = {}
+_doc_store: dict[str, dict[str, dict]] = {}
 
 PROJECT_ID = "op-env-itest"
 OP_ID = "op-1"
@@ -64,7 +52,6 @@ def _mock_issue_operation_envelope(
         "%Y-%m-%dT%H:%M:%S.%fZ"
     )
     bucket = _envelope_store.setdefault(project_id, {})
-    # Auto-revoke prior active for this op.
     for rec in bucket.values():
         if rec.get("op_id") == op_id and rec.get("status") == "active":
             rec["status"] = "revoked"
@@ -127,26 +114,15 @@ def _mock_get_operation_envelope(project_id: str, envelope_id: str) -> dict | No
     return copy.deepcopy(_envelope_store.get(project_id, {}).get(envelope_id))
 
 
-from fastapi.testclient import TestClient  # noqa: E402
-import app as app_module  # noqa: E402
+from fastapi.testclient import TestClient
+import app as app_module
 
-# ms-95 e-2441 (re-fix): the module-level mutations of firestore_client and
-# app_module used to happen at collection time, before any test executed.
-# `teardown_module` restored them after this file's tests finished, but by
-# then earlier-collected files (test_api.py at position 4) had already run
-# with the polluted `_load` / `_require_project_role` / `get_project`, causing
-# 8+ test_api failures visible in the ms-98 refactor window. The right shape
-# is per-test monkeypatch (below) — pytest auto-restores on teardown so the
-# pollution never survives past this file.
-_store_router_module = app_module.db  # store_router (= app.py's db)
+_store_router_module = app_module.db
 client = TestClient(app_module.app)
 
 
 @pytest.fixture(autouse=True)
 def reset(monkeypatch):
-    # Mirror mocks onto BOTH firestore_client and store_router because
-    # store_router snapshots firestore_client at its own import time — it
-    # would otherwise resolve `db.get_project` to the real Firestore call.
     for name, ref in (
         ("get_document", _mock_get_document),
         ("get_active_operation_envelope", _mock_get_active_operation_envelope),
@@ -160,7 +136,6 @@ def reset(monkeypatch):
     ):
         monkeypatch.setattr(firestore_client, name, ref, raising=False)
         monkeypatch.setattr(_store_router_module, name, ref, raising=False)
-    # app_module attrs — auth off, no watchers, canned project role/load
     monkeypatch.setattr(app_module, "_auth_enabled", False, raising=False)
     monkeypatch.setattr(app_module, "_start_watcher",
                         lambda project_id: None, raising=False)
@@ -183,7 +158,6 @@ def reset(monkeypatch):
 
 def _make_spec_doc(doc_id: str, op_id: str = OP_ID,
                    approved_actions_block: str = "  - extract:profile:*\n  - task done:e-*") -> None:
-    """Seed a SPEC doc in the in-memory store."""
     content = (
         "---\n"
         "scope: spec\n"
@@ -200,10 +174,6 @@ def _make_spec_doc(doc_id: str, op_id: str = OP_ID,
         "revision_id": "rev-1",
     }
 
-
-# ---------------------------------------------------------------------------
-# Approve endpoint
-# ---------------------------------------------------------------------------
 
 def test_approve_happy_path():
     _make_spec_doc("spec-1")
@@ -281,29 +251,16 @@ def test_approve_rejects_missing_approved_actions():
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes",
         json={"spec_doc_id": "no-actions"},
     )
-    # ms-60 / e-2306 regression: this scenario previously surfaced as a 500
-    # because store_router omitted `_extract_frontmatter_field` from its
-    # re-export list, so `_spec_doc_for_op` raised AttributeError before any
-    # 4xx handler could fire. The test now pins the 400 path open.
     assert resp.status_code == 400
     assert "no `approved_actions`" in resp.json()["detail"]
 
 
 def test_store_router_reexports_extract_frontmatter_field():
-    """e-2306 regression guard.
-
-    `_spec_doc_for_op` in `server/app.py` calls
-    `db._extract_frontmatter_field(...)` where `db` is `store_router`. If the
-    router stops re-exporting that helper, every `operation approve` call
-    raises AttributeError → catch-all 500. Pin the contract at the module
-    level so the symptom shows up here instead of in production.
-    """
     import store_router as router_under_test
     assert hasattr(router_under_test, "_extract_frontmatter_field"), (
         "store_router must re-export `_extract_frontmatter_field` for both "
         "firestore and dynamodb backends (consumed by operation_approve)"
     )
-    # Smoke-call the helper to confirm it's the real function, not a stub.
     sample = (
         "---\n"
         "scope: spec\n"
@@ -339,7 +296,7 @@ def test_approve_rejects_empty_approved_actions():
 def test_approve_rejects_invalid_action_syntax():
     _make_spec_doc(
         "bad-syntax",
-        approved_actions_block="  - extract:*:user",  # middle wildcard
+        approved_actions_block="  - extract:*:user",
     )
     resp = client.post(
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes",
@@ -356,7 +313,6 @@ def test_reapprove_auto_revokes_prior_active():
         json={"spec_doc_id": "spec-1"},
     )
     first_id = r1.json()["envelope_id"]
-    # Issue again with same SPEC — a fresh envelope is minted, prior revoked.
     r2 = client.post(
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes",
         json={"spec_doc_id": "spec-1"},
@@ -365,7 +321,6 @@ def test_reapprove_auto_revokes_prior_active():
     second_id = r2.json()["envelope_id"]
     assert second_id != first_id
 
-    # Verify list state: first is revoked, second is active.
     listed = client.get(
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes"
     ).json()
@@ -378,10 +333,6 @@ def test_reapprove_auto_revokes_prior_active():
     superseded = next(r for r in revoked if r["envelope_id"] == first_id)
     assert superseded["revoke_reason"] == "superseded by new approve"
 
-
-# ---------------------------------------------------------------------------
-# Revoke endpoint
-# ---------------------------------------------------------------------------
 
 def test_revoke_happy_path():
     _make_spec_doc("spec-1")
@@ -417,7 +368,6 @@ def test_revoke_is_idempotent():
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes/{env_id}/revoke",
         json={"reason": "second"},
     ).json()
-    # First revoke wins — reason from second call should NOT replace first's.
     assert first["revoke_reason"] == "first"
     assert second["revoke_reason"] == "first"
     assert first["revoked_at"] == second["revoked_at"]
@@ -432,7 +382,6 @@ def test_revoke_rejects_missing_envelope():
 
 
 def test_revoke_rejects_op_id_mismatch():
-    # Mint envelope under op-1, try to revoke via op-99 URL — must reject.
     _make_spec_doc("spec-1")
     issued = client.post(
         f"/api/projects/{PROJECT_ID}/operations/{OP_ID}/envelopes",
@@ -446,10 +395,6 @@ def test_revoke_rejects_op_id_mismatch():
     assert resp.status_code == 400
     assert "belongs to operation" in resp.json()["detail"]
 
-
-# ---------------------------------------------------------------------------
-# List endpoint
-# ---------------------------------------------------------------------------
 
 def test_list_empty():
     resp = client.get(

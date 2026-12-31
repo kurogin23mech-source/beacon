@@ -1,10 +1,3 @@
-"""ms-96 e-2382 — vps-backup.sh / vps-restore.sh の挙動を PATH shim で検証する。
-
-本番の mysqldump / aws / mysql には触れず、それらを shim (偽コマンド) に差し替えて、
-スクリプトが「正しい S3 キーへ、一貫性オプション付きで退避するか」「パイプ途中の失敗を
-成功と誤認しないか」を assert する。実 MySQL / 実 S3 での退避・復旧の実機確認は VPS 側
-(docs/BACKUP_VPS.md の受入手順) に委ねる。test_vps_pull_deploy.py と同じ shim 方式。
-"""
 import os
 import subprocess
 from pathlib import Path
@@ -17,16 +10,6 @@ RESTORE = REPO_ROOT / "scripts" / "vps-restore.sh"
 
 
 def _write_shims(bindir: Path, state: Path, *, dump_rc=0, aws_cp_rc=0):
-    """Fake mysqldump / gzip / gunzip / aws / mysql / logger.
-
-    - mysqldump : record argv to <state>/dump_args, emit fake SQL, exit dump_rc
-    - aws       : `s3 cp - <dest>` records dest to <state>/s3_dest and drains
-                  stdin (exit aws_cp_rc); `s3 cp <src> -` emits fake gz to stdout;
-                  `s3 ls <uri>` prints a canned listing
-    - mysql     : record argv to <state>/mysql_args, drain stdin, exit 0
-    - gzip/gunzip: pass stdin→stdout (identity — we don't assert on compression)
-    - logger    : no-op
-    """
     bindir.mkdir(parents=True, exist_ok=True)
     (bindir / "mysqldump").write_text(
         "#!/usr/bin/env bash\n"
@@ -93,8 +76,6 @@ def bins(tmp_path):
     return state, bindir
 
 
-# --- backup ----------------------------------------------------------------
-
 def test_backup_uploads_to_timestamped_env_scoped_key(bins):
     state, bindir = bins
     r = _run(BACKUP, bindir)
@@ -109,15 +90,13 @@ def test_backup_uses_consistent_snapshot_flags(bins):
     r = _run(BACKUP, bindir)
     assert r.returncode == 0, r.stderr
     args = (state / "dump_args").read_text()
-    # 稼働中でも一貫スナップショットが取れる InnoDB 向けオプション + 最小権限。
     assert "--single-transaction" in args
     assert "--no-tablespaces" in args
     assert "--user=backup" in args
-    assert "beacon" in args  # target DB
+    assert "beacon" in args
 
 
 def test_backup_fails_when_mysqldump_fails(bins, tmp_path):
-    # mysqldump が失敗したら、gzip/aws が 0 で返っても退避は失敗扱い (PIPESTATUS)。
     state = tmp_path / "s2"
     state.mkdir()
     bindir = tmp_path / "bin2"
@@ -142,23 +121,18 @@ def test_backup_requires_mysql_user(bins):
 
 
 def test_backup_prefers_beacon_mysql_override(bins):
-    # server/mysql_client.py と同じ優先順位: BEACON_MYSQL_* が MYSQL_* を上書きする。
     state, bindir = bins
     r = _run(BACKUP, bindir, extra_env={"BEACON_MYSQL_USER": "override_user"})
     assert r.returncode == 0, r.stderr
     assert "--user=override_user" in (state / "dump_args").read_text()
 
 
-# --- restore / verify ------------------------------------------------------
-
 def test_verify_restores_into_scratch_db_not_prod(bins):
     state, bindir = bins
     r = _run(RESTORE, bindir, args=("verify", "--latest"))
     assert r.returncode == 0, r.stderr
     mysql_args = (state / "mysql_args").read_text()
-    # 検証は本番 DB (beacon) でなく beacon_restore_check に流す。
     assert "beacon_restore_check" in mysql_args
-    # 本番 DB へ --one-database beacon で流していないこと。
     assert "--one-database\nbeacon\n" not in mysql_args
 
 
@@ -166,7 +140,6 @@ def test_verify_picks_latest_key(bins):
     state, bindir = bins
     r = _run(RESTORE, bindir, args=("verify", "--latest"))
     assert r.returncode == 0, r.stderr
-    # aws s3 ls の末尾 (06:00) が最新として選ばれる。
     assert "20260717T060000Z" in (r.stdout + r.stderr)
 
 

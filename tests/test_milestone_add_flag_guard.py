@@ -1,16 +1,3 @@
-"""bin/beacon must not swallow flag-like tokens as a free-text title (e-902).
-
-Observed: Claude Code, exploring usage, runs `beacon milestone add --help`;
-the bash dispatcher's `*) title="$1"` catch-all stored "--help" as the title,
-silently creating a bogus "--help" milestone across many projects. The guard
-(`_guard_positional`) shows usage on -h/--help, errors on other flags, and —
-crucially — never creates anything. Same guard protects `save` and `task add`.
-
-These exercise the real bin/beacon via bash and assert no entity is created.
-They skip when bash is unavailable (e.g. a bare Windows shell). The guard runs
-before commands.py is ever spawned, so these need only bash, not python3.
-"""
-
 from __future__ import annotations
 
 import json
@@ -52,7 +39,7 @@ def test_milestone_add_help_shows_usage_and_creates_nothing(proj):
     r = _run(proj, "milestone", "add", "--help")
     assert r.returncode == 0
     assert "Usage: beacon milestone add" in r.stdout
-    assert _milestones(proj) == []  # the bug: a "--help" milestone here
+    assert _milestones(proj) == []
 
 
 def test_milestone_add_h_shortflag(proj):
@@ -82,8 +69,5 @@ def test_task_add_help_creates_nothing(proj):
 
 
 def test_lone_dash_is_still_a_valid_value(proj):
-    # A bare "-" must NOT be treated as a flag — only "-x"/"--x" are guarded.
-    # We can't fully create here (commands.py spawn), but the guard must not
-    # intercept it: the run should not print the flag-guard error.
     r = _run(proj, "milestone", "add", "-")
     assert "looks like a flag" not in r.stderr

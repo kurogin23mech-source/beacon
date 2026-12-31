@@ -1,17 +1,3 @@
-"""Tests for the rollback boundary helper (ms-55 e-1647).
-
-Three layers under test:
-
-  1. inspect_repo_state — uses a tmp_path real git repo so the
-     subprocess calls exercise the actual git binary.
-  2. plan_rollback — pure function, exercised with hand-built RepoState
-     objects so the planner logic is decoupled from git behavior.
-  3. execute_rollback — integration paths that mutate the tmp_path
-     repo and verify the resulting state.
-
-The CLI is tested separately in test_rollback_cli.py.
-"""
-
 from __future__ import annotations
 
 import os
@@ -22,12 +8,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import rollback  # noqa: E402
+import rollback
 
-
-# ---------------------------------------------------------------------------
-# Helpers — minimal tmp_path git repo factories.
-# ---------------------------------------------------------------------------
 
 def _run(cwd, *args, env=None):
     return subprocess.run(
@@ -37,7 +19,6 @@ def _run(cwd, *args, env=None):
 
 
 def _init_repo(tmp_path):
-    """Initialize a brand-new repo with a single committed file."""
     cwd = str(tmp_path)
     _run(cwd, "git", "init", "-q", "-b", "main")
     _run(cwd, "git", "config", "user.email", "test@example.com")
@@ -50,10 +31,8 @@ def _init_repo(tmp_path):
 
 
 def _set_upstream(cwd, tmp_path):
-    """Add a bare "remote" and push so HEAD has an upstream branch."""
     bare = tmp_path.parent / "remote.git"
     if bare.exists():
-        # pytest tmp_path is unique per test; this branch is just defensive.
         import shutil
         shutil.rmtree(bare)
     _run(cwd, "git", "init", "-q", "--bare", str(bare))
@@ -69,12 +48,7 @@ def _make_commit(cwd, filename, content="x\n"):
     _run(cwd, "git", "commit", "-q", "-m", f"add {filename}")
 
 
-# ---------------------------------------------------------------------------
-# inspect_repo_state
-# ---------------------------------------------------------------------------
-
 def test_inspect_outside_repo_returns_empty(tmp_path):
-    """Not a git repo → empty RepoState, no exception."""
     state = rollback.inspect_repo_state(cwd=str(tmp_path))
     assert state.head_hash == ""
     assert state.branch == ""
@@ -88,7 +62,7 @@ def test_inspect_clean_repo(tmp_path):
     assert state.head_hash != ""
     assert state.branch == "main"
     assert not state.working_tree_dirty
-    assert state.local_commits_ahead == 1  # initial commit, no upstream
+    assert state.local_commits_ahead == 1
     assert state.upstream_branch == ""
 
 
@@ -117,10 +91,6 @@ def test_inspect_with_upstream_some_ahead(tmp_path):
     assert state.local_commits_ahead == 2
 
 
-# ---------------------------------------------------------------------------
-# plan_rollback — pure-function tests
-# ---------------------------------------------------------------------------
-
 def _state(*, dirty=False, files=None, ahead=0, upstream="origin/main"):
     return rollback.RepoState(
         working_tree_dirty=dirty,
@@ -147,14 +117,11 @@ def test_plan_dirty_tree_only():
 
 
 def test_plan_local_commits_undone_by_default_with_upstream():
-    """commits=0 + upstream configured → undo HEAD..@{u}, capped."""
     p = rollback.plan_rollback(_state(ahead=3, upstream="origin/main"))
     assert p.reset_commits == 3
 
 
 def test_plan_no_upstream_defaults_to_no_reset():
-    """commits=0 + no upstream → we can't distinguish 'local-only' from
-    'every commit ever', so refuse to auto-reset. Stash still runs."""
     p = rollback.plan_rollback(_state(ahead=3, upstream="", dirty=True))
     assert p.reset_commits == 0
     assert p.stash_working_tree
@@ -167,13 +134,11 @@ def test_plan_local_commits_explicit_request():
 
 
 def test_plan_commits_request_exceeds_local_warns():
-    """Asking to undo 5 when only 2 are local-only → 2 auto + report
-    about the surplus."""
     p = rollback.plan_rollback(_state(ahead=2), commits=5)
-    assert p.reset_commits == 2  # auto half capped at what's local
+    assert p.reset_commits == 2
     assert p.pushed_warning
     assert any("revert PR" in o for o in p.compensation_options)
-    assert any("3" in o for o in p.compensation_options)  # surplus count
+    assert any("3" in o for o in p.compensation_options)
 
 
 def test_plan_caps_to_max_auto_commits():
@@ -192,7 +157,6 @@ def test_plan_caps_explicit_request_too():
         _state(ahead=10), commits=8, max_auto_commits=5,
     )
     assert p.reset_commits == 5
-    # Both messages: cap warning AND no pushed warning (8 <= 10 ahead).
     assert not p.pushed_warning
     assert any("auto cap" in o for o in p.compensation_options)
 
@@ -200,7 +164,6 @@ def test_plan_caps_explicit_request_too():
 def test_plan_negative_commits_treated_as_zero():
     p = rollback.plan_rollback(_state(ahead=3, upstream="origin/main"),
                                 commits=-2)
-    # commits=0 path → undo all local-only, no cap hit (3 < default 5)
     assert p.reset_commits == 3
 
 
@@ -222,12 +185,8 @@ def test_render_report_lists_compensation_options():
     report = rollback.render_report(p)
     assert "Report-only items" in report
     assert "revert PR" in report
-    assert "force" in report  # the pushed_warning message
+    assert "force" in report
 
-
-# ---------------------------------------------------------------------------
-# execute_rollback — integration with real git
-# ---------------------------------------------------------------------------
 
 def test_execute_stash_only(tmp_path):
     cwd = _init_repo(tmp_path)
@@ -238,10 +197,8 @@ def test_execute_stash_only(tmp_path):
     result = rollback.execute_rollback(plan, cwd=cwd)
     assert result.stashed
     assert result.errors == []
-    # Verify the working tree is now clean.
     state_after = rollback.inspect_repo_state(cwd=cwd)
     assert not state_after.working_tree_dirty
-    # Verify the stash carries the reason in its message.
     r = subprocess.run(
         ["git", "stash", "list"], cwd=cwd,
         capture_output=True, text=True,
@@ -264,16 +221,13 @@ def test_execute_reset_undoes_commits(tmp_path):
     result = rollback.execute_rollback(plan, cwd=cwd)
     assert result.reset_commits == 2
     assert result.errors == []
-    # HEAD has moved back.
     head_after = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=cwd,
         capture_output=True, text=True,
     ).stdout.strip()
     assert head_after != head_before
-    # The content is still on disk because reset --soft preserves it.
     assert (tmp_path / "a.txt").exists()
     assert (tmp_path / "b.txt").exists()
-    # And the un-pushed count is back to 0.
     state_after = rollback.inspect_repo_state(cwd=cwd)
     assert state_after.local_commits_ahead == 0
 
@@ -302,10 +256,6 @@ def test_execute_clean_repo_no_ops(tmp_path):
     assert result.errors == []
 
 
-# ---------------------------------------------------------------------------
-# Top-level rollback() helper — dry_run vs execute
-# ---------------------------------------------------------------------------
-
 def test_rollback_dry_run_does_not_mutate(tmp_path):
     cwd = _init_repo(tmp_path)
     (tmp_path / "wip.txt").write_text("dirty\n")
@@ -315,7 +265,6 @@ def test_rollback_dry_run_does_not_mutate(tmp_path):
     assert result is None
     assert plan.stash_working_tree
     assert "rehearsal" in report
-    # Working tree is still dirty.
     state_after = rollback.inspect_repo_state(cwd=cwd)
     assert state_after.working_tree_dirty
 
@@ -332,29 +281,20 @@ def test_rollback_execute_mutates(tmp_path):
     assert not state_after.working_tree_dirty
 
 
-# ---------------------------------------------------------------------------
-# Edge cases
-# ---------------------------------------------------------------------------
-
 def test_detached_head_branch_is_empty(tmp_path):
     cwd = _init_repo(tmp_path)
     _make_commit(cwd, "a.txt")
-    # Detach.
     h = subprocess.run(
         ["git", "rev-parse", "HEAD~1"], cwd=cwd,
         capture_output=True, text=True,
     ).stdout.strip()
     _run(cwd, "git", "-c", "advice.detachedHead=false", "checkout", "-q", h)
     state = rollback.inspect_repo_state(cwd=cwd)
-    assert state.branch == ""  # detached
+    assert state.branch == ""
     assert state.head_hash != ""
 
 
 def test_plan_pushed_warning_when_no_upstream_and_request_exceeds(tmp_path):
-    """No upstream → local_commits_ahead counts from root. Asking for more
-    than that still triggers the pushed_warning because the request
-    is asking to go past what we know to be local."""
-    # 2 commits total, no upstream → ahead == 2.
     cwd = _init_repo(tmp_path)
     _make_commit(cwd, "a.txt")
     state = rollback.inspect_repo_state(cwd=cwd)

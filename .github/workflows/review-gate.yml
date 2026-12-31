@@ -22,15 +22,20 @@ name: Review gate (ms-119 e-4073)
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  # クラウドの Claude Code は commit status を直に書けない (中継が 403 で断る)。
+  # `beacon review done` / `beacon pr merge` が代わりにこの合図を送る (e-7606)。
+  repository_dispatch:
+    types: [beacon-review-gate]
 
 permissions:
   statuses: write        # to POST the commit status
   contents: read
+  pull-requests: read    # to check that the requested sha is the PR head
 
 jobs:
   set-pending:
     # default OFF: skipped until the maintainer sets the repo variable.
-    if: vars.BEACON_REVIEW_GATE_CI == '1'
+    if: vars.BEACON_REVIEW_GATE_CI == '1' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,3 +48,16 @@ jobs:
             --state pending \
             --sha "${{ github.event.pull_request.head.sha }}" \
             --pr "${{ github.event.pull_request.number }}"
+
+  apply-request:
+    if: vars.BEACON_REVIEW_GATE_CI == '1' && github.event_name == 'repository_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set beacon-review-gate = success on the requested PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GATE_REQUEST: ${{ toJSON(github.event.client_payload) }}
+          GATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/review-gate-ci.py apply-request

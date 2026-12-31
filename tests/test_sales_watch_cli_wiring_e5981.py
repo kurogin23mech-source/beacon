@@ -1,22 +1,3 @@
-"""新設した CLI 動詞が env を正しく写して両フロントで一致することの試験 (ms-160 e-5981).
-
-なぜ「旗の名前が bash と python で揃っている」だけでは足りないか — この PR 自身が
-その反例を踏んだ。``cmd_meeting_reschedule`` (python) は BEACON_MTG_CAL_NS /
-BEACON_MTG_CAL_ACCT を読むのに、両フロントの ``meeting reschedule`` には対応する旗が
-無く、CLI 経由では**カレンダーの割り当てを渡せなかった**。名前の一致を見る
-``scripts/check-cli-help-drift.py`` はこれを検出できない (揃っていない旗は、両方に
-無ければ揃っている)。抜けていたのは **旗 → env の写像**そのもの。
-
-そこでこれらは、実際にコマンドを起動して ``commands.py`` に渡る env を捕まえ、
-
-  * 動詞ごとに期待する env が揃って渡ること (写像の取りこぼしを検出)、
-  * bash と Windows/pipx の 2 フロントが**同じ env** を作ること (片側だけ直す drift)、
-  * 必須引数が欠けたときに非ゼロで止まること (silent no-op を作らない)、
-
-を固定する。``commands.py`` は env をそのまま印字するスタブに差し替えるので、
-プロジェクトの実データには一切触れない。
-"""
-
 from __future__ import annotations
 
 import json
@@ -30,7 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 観測したい env だけを拾う (無関係な BEACON_* の揺れでテストが割れないように)。
 WATCHED_PREFIXES = ("BEACON_SEND_", "BEACON_WATCH_", "BEACON_ACCOUNT_ID",
                     "BEACON_TS_", "BEACON_RFC822_MSGID", "BEACON_JSON")
 
@@ -47,14 +27,6 @@ print(json.dumps({"subcmd": sys.argv[1], "env": keys}, ensure_ascii=False))
 
 @pytest.fixture
 def stub_tree(tmp_path):
-    """commands.py を「渡された env を印字するだけ」に差し替えた、隔離された影の木。
-
-    ``bin/beacon`` は ``BEACON_DIR="$(dirname $0)/.."`` で自分の位置から
-    ``COMMANDS_PY`` を**無条件に決める**ので、env で差し替えることはできない
-    (実際にこの試験を書く途中で、env 上書きのつもりが本物のプロジェクトへ
-    書き込みが走った)。``bin/`` ごと temp へ写し、その隣に stub の ``lib/`` を
-    置くことで、フロントエンドは本物のまま実データから構造的に切り離す。
-    """
     shutil.copytree(ROOT / "bin", tmp_path / "bin")
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -66,7 +38,6 @@ def stub_tree(tmp_path):
 
 
 def _run_bash(stub_tree, argv):
-    """影の木の bin/beacon を叩く (本物の repo の lib/ には決して届かない)。"""
     env = dict(os.environ)
     env.pop("BEACON_PROJECT_FILE", None)
     proc = subprocess.run(
@@ -76,7 +47,6 @@ def _run_bash(stub_tree, argv):
 
 
 def _run_python(stub_tree, argv):
-    """Windows/pipx 経路。dispatch を同一プロセスで駆動し、spawn を捕まえる。"""
     sys.path.insert(0, str(ROOT))
     import beacon_cli.dispatch as d
 
@@ -99,7 +69,6 @@ def _run_python(stub_tree, argv):
     return rc, captured
 
 
-# --- 動詞 → (argv, 期待する subcmd, 期待する env の部分集合) ---------------------
 CASES = [
     (["watch", "set", "act-1", "--channel", "email",
       "--thread", "th-9", "--cadence", "30"],
@@ -127,7 +96,6 @@ CASES = [
      "sales_account_resolve",
      {"BEACON_SEND_LABEL": "会社", "BEACON_SEND_SERVICE": "gmail"}),
 
-    # 署名: --clear は値と別スロットで渡り、判定は python 側に委ねる (共存拒否の唯一点)。
     (["sales", "identity", "signature", "会社", "--clear"],
      "sales_account_signature",
      {"BEACON_SEND_LABEL": "会社", "BEACON_SEND_SIGNATURE_CLEAR": "1"}),
@@ -158,7 +126,6 @@ CASES = [
 @pytest.mark.parametrize("argv,subcmd,expected", CASES,
                          ids=[" ".join(c[0][:3]) for c in CASES])
 def test_bash_frontend_maps_flags_to_env(stub_tree, argv, subcmd, expected):
-    """bash 側が各旗を期待する env に写すこと (写像の取りこぼしを検出)。"""
     proc = _run_bash(stub_tree, argv)
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout.strip().splitlines()[-1])
@@ -170,7 +137,6 @@ def test_bash_frontend_maps_flags_to_env(stub_tree, argv, subcmd, expected):
 @pytest.mark.parametrize("argv,subcmd,expected", CASES,
                          ids=[" ".join(c[0][:3]) for c in CASES])
 def test_python_frontend_maps_flags_to_env(stub_tree, argv, subcmd, expected):
-    """Windows/pipx 側も同じ写像であること (片側だけ直す drift を止める)。"""
     rc, cap = _run_python(stub_tree, argv)
     assert rc == 0, cap
     assert cap["subcmd"] == subcmd
@@ -181,11 +147,6 @@ def test_python_frontend_maps_flags_to_env(stub_tree, argv, subcmd, expected):
 @pytest.mark.parametrize("argv,subcmd,expected", CASES,
                          ids=[" ".join(c[0][:3]) for c in CASES])
 def test_both_frontends_agree(stub_tree, argv, subcmd, expected):
-    """同じ入力に対し bash と python が **同一の env** を作ること。
-
-    meeting reschedule のカレンダー旗欠落は、片側にだけ旗があれば起きる型。
-    名前の一致 (cli-help-drift) ではなく写した値そのものを突き合わせる。
-    """
     proc = _run_bash(stub_tree, argv)
     assert proc.returncode == 0, proc.stderr
     bash_env = json.loads(proc.stdout.strip().splitlines()[-1])["env"]
@@ -198,7 +159,6 @@ def test_both_frontends_agree(stub_tree, argv, subcmd, expected):
             f"{k}: bash={bash_env.get(k)!r} python={py_env.get(k)!r}")
 
 
-# --- 必須引数が欠けたら止まること (silent no-op を作らない) --------------------
 MISSING = [
     (["watch", "set", "act-1"], "--channel なし"),
     (["watch", "clear"], "work-item-id なし"),

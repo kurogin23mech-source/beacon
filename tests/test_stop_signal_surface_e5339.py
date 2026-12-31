@@ -1,13 +1,3 @@
-"""ms-146 e-5339: the mechanism surfaces "そろそろ切り上げでは？" where the owner
-actually looks — `beacon status` (human + JSON, the latter is what
-/beacon-session-start reads) and `beacon target instances`.
-
-The signal has to reach the person who cannot stop, and that person is precisely
-the one who will not go looking for it. So it rides the status screen they open
-anyway — but ONLY when something actually trips, because a permanently-present
-"signals" section is one the reader learns to skim past.
-"""
-
 import json
 import os
 import sys
@@ -16,11 +6,11 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_milestone  # noqa: E402
-import cmd_target  # noqa: E402
-import occupation  # noqa: E402
-import target_engine as te  # noqa: E402
+import commands
+import cmd_milestone
+import cmd_target
+import occupation
+import target_engine as te
 
 
 UNDERTAKING = {
@@ -68,12 +58,7 @@ def _spend(amount, moved="効いた", linked=""):
             "linked_id": linked}
 
 
-# ---------------------------------------------------------------------------
-# The aggregate read.
-# ---------------------------------------------------------------------------
-
 def test_no_rows_when_nothing_trips():
-    """Silence is the normal state — that is what makes a row meaningful."""
     data = _project([_rec(evidence=[_spend(1)])])
     assert occupation.stop_signal_rows(data) == []
 
@@ -95,7 +80,6 @@ def test_a_stalled_target_shows_up():
 
 
 def test_a_finished_target_is_not_told_to_stop():
-    """Telling someone to stop work they already stopped is noise."""
     data = _project([_rec(status="done", evidence=[_spend(9)])])
     assert occupation.stop_signal_rows(data) == []
 
@@ -106,16 +90,11 @@ def test_a_cancelled_target_is_not_told_to_stop():
 
 
 def test_built_in_classes_contribute_nothing():
-    """A milestone declares no budget / stall tracking, so it is not force-fitted."""
     data = {"name": "t", "profession": "dev",
             "milestones": [{"id": "ms-1", "title": "M", "status": "in_progress",
                             "entries": []}]}
     assert occupation.stop_signal_rows(data) == []
 
-
-# ---------------------------------------------------------------------------
-# The projection carries it, so every renderer reads one shape.
-# ---------------------------------------------------------------------------
 
 def test_the_projection_carries_the_signals():
     rec = _rec(evidence=[_spend(5)])
@@ -127,10 +106,6 @@ def test_the_projection_carries_an_empty_list_when_quiet():
     rec = _rec(evidence=[_spend(1)])
     assert te.project_target(UNDERTAKING, rec)["detail"]["stop_signals"] == []
 
-
-# ---------------------------------------------------------------------------
-# CLI: status (human + JSON) and instances.
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def proj(tmp_path, monkeypatch):
@@ -172,13 +147,11 @@ def test_status_prints_the_section_when_something_trips(proj, capsys):
 
 
 def test_status_stays_silent_when_nothing_trips(quiet_proj, capsys):
-    """A section that is always there is a section the reader stops seeing."""
     cmd_milestone.cmd_milestone_list()
     assert "そろそろ切り上げでは？" not in capsys.readouterr().out
 
 
 def test_status_never_moves_or_closes_the_target(proj):
-    """設計方針2: the mechanism reports, the human decides. Read-only."""
     before = (proj / ".beacon" / "project.json").read_text(encoding="utf-8")
     cmd_milestone.cmd_milestone_list()
     assert (proj / ".beacon" / "project.json").read_text(encoding="utf-8") \
@@ -198,8 +171,6 @@ def test_status_json_carries_the_signals_for_session_start(proj, monkeypatch,
 
 def test_status_json_key_is_present_but_empty_when_quiet(quiet_proj,
                                                          monkeypatch, capsys):
-    """The key always exists so a reader never has to guess between "quiet" and
-    "this version does not report signals"."""
     monkeypatch.setenv("BEACON_JSON", "1")
     cmd_milestone.cmd_milestone_list()
     assert json.loads(capsys.readouterr().out)["stop_signals"] == []

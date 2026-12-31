@@ -1,21 +1,10 @@
-"""Structural leak guard: tests can't create prod projects (ms-123 / e-4029).
-
-The 48 ``phase4-test`` residue projects leaked because a test created projects
-on the production cloud without teardown. This suite pins the two-layer fix:
-
-  第一層 — ``guard_prod_project_write`` raises in a test context targeting prod,
-           and is a no-op for local/staging or normal (non-test) CLI use.
-  第二層 — ``disposable_project`` always cleans up on exit, even when the test
-           body raises (teardown can't be forgotten).
-"""
-
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import cloud_write_guard as cwg  # noqa: E402
+import cloud_write_guard as cwg
 
 
 class TestIsProdApiUrl(unittest.TestCase):
@@ -33,7 +22,7 @@ class TestIsProdApiUrl(unittest.TestCase):
             "http://localhost:8000",
             "http://127.0.0.1:8080",
             "https://staging.example.com",
-            "https://beacon-ai.dev.evil.com",  # suffix trick must NOT match
+            "https://beacon-ai.dev.evil.com",
             "",
         ):
             self.assertFalse(cwg.is_prod_api_url(url), url)
@@ -41,12 +30,10 @@ class TestIsProdApiUrl(unittest.TestCase):
 
 class TestGuardProjectCreate(unittest.TestCase):
     def setUp(self):
-        # Snapshot + isolate the env this guard reads.
         self._saved = {k: os.environ.get(k) for k in (
             "BEACON_TEST_MODE", "PYTEST_CURRENT_TEST",
             "BEACON_ALLOW_PROD_TEST_WRITE",
         )}
-        # Force a known test-context state (pytest sets PYTEST_CURRENT_TEST).
         os.environ["BEACON_TEST_MODE"] = "1"
         os.environ.pop("BEACON_ALLOW_PROD_TEST_WRITE", None)
 
@@ -62,32 +49,22 @@ class TestGuardProjectCreate(unittest.TestCase):
             cwg.guard_prod_project_write("https://beacon-ai.dev")
 
     def test_allows_local_in_test_context(self):
-        cwg.guard_prod_project_write("http://localhost:8000")  # no raise
+        cwg.guard_prod_project_write("http://localhost:8000")
 
     def test_escape_hatch_allows_prod(self):
         os.environ["BEACON_ALLOW_PROD_TEST_WRITE"] = "1"
-        cwg.guard_prod_project_write("https://beacon-ai.dev")  # no raise
+        cwg.guard_prod_project_write("https://beacon-ai.dev")
 
     def test_noop_outside_test_context(self):
-        # Not a test context → guard is inert even against prod.
         os.environ.pop("BEACON_TEST_MODE", None)
         os.environ.pop("PYTEST_CURRENT_TEST", None)
         try:
-            cwg.guard_prod_project_write("https://beacon-ai.dev")  # no raise
+            cwg.guard_prod_project_write("https://beacon-ai.dev")
         finally:
             os.environ["BEACON_TEST_MODE"] = "1"
 
 
 class TestGuardBusWrite(unittest.TestCase):
-    """ms-108 e-5194 follow-up: the bus-post choke point.
-
-    guard_prod_project_write only covered project *creation*, so a test that
-    posted to the bus of an already-existing prod project slipped through —
-    the exact leak that let a non-hermetic operation-trigger unit test spray
-    op-1 "test" events onto the live bus every suite run. Pin the same
-    test-context / prod-target / escape-hatch semantics for bus posts.
-    """
-
     def setUp(self):
         self._saved = {k: os.environ.get(k) for k in (
             "BEACON_TEST_MODE", "PYTEST_CURRENT_TEST",
@@ -108,26 +85,22 @@ class TestGuardBusWrite(unittest.TestCase):
             cwg.guard_prod_bus_write("https://beacon-ai.dev")
 
     def test_allows_local_in_test_context(self):
-        cwg.guard_prod_bus_write("http://localhost:8000")  # no raise
+        cwg.guard_prod_bus_write("http://localhost:8000")
 
     def test_escape_hatch_allows_prod(self):
         os.environ["BEACON_ALLOW_PROD_TEST_WRITE"] = "1"
-        cwg.guard_prod_bus_write("https://beacon-ai.dev")  # no raise
+        cwg.guard_prod_bus_write("https://beacon-ai.dev")
 
     def test_noop_outside_test_context(self):
         os.environ.pop("BEACON_TEST_MODE", None)
         os.environ.pop("PYTEST_CURRENT_TEST", None)
         try:
-            cwg.guard_prod_bus_write("https://beacon-ai.dev")  # no raise
+            cwg.guard_prod_bus_write("https://beacon-ai.dev")
         finally:
             os.environ["BEACON_TEST_MODE"] = "1"
 
 
 class TestApiClientBusPostGuarded(unittest.TestCase):
-    """The guard is wired into EVERY bus-mutating ApiClient verb (ms-108 e-5216),
-    so even a test whose own mock is misconfigured (the failure mode that caused
-    this leak) cannot reach the live bus through ANY bus-write door."""
-
     def setUp(self):
         self._saved = os.environ.get("BEACON_TEST_MODE")
         os.environ["BEACON_TEST_MODE"] = "1"
@@ -150,7 +123,6 @@ class TestApiClientBusPostGuarded(unittest.TestCase):
             )
 
     def test_advance_bus_cursor_blocks_prod_in_test_context(self):
-        # e-5216: advancing a live recipient's cursor from a test = silent event skip.
         with self.assertRaises(RuntimeError):
             self._prod_client().advance_bus_cursor(
                 "beacon-b95643", "recipient-1", "2026-08-14T00:00:00Z")
@@ -166,9 +138,6 @@ class TestApiClientBusPostGuarded(unittest.TestCase):
             self._prod_client().issue_bus_envelope("beacon-b95643", tier="T1")
 
     def test_guard_raises_distinguishable_subclass(self):
-        # e-5300: the guard raises ProdWriteBlocked (a RuntimeError subclass) so a
-        # caller with a broad `except RuntimeError` fallback can tell it apart and
-        # re-raise instead of swallowing it into a degraded path.
         import cloud_write_guard
         with self.assertRaises(cloud_write_guard.ProdWriteBlocked):
             self._prod_client().post_bus_event(
@@ -180,9 +149,6 @@ class TestApiClientBusPostGuarded(unittest.TestCase):
                 "beacon-b95643", "evt-1", decision="approve")
 
     def test_sister_verbs_allow_local_in_test_context(self):
-        # local target → guard is inert; the verbs proceed to POST (which then fails
-        # on the fake transport, NOT on the guard). We only assert the guard did not
-        # raise RuntimeError with the guard's prod-refusal message.
         import api_client
         client = api_client.ApiClient("http://localhost:8000", token="x")
         for call in (
@@ -194,14 +160,12 @@ class TestApiClientBusPostGuarded(unittest.TestCase):
         ):
             try:
                 call()
-            except Exception as exc:  # transport error is fine; guard-refusal is not
+            except Exception as exc:
                 self.assertNotIn("refusing to post a bus event", str(exc))
                 self.assertNotIn("refusing to write", str(exc))
 
 
 class _FakeClient:
-    """Records create/archive calls; create honors the guard via base_url."""
-
     def __init__(self, base_url="http://localhost:8000"):
         self._base_url = base_url
         self.created = []
@@ -227,14 +191,13 @@ class TestDisposableProject(unittest.TestCase):
         with cwg.disposable_project(c, "p-1", "temp") as pid:
             self.assertEqual("p-1", pid)
         self.assertEqual(["p-1"], c.created)
-        self.assertEqual(["p-1"], c.archived)  # default cleanup archived it
+        self.assertEqual(["p-1"], c.archived)
 
     def test_cleans_up_even_on_exception(self):
         c = _FakeClient()
         with self.assertRaises(ValueError):
             with cwg.disposable_project(c, "p-2", "temp"):
                 raise ValueError("boom")
-        # teardown ran despite the exception — no leak
         self.assertEqual(["p-2"], c.archived)
 
     def test_custom_cleanup_callback(self):
@@ -245,11 +208,9 @@ class TestDisposableProject(unittest.TestCase):
         ):
             pass
         self.assertEqual(["p-3"], seen)
-        self.assertEqual([], c.archived)  # default cleanup NOT used
+        self.assertEqual([], c.archived)
 
     def test_custom_cleanup_exception_propagates(self):
-        # ms-123 review: a custom teardown that raises must NOT be hidden — it
-        # propagates out of the context manager (the failure is visible).
         c = _FakeClient()
 
         def boom_cleanup(cl, pid):
@@ -260,10 +221,6 @@ class TestDisposableProject(unittest.TestCase):
                 pass
 
     def test_default_cleanup_swallows_but_warns_on_failure(self):
-        # ms-123 review (AX+maintainability consensus): the DEFAULT cleanup
-        # swallows so it never masks the test body's result, but it must SURFACE
-        # the failure on stderr (a failed cleanup is the leak this guards) with a
-        # manual-recovery command — not silently swallow.
         import io
         import contextlib
 
@@ -280,7 +237,7 @@ class TestDisposableProject(unittest.TestCase):
         self.assertIn("p-5", msg)
         self.assertIn("FAILED", msg)
         self.assertIn("beacon project cleanup --confirm", msg)
-        self.assertEqual([], c.archived)  # archive never happened
+        self.assertEqual([], c.archived)
 
 
 if __name__ == "__main__":

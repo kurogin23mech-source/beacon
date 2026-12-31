@@ -168,6 +168,18 @@ target-close のペア (思想 + 目的達成) は judge-run と人間ゲート�
 - kernel が原典 / diff を取れずエラー終了したら、そのエラーをユーザーに提示して
   中止 (原典無しの思想レビューは無効)。
 
+#### 2 回目以降のレビュー (bundle に `followup` があるとき)
+
+同じ種別のレビューが前にも記録されている PR では、bundle は **前回の版からの差分** と
+**前回の指摘** だけを運ぶ (ms-188)。main を取り込んだ分は含まれない。judge が何を見るかは
+`followup.contract` に書いてあるので、bundle をそのまま渡せばよい。1 回目が見逃した、
+差分に無い問題は拾えない。PR 全体を見直したいと人が言ったときだけ `--full` を付ける。
+
+- `artifact.content` が空なら、前回から PR の変更は無い (main を取り込んだだけなど)。
+  その種別は judge を起動せず、`beacon review done --type <種別> --pr <n> --unchanged` で
+  記録する (`--no-findings` は使わない)。前回の指摘は次の回に引き継がれる
+- 前回の版からたどれないときは `followup` が無く、`gaps` に理由が出て、全体の差分が入る
+
 ### Step 3: 判定サブエージェントを起動する (独立性の構造保証)
 
 **ここが核心**。**Agent tool** で **新しいサブエージェント** を起動する。これは
@@ -180,7 +192,7 @@ target-close のペア (思想 + 目的達成) は judge-run と人間ゲート�
    - AX → `cat "$(beacon _install-root)/skills/ax-review/SKILL.md"`
    - 思想 → `cat "$(beacon _install-root)/skills/philosophy-review/SKILL.md"`
 2. **kernel bundle**: Step 2 の JSON をそのまま (origin = 原典本文、artifact =
-   差分、independence_contract、mode)。
+   差分、independence_contract、mode、2 回目以降なら followup)。
 3. **出力指示**: 「instrument skill が定める JSON スキーマだけを返せ。散文の前置き
    を付けるな」。
 
@@ -229,14 +241,21 @@ judge に入れると bundle の外から実装者由来の文脈が再流入し
 
 ### Step 4: findings を集約して提示する
 
-各判定エージェントが返した JSON findings を集める。
+各判定エージェントが返した JSON の `findings` (直す候補) を集める。軽い気づきを書く欄は
+無い (ms-188: 放置すると実害が出るものだけを指摘させる)。judge が別の欄や散文で軽い
+気づきを返してきても、提示も保存もしない。
 
 - **dedup**: パネル (複数モデル / レンズ) が同じ欠陥を別々に挙げたら 1 件に統合
   し、「N 体中 M 体が指摘」と合意度を添える (多視点の価値は合意度で見える)。
-- **severity 順**に並べて提示する (AX: high / misleading / medium / low、思想:
-  high / medium / low)。
+- **severity 順**に並べて提示する。**語彙は種別ごとに違う** —— AX は
+  `顧客に届く` / `手が失われる・二重になる` / `人の手間が増える` (直交して
+  `detectability` が `silent` / `misleading` / `visible`)、保守性は
+  `high` / `medium`、思想は `high` / `medium` / `low`。種別をまたいで 1 本に並べる
+  ときは、種別名を添えて値を言い換えずに出す (言い換えると、どの基準で重いのかが辿れなくなる)。
 - 各 finding は instrument skill のスキーマのまま見せる (AX: principle / defect /
-  why_ai_errs / structural_fix、思想: spec_ref / promised / implemented / drift)。
+  what_goes_wrong / structural_fix、保守性: principle / observed /
+  likely_change / missed_location / breakage / why_undetected / structural_fix、思想: spec_ref / promised / implemented /
+  drift)。
 - 判定エージェントが返した `skill_gaps` を必ず 1 か所に集約して提示する (=
   レビュー Capability 自身の改善入力)。
 
@@ -249,14 +268,20 @@ drift、直すか?」の提示まで。gate 化して作業を止めない。ユ
 - **記録して後で** → Step 6 のポータブル出力へ。
 - **却下** → 却下理由を 1 行添えて終わり (findings は消さず提示済みログに残す)。
 
+**`findings` の全件を直す義務は無い。** 却下は正当な選択肢で、judge の指摘は額面で
+採らず自分で再現してから決める (judge は存在しない関数名を挙げたり、姉妹の挙動を
+逆に述べたりする)。ただし **却下には理由の 1 行が要る** —— 理由を書けないものは、
+却下ではなく未対応である。
+
 ### Step 6 (任意, e-3891): ポータブル出力
 
 findings を対象リポ / チームに運べる形に配線する。ユーザーが望む出力先を選ぶ:
 
 - **PR コメント**: `gh pr comment <n> -b "<findings 要約>"` で PR に残す (PR レビュー
   の一部として)。
-- **レポート doc**: `beacon doc add --scope report --title "AX review: <target>"
-  --stdin` で監査可能な記録として保存。
+- **レポート doc**: `beacon doc add "<種別> review: <target>" --scope report --stdin`
+  で監査可能な記録として保存。**題名は位置引数** (`--title` という旗は無く、渡すと
+  エラーで落ちる)。
 - **Beacon task 化 (optional 増強)**: high / misleading の finding を
   `beacon task add "<structural_fix>" -m <ms-id> --untriaged` で follow-up task にする
   (ms-126: レビュー由来の派生タスクは優先度未判断なので `--untriaged` sentinel で起票 =
@@ -303,6 +328,17 @@ objective / acceptance)・`artifact` (= 任意の差分)・`judge_contract`・`v
    `dispositions` は bundle の `backlog` の各タスクに対応 (未着手 highest/high)。judge は
    実コードで「実は done か」を確認し、まだ必要なら `blocks-attainment`、要件変更で不要
    なら `superseded` + 理由、を判定する。**silent に飛ばさない**。
+
+   **`verdict` を下げる理由になるのは、受入条件そのものの未達だけ** (ms-119 e-7554)。
+   体裁 —— 説明文の誤り、表記の揺れ、語の選び方、書き方の好み —— は、それだけを理由に
+   `partial` / `not-met` に落としてはならない。受入条件が実コードで満たされているなら
+   `met` にし、気づきは書かない。コメントと docstring の内容も見ない。
+
+   **この緩和は体裁にだけ掛かる。** 受入条件が実際に満たされていないときは、どれほど
+   些細に見えても `partial` / `not-met` を付ける。このレビューは完了を止める関門で
+   あり、**甘くする方向の誤りは、未達のまま完了を通してしまう** —— 「掃除機がある ≠
+   掃除した」の穴はここで開く。迷ったら下げる側に倒す (他の 3 種別は、害を
+   書けないものを出さない。ここだけ逆なのは、完了を止める関門だから)。
 
 judge には **repo の読み取りを許す** (実コード検証が仕事)。だが**実装者セッションの
 会話文脈・コミットの意図説明は渡さない** (文脈ゼロの計器)。**あなた (実装者) は証拠を
@@ -375,11 +411,14 @@ PR レビュー (`/review` / `/code-review`) の中で「この変更の AX は�
 # 判断した「今直す / 記録して後で / 却下」がそのまま各 finding の disposition。
 beacon review done --type <ax|maintainability> --pr <n> \
   --adjudication-summary "<採否の総括 1 行 (例: ax 4件中3件採用・1件却下)>" \
-  --adjudications '[{"finding":"<id/要約>","disposition":"accepted|declined|deferred","rationale":"<なぜ>"}]'
+  --adjudications '[{"finding":"<judge の言葉で: どこで何が起きるか>","disposition":"accepted|declined|deferred","rationale":"<なぜ>"}]'
 ```
 
-**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudication-summary` /
-`--adjudications`) か、**findings が 0 件だったことの明示** (`--no-findings`) が
+**findings が 1 件でもあれば `--adjudications` が要る** (総括だけだとコマンドが断る)。`finding` の
+文は、次の回の judge に「前回の指摘」として渡る。`rationale` は渡らない。
+
+**採否の記録は必須** (ms-166 e-6997): 採否 (`--adjudications`、target のレビューなら
+`--adjudication-summary` でもよい) か、**findings が 0 件だったことの明示** (`--no-findings`) が
 無いと、`beacon review done` は関門を開けずに非 0 で終わる。
 
 ```bash

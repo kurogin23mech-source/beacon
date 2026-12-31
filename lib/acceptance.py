@@ -1,86 +1,24 @@
-"""受入条件 (acceptance criteria) を節に切り出し、節ごとの判定を扱う (ms-166 e-6898).
-
-なぜ在るか
-----------
-タスクを done にするとき、そのタスク自身が書いた「Done when」の各節が満たされた
-かを、誰も機械で突き合わせていなかった。判定は AI の自己申告だけで通り、未達でも
-done にできた。
-
-実例 (2026-10-08 に確定): e-6600 の受入条件は 3 節あり、3 つ目は「規則が work-item
-class 共通 (sales/dev で分岐しない)」だった。実際には cancel について開発と営業で
-規則が分岐しており、しかも営業の方が厳しい逆向きの非対称が残っていた。実装者自身が
-最後のコミットで「全 work-item class で同一の規則」という主張を撤回しており、
-撤回したうえで done のままだった。
-
-機械は「節が意味的に満たされたか」を判定できない
---------------------------------------------------
-だからこの module は **判定しない**。やるのは次の 2 つだけ:
-
-1. 受入条件の文章を**節に切り出す** (= 何個の主張があるかを数える)
-2. 呼び出し側が出した節ごとの判定が、**節を網羅しているか**を検査する
-
-意味の判定は人 / AI が行い、その主張と根拠が記録に残る。残るから後から
-「どの節をどう満たしたと主張したか」を引けるし、嘘なら嘘だったと分かる。
-これは「正しさの保証」ではなく「主張の記録義務」で、機械で閉じられるのは後者だけ。
-
-節の切り出し方
---------------
-実データ 4 形式を測って決めた (``tests/test_acceptance_adjudication_e6898.py``):
-
-* 箇条書き行 (``- ...``) — e-6621 / e-6633 がこの形
-* 番号付き行 (``1. ...`` / ``2) ...``) — e-6918 / e-6937 / e-6923 がこの形
-* 行内番号 (``(1) ...`` / ``1) ...``) — e-6890 / e-6891 / e-6893 / e-2420 がこの形
-* ``" / "`` 区切りの 1 段落 — e-6911 / e-6898 / e-6899 がこの形
-
-曖昧さの少ない順に試し、どれでも割れなければ全文を 1 節として扱う (= 0 節には
-しない。0 節は「検査すべきものが無い」と読めてしまい、関門の抜け道になる)。
-
-**確信が持てない場合がある。** 番号による列挙らしさが在るのに規則的に割れない
-文面 (実データに 88 件) は、``" / "`` で割ると項目の内側を切る —— 実例 e-2445 は
-「CLI / Web UI」の内側で切れ、節が意味を成さない断片になっていた。この場合は
-割らずに ``UNCERTAIN`` を併せて返し、呼び出し側が人に見せる。黙って断片への判定を
-要求しない (ms-166 e-6898 の独立レビュー AX high)。
-"""
-
 import re
 from typing import Dict, List, Optional, Tuple
 
-#: 節ごとに出せる判定。``met`` 以外は「未達の節」として記録に残る。
 VERDICTS = ("met", "partial", "not-met")
 
-#: 受入条件そのものが無いタスクを done にしたときに記録する状態。
-#:
-#: 受入条件が空だからといって関門を素通りさせると、「条件を書かない / 消す」が
-#: そのまま抜け道になる (AC 3 項目目)。数えられる状態として必ず残し、
-#: ``census_missing_criteria`` が母集団を出せるようにする。
 NO_CRITERIA = "no-criteria"
 
-#: 節ごとの判定を出さずに意図的に通したときに記録する状態 (= 債務)。
 WAIVED = "waived"
 
 _NUMBERED_LINE = re.compile(r"^\s*(\d+)\s*[.)、]\s*(.+)$")
 _BULLET_LINE = re.compile(r"^\s*[-*・]\s+(.+)$")
-# 行内番号は 2 綴りある: 括弧付き `(1) ` と裸の `1) `。どちらも「文の中で N 項目を
-# 列挙する」同じ意図を表す。裸の方は本文中の参照 (`過去の判断 (1) と (2)`) と
-# 見分けがつきにくいので、下の ``_split_inline_numbers`` が「1 から始まる連番」
-# であることを追加で要求する。
 _INLINE_NUMBER = re.compile(r"\(?(\d+)\)\s*")
 
-# 番号による列挙が在ることだけを見る検出器 (切り出しの確信度判定に使う)。
 _ANY_NUMBER_MARKER = re.compile(r"(?:^|[\s(])(\d+)[.)]\s")
 
 
 def _normalize(clause: str) -> str:
-    """節の中の折り返し (改行 / 連続空白) を 1 スペースに畳む。
-
-    節の切り出し自体は正しくても、原文の折り返しが残ると表示とエラー文が
-    読みにくい。意味は変えず見た目だけ整える。
-    """
     return re.sub(r"\s+", " ", clause).strip()
 
 
 def _collect_prefixed_lines(text: str, pattern) -> List[str]:
-    """``pattern`` に一致する行を節として集め、続きの行は直前の節に足す。"""
     found: List[str] = []
     for line in text.splitlines():
         m = pattern.match(line)
@@ -92,20 +30,6 @@ def _collect_prefixed_lines(text: str, pattern) -> List[str]:
 
 
 def _split_inline_numbers(text: str) -> List[str]:
-    """``(1) … (2) …`` / ``1) … 2) …`` 形の行内番号で割る。
-
-    本文中の番号参照を節区切りと誤読しないため、2 つ条件を課す:
-
-    * 最初の番号が先頭近くに在る (文の途中から始まる番号は参照)
-    * 番号が ``1`` から始まる連番である (``(1) と (2) を踏まえている`` のような
-      参照は連番に見えることもあるが、先頭条件と併せればほぼ落ちる)
-
-    裸の ``N)`` を拾うのは ms-166 e-6898 の独立レビュー (AX high) の指摘による。
-    実データ (このリポジトリの受入条件 1786 件) に ``1) … 2) … 3) …`` を改行なし
-    で書く形が多数在り、拾えないと ``" / "`` 分割に落ちて **文の途中で切れる**。
-    実例 e-2420 は 3 項目以上が 1 節に潰れ、e-2445 は「CLI / Web UI」の内側で
-    切れて意味を成さない断片になっていた。
-    """
     marks = list(_INLINE_NUMBER.finditer(text))
     if len(marks) < 2:
         return []
@@ -124,13 +48,6 @@ def _split_inline_numbers(text: str) -> List[str]:
 
 
 def _split_outside_parens(text: str, sep: str) -> List[str]:
-    """括弧の外に在る ``sep`` だけで割る。
-
-    受入条件の文章は括弧内に補足を持つことが多く (例 ``(どの種別が存在するか /
-    綴りの近い候補を添える)``)、素の ``str.split`` はその中の区切りでも割って
-    しまう。節を文の途中で切ると、関門は意味を成さない断片への判定を要求する
-    ことになるので、深さを見て外側だけで割る。
-    """
     opens, closes = "([（「『【", ")]）」』】"
     out, buf, depth, i = [], [], 0, 0
     while i < len(text):
@@ -150,36 +67,11 @@ def _split_outside_parens(text: str, sep: str) -> List[str]:
     return [p for p in out if p]
 
 
-#: ``split_clauses_with_confidence`` が返す確信度。
-#:
-#: ``uncertain`` は「節に割れた / 割れなかった結果に自信が無い」状態。節を文の
-#: 途中で切ると、関門は意味を成さない断片への判定を要求することになるので、
-#: 黙って進めずに呼び出し側へ伝える (ms-166 e-6898 の独立レビュー AX high)。
 CONFIDENT = "confident"
 UNCERTAIN = "uncertain"
 
 
 def split_clauses_with_confidence(text: str) -> Tuple[List[str], str]:
-    """節に切り出し、その切り出しに確信が持てるかを併せて返す。
-
-    実データで観測した形式を、曖昧さの少ない順に試す:
-
-    1. 箇条書き行 (``- `` / ``* ``)
-    2. 番号付き行 (``1. `` / ``2) ``)
-    3. 行内番号 (``(1) `` / ``1) ``、1 からの連番で先頭近くから始まるもの)
-    4. ``" / "`` 区切り (括弧の外だけ)
-
-    どれでも割れなければ全文を 1 節として扱う。**0 節にはしない** —— 0 節は
-    「検査すべきものが無い」と読めてしまい、関門の抜け道になる。
-
-    確信が持てないのは次の 2 つ:
-
-    * 番号による列挙らしさ (``N.`` / ``N)`` が 2 個以上) が在るのに 1〜3 の
-      どれでも割れなかった。番号の付け方が不規則なので、``" / "`` で割ると
-      項目の内側を切る (実例 e-2445: 「CLI / Web UI」の内側で切れた)。
-      この場合は ``" / "`` 分割を **使わず** 全文 1 節にして不確実と伝える。
-    * ``" / "`` 分割を採ったが、番号列挙も混じっている。
-    """
     text = (text or "").strip()
     if not text:
         return [], CONFIDENT
@@ -195,8 +87,6 @@ def split_clauses_with_confidence(text: str) -> Tuple[List[str], str]:
 
     numbered_looking = len(_ANY_NUMBER_MARKER.findall(text)) >= 2
     if numbered_looking:
-        # 番号で列挙されているのに規則的に割れない。" / " で割ると項目の内側を
-        # 切るので、割らずに不確実と伝える方を選ぶ (断片への判定を要求しない)。
         return [_normalize(text)], UNCERTAIN
 
     slashed = _split_outside_parens(text, " / ")
@@ -207,7 +97,6 @@ def split_clauses_with_confidence(text: str) -> Tuple[List[str], str]:
 
 
 def split_clauses(text: str) -> List[str]:
-    """節のリストだけを返す (確信度を要らない呼び出し側のための薄い口)。"""
     clauses, _confidence = split_clauses_with_confidence(text)
     return clauses
 
@@ -217,13 +106,6 @@ def clause_count(text: str) -> int:
 
 
 def parse_verdict_arg(raw: str, total: int) -> Tuple[int, str, str]:
-    """``"2:partial:根拠"`` 形の 1 件を ``(index, verdict, evidence)`` に解く。
-
-    index は 1 始まり (人が読む受入条件の番号と揃える)。
-
-    Raises:
-        ValueError: 形が違う / 番号が範囲外 / 未知の判定語。回復できる文面にする。
-    """
     raw = (raw or "").strip()
     if not raw:
         raise ValueError(
@@ -255,12 +137,6 @@ def parse_verdict_arg(raw: str, total: int) -> Tuple[int, str, str]:
 
 
 def build_adjudication(criteria: str, raw_verdicts: List[str]) -> Dict:
-    """節ごとの判定をまとめて、記録に入れる形にする。
-
-    Raises:
-        ValueError: 判定が節を網羅していない / 同じ節に 2 回出されている /
-            個々の判定の形が違う。
-    """
     clauses, confidence = split_clauses_with_confidence(criteria)
     total = len(clauses)
     if total == 0:
@@ -296,7 +172,6 @@ def build_adjudication(criteria: str, raw_verdicts: List[str]) -> Dict:
 
 
 def unmet_clauses(adjudication: Optional[Dict]) -> List[Dict]:
-    """``met`` でなかった節を返す。判定が無ければ空リスト。"""
     if not isinstance(adjudication, dict):
         return []
     return [c for c in adjudication.get("clauses") or []
@@ -304,22 +179,6 @@ def unmet_clauses(adjudication: Optional[Dict]) -> List[Dict]:
 
 
 def format_adjudication_warning(adjudication: Optional[Dict]) -> str:
-    """受入条件について「黙って通してはいけないこと」を 1 ブロックで返す。
-
-    done を止めないが、黙って通さない。exit 0 で済ませると、読み手には
-    「done になった」だけが残る。開示するのは 3 つ:
-
-    * 未達の節 (``partial`` / ``not-met``)
-    * 判定を出さずに通したこと (``waived``) —— 初版はこれを **どこにも出して
-      いなかった**。独立レビュー (AX high, 2026-10-13) の指摘。記録には残るが
-      出力には出ないので、「エラーが出ない = 受入条件も通った」と読まれる。
-      しかもこの PR が新設した自動完了経路は毎回 waive するので、黙っている
-      ことが常態になる形だった。
-    * 節の切り出しに確信が持てないこと (``uncertain``) —— 断片への判定を
-      要求していないかを人が見る契機。
-
-    無ければ空文字 (= ノイズを出さない)。
-    """
     if not isinstance(adjudication, dict):
         return ""
     lines = []
@@ -351,6 +210,4 @@ def format_adjudication_warning(adjudication: Optional[Dict]) -> str:
 
 
 def format_unmet_warning(adjudication: Optional[Dict]) -> str:
-    """後方互換の薄い別名 (旧名)。新しい呼び出しは
-    ``format_adjudication_warning`` を使う。"""
     return format_adjudication_warning(adjudication)

@@ -1,29 +1,3 @@
-"""Sidecar bus_event_approvals schema pin (ms-70 / e-1712).
-
-The envelope itself (in bus_events) is HMAC-signed and immutable. The
-receiver-side decision_stamp lives in a parallel subcollection / table
-``bus_event_approvals`` keyed by the parent ``event_id``. These tests pin:
-
-1. 7-field schema is persisted round-trip for both backends:
-   event_id / approval_status / decision_by / decision_at /
-   created_at / sender_user_id / receiver_user_id
-2. Migration semantics: a bus_event with no sidecar row reads as None,
-   which callers interpret as ``approval_status="auto"`` (= legacy /
-   shared-Trek blanket-allow path).
-3. ``list_pending_approvals`` returns only ``pending`` rows in
-   ``created_at`` order, with optional ``receiver_user_id`` filter.
-4. ``put_bus_event_approval`` validates the approval_status enum.
-5. Lifecycle update (= pending → approved) preserves the original
-   ``created_at`` while updating ``approval_status`` /
-   ``decision_by`` / ``decision_at``.
-
-The Firestore path uses the same in-memory ``_FakeFirestoreClient`` fake
-used by tests/test_operations.py (= no real google.cloud dependency).
-The DynamoDB path uses moto's ``mock_aws`` to drive real boto3 code
-against an in-memory DynamoDB (= same pattern as
-tests/test_dynamodb_bus_sessions.py).
-"""
-
 from __future__ import annotations
 
 import os
@@ -34,11 +8,6 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-
-# ---------------------------------------------------------------------------
-# Firestore fake plumbing (mirrors tests/test_operations.py's helpers, kept
-# self-contained here so the tests do not import test code from other files).
-# ---------------------------------------------------------------------------
 
 class _FakeFirestoreClient:
     def __init__(self):
@@ -57,7 +26,7 @@ class _FakeCollectionRef:
                  limit_n=None):
         self.client = client
         self.name = name
-        self.parent = parent  # (collection, doc_id) tuple if subcollection
+        self.parent = parent
         self.filters = list(filters or [])
         self.order = order
         self.limit_n = limit_n
@@ -182,12 +151,9 @@ class _FakeTransaction:
 
 @pytest.fixture
 def firestore_client(monkeypatch):
-    """Provide a firestore_client module wired against an in-memory fake."""
     monkeypatch.setenv("BEACON_ENV", "dev")
     fake_db = _FakeFirestoreClient()
 
-    # Stub google.cloud.firestore before firestore_client is imported so the
-    # ``from google.cloud import firestore`` line resolves to our fake.
     fake_firestore_module = type("FakeFirestoreModule", (), {})()
 
     def transactional(fn):
@@ -211,27 +177,15 @@ def firestore_client(monkeypatch):
     monkeypatch.setitem(sys.modules, "google.cloud", fake_google_cloud)
     monkeypatch.setitem(sys.modules, "google.cloud.firestore", fake_firestore_module)
 
-    # (Re)load the module so its ``firestore.Client()`` call hits our stub.
-    # ms-95 e-2438: monkeypatch.delitem auto-restores the prior firestore_client
-    # entry; a raw pop leaks across the test boundary, wiping downstream tests'
-    # mocks (test_invitation_api etc.) → DefaultCredentialsError on CI.
     if "firestore_client" in sys.modules:
         monkeypatch.delitem(sys.modules, "firestore_client")
     import firestore_client as fc
 
-    # Override get_db to return the in-memory fake (the real one would try to
-    # talk to GCP credentials).
     monkeypatch.setattr(fc, "get_db", lambda: fake_db)
     yield fc
-    # No manual pop on teardown — monkeypatch handles it.
 
-
-# ---------------------------------------------------------------------------
-# DynamoDB / moto plumbing (mirrors tests/test_dynamodb_bus_sessions.py).
-# ---------------------------------------------------------------------------
 
 _REQUIRED_TABLES = [
-    # (name, PK, SK)
     ("beacon-dev-bus_event_approvals", "project_id", "event_id"),
 ]
 
@@ -273,10 +227,6 @@ def ddb_client(monkeypatch):
         sys.modules.pop("dynamodb_client", None)
 
 
-# ---------------------------------------------------------------------------
-# Shared assertions (parametrised: each test runs against both backends).
-# ---------------------------------------------------------------------------
-
 PID = "proj-x"
 EV1 = "evt-aaaaaaaa"
 EV2 = "evt-bbbbbbbb"
@@ -289,7 +239,6 @@ USER_S = "user-s-sender"
 def _assert_seven_fields(row, *, event_id, approval_status,
                          decision_by, decision_at,
                          sender_user_id, receiver_user_id):
-    """All 7 fields are present with the expected shape and types."""
     assert set(row.keys()) >= {
         "event_id", "approval_status", "decision_by", "decision_at",
         "created_at", "sender_user_id", "receiver_user_id",
@@ -303,12 +252,7 @@ def _assert_seven_fields(row, *, event_id, approval_status,
     assert isinstance(row["created_at"], str) and row["created_at"]
 
 
-# ===========================================================================
-# Firestore-backed tests
-# ===========================================================================
-
 def test_firestore_get_missing_returns_none_for_legacy_auto(firestore_client):
-    """Legacy bus_event with no sidecar row reads as None == auto."""
     assert firestore_client.get_bus_event_approval(PID, "no-such-event") is None
 
 
@@ -342,7 +286,6 @@ def test_firestore_put_then_get_persists_seven_fields(firestore_client):
 
 
 def test_firestore_lifecycle_preserves_created_at(firestore_client):
-    """pending → approved transition keeps the original created_at."""
     first = firestore_client.put_bus_event_approval(
         PID, EV1,
         approval_status="pending",
@@ -350,7 +293,7 @@ def test_firestore_lifecycle_preserves_created_at(firestore_client):
         receiver_user_id=USER_A,
     )
     original_created_at = first["created_at"]
-    time.sleep(0.005)  # ensure now() would differ if it were re-stamped
+    time.sleep(0.005)
 
     updated = firestore_client.put_bus_event_approval(
         PID, EV1,
@@ -377,7 +320,6 @@ def test_firestore_invalid_status_rejected(firestore_client):
 
 
 def test_firestore_list_pending_orders_and_filters(firestore_client):
-    # Three pending rows for distinct events / receivers, plus one approved.
     firestore_client.put_bus_event_approval(
         PID, EV1,
         approval_status="pending",
@@ -395,7 +337,6 @@ def test_firestore_list_pending_orders_and_filters(firestore_client):
         approval_status="pending",
         sender_user_id=USER_S, receiver_user_id=USER_A,
     )
-    # Non-pending row must not show up.
     firestore_client.put_bus_event_approval(
         PID, "evt-approved",
         approval_status="approved",
@@ -420,10 +361,6 @@ def test_firestore_list_pending_orders_and_filters(firestore_client):
     )
     assert [r["event_id"] for r in just_b] == [EV2]
 
-
-# ===========================================================================
-# DynamoDB-backed tests (= symmetric coverage with moto)
-# ===========================================================================
 
 def test_dynamodb_get_missing_returns_none_for_legacy_auto(ddb_client):
     assert ddb_client.get_bus_event_approval(PID, "no-such-event") is None
@@ -456,7 +393,6 @@ def test_dynamodb_put_then_get_persists_seven_fields(ddb_client):
         sender_user_id=USER_S,
         receiver_user_id=USER_A,
     )
-    # Internal PK must not leak to the caller surface.
     assert "project_id" not in read_back
 
 
@@ -535,6 +471,5 @@ def test_dynamodb_list_pending_orders_and_filters(ddb_client):
 
 
 def test_dynamodb_tables_dict_registers_new_entity(ddb_client):
-    """The new sidecar table is wired into the TABLES dict so _table() resolves."""
     assert "bus_event_approvals" in ddb_client.TABLES
     assert ddb_client.TABLES["bus_event_approvals"] == "beacon-dev-bus_event_approvals"

@@ -1,15 +1,3 @@
-"""Store-side operation-fires claim across backends (ms-95 / e-5477).
-
-The claim function lived ONLY in firestore_client and was never re-exported via
-store_router, so `db.claim_operation_fire_if_new` (called by the endpoint) raised
-AttributeError on every backend — the dedup gate was silently dark. e-5477 fixes
-the re-export and adds the missing MySQL / DynamoDB implementations.
-
-- 登録 parity: operation_fires が mysql / dynamodb の entity 登録に現れる。
-- 全 backend で store_router が claim_operation_fire_if_new を re-export する。
-- DynamoDB (moto) round-trip: first-write-wins (同 period は 2 発目 claimed=False /
-  別 period は claimed=True) を実 ConditionExpression 経路で確認。
-"""
 from __future__ import annotations
 
 import os
@@ -20,9 +8,6 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 
-# ---------------------------------------------------------------------------
-# 登録 parity + re-export
-# ---------------------------------------------------------------------------
 def test_registered_in_mysql_and_dynamo():
     import mysql_client as mc
     import dynamodb_client as dc
@@ -42,9 +27,6 @@ def test_store_router_reexports_claim(backend, monkeypatch):
     assert hasattr(store_router, "claim_operation_fire_if_new")
 
 
-# ---------------------------------------------------------------------------
-# DynamoDB round-trip (moto) — real ConditionExpression first-write-wins
-# ---------------------------------------------------------------------------
 @pytest.fixture
 def ddb(monkeypatch):
     monkeypatch.setenv("BEACON_STORE_BACKEND", "dynamodb")
@@ -88,7 +70,6 @@ def test_first_write_wins_same_period(ddb):
     first = ddb.claim_operation_fire_if_new(PID, "op-1", "2026-08-24T09", "s1")
     assert first["claimed"] is True
     assert first["claimed_by"] == "s1"
-    # 同じ period の 2 発目は既存 claim を見て claimed=False + 最初の勝者を返す。
     second = ddb.claim_operation_fire_if_new(PID, "op-1", "2026-08-24T09", "s2")
     assert second["claimed"] is False
     assert second["claimed_by"] == "s1"

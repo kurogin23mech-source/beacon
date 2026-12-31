@@ -308,7 +308,7 @@ cloud プロジェクトの盤も session-start と同じ統合ビューワー `
 python3 "$(beacon _install-root)/scripts/open-board.py" 2>/dev/null
 ```
 
-stdout の marker (`VIEWER_URL=<url>` / `VIEWER_LAUNCH_FAILED=spawn (<理由>)` / `VIEWER_LAUNCH_FAILED=exited-<rc> (log: <path>)` / `VIEWER_LAUNCH_UNCONFIRMED=alive (log: <path>)`、全て `KEY=VALUE` 形) を Step 5d の完了報告に転記する (contract は session-start Step 2.7 と同一)。
+stdout の marker (`VIEWER_URL=<url>` / `VIEWER_LAUNCH_FAILED=spawn (<理由>)` / `VIEWER_LAUNCH_FAILED=exited-<rc> (log: <path>)` / `VIEWER_LAUNCH_UNCONFIRMED=alive (log: <path>)`、全て `KEY=VALUE` 形) を Step 5d の完了報告に転記する (contract は session-start Step 2.7 と同一)。 `VIEWER_SKIPPED=cloud` (クラウドの Claude Code では盤を開かない) は失敗ではないので、転記しない。
 
 ### Step 5d: 完了報告
 

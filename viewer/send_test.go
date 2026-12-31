@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// 空の文面や宛先なしを、サーバに投げる前に断ること。
 func TestSendPromptRefusesIncompleteInput(t *testing.T) {
 	c := &CloudSource{API: "http://example.invalid", ProjectID: "p"}
 	if _, err := c.SendPrompt("sv-1", "   ", ""); err == nil {
@@ -19,10 +18,6 @@ func TestSendPromptRefusesIncompleteInput(t *testing.T) {
 	}
 }
 
-// 送る形が Beacon の bus の契約どおりであること。
-//
-// ここがズレると、サーバには受理されても相手に届かない (宛先は payload の中に
-// 入れる決まり)。届かないことは送信時には分からないので、形を固定しておく。
 func TestSendPromptPayloadShape(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(
@@ -61,11 +56,6 @@ func TestSendPromptPayloadShape(t *testing.T) {
 	}
 }
 
-// 受け取り確認の読み方。
-//
-// **行が在ること (created_at) が「送信済み」** で、受け取り確認の項目は無い。
-// ここを取り違えると、送った直後に「送れていない」と表示してしまう
-// (2026-09-10 に実際に起きた)。
 func TestCheckReceiptStages(t *testing.T) {
 	cases := []struct {
 		body                    string
@@ -98,8 +88,6 @@ func TestCheckReceiptStages(t *testing.T) {
 	}
 }
 
-// ビューワーは自分の名で名乗ること。
-// 手元のセッションの名を借りると、本来の宛先が「自分自身」に見えて送信口が塞がる。
 func TestResolveSenderIsViewerIdentity(t *testing.T) {
 	got := resolveSender()
 	if !strings.HasPrefix(got, "beacon-viewer") {
@@ -110,7 +98,6 @@ func TestResolveSenderIsViewerIdentity(t *testing.T) {
 	}
 }
 
-// 送り主が空のまま送信できてしまわないこと。
 func TestSendPromptRefusesEmptySender(t *testing.T) {
 	c := &CloudSource{API: "http://127.0.0.1:1", ProjectID: "p"}
 	if _, err := c.SendPrompt("dest", "やあ", ""); err == nil {

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Beacon - Milestone-driven project dashboard
 set -euo pipefail
 
 BEACON_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -7,17 +6,10 @@ COMMANDS_PY="$BEACON_DIR/lib/commands.py"
 export BEACON_PROJECT_FILE=".beacon/project.json"
 
 usage() {
-    # ms-120 e-3897: render the top-level help from the single registry
-    # (lib/commands.py _help_registry) so this text can never drift from
-    # `beacon help --json` or any subcommand's --help. There is no second
-    # hand-maintained help copy to fall out of sync (AX 原則 1/3/6).
     python3 "$COMMANDS_PY" help_render
 }
 
 ensure_project() {
-    # ms-84 Phase 3 (e-2037): cloud projects no longer keep a local
-    # project.json after `cloud upload-initial`. cloud.json is the
-    # equivalent root marker in cloud mode, so either is sufficient.
     if [ ! -f "$BEACON_PROJECT_FILE" ] && [ ! -f ".beacon/cloud.json" ]; then
         echo "Error: No Beacon project found here (looked for .beacon/project.json or .beacon/cloud.json)."
         echo "Run 'beacon init' (local) or 'beacon cloud join <project-id>' (cloud) first."
@@ -25,21 +17,6 @@ ensure_project() {
     fi
 }
 
-# Guard a free-text positional (title / description) against flag-like tokens.
-# Without this, the `*)` catch-all in add-style commands swallows any unknown
-# flag as the value — so `beacon milestone add --help` silently stores
-# "--help" as the title. This was observed as Claude Code creating bogus
-# "--help" milestones across projects (e-902). Called only with tokens that
-# already matched `-?*` (a dash followed by at least one char), so a lone "-"
-# is still a valid value. $1 = the token, $2 = a usage line to show.
-# Reject an EXCESS positional token that a `*)` catch-all would otherwise drop
-# on the floor (ms-180, AX review of PR #802). Distinct from _guard_positional:
-# that one exists for a FLAG-LIKE token landing in a value slot and says so
-# ("looks like a flag, not a value"), which is actively misleading for a plain
-# word. The overwhelmingly common cause here is an unquoted multi-word value
-# (`--purpose confirm a meeting`), where every word after the first used to be
-# dropped silently while the command still printed success — so the message names
-# the stray token AND the quoting fix, which is the actual recovery.
 _guard_excess_positional() {
     case "$1" in
         -h|--help)
@@ -70,47 +47,13 @@ _guard_positional() {
     esac
 }
 
-# Reject a flag-like token that a `*)` positional catch-all would otherwise
-# swallow as a value (ms-120 e-3896, AX 原則 2 = silent no-op 禁止 / 原則 6 =
-# 構造で塞ぐ). Unlike _guard_positional this needs no per-site usage string: it
-# derives the command path from the calling cmd_* function, so every ID-taking
-# parser gets a consistent, self-describing rejection with one shared helper
-# instead of 70+ bespoke strings.
-#
-# Root cause it closes: `beacon milestone start --reason x` used to store
-# "--reason" (then "x") into ms_id via the `*)` arm and fail with a misleading
-# "Milestone not found: x" (e-3898). Now the flag-like token stops with its
-# real cause. IDs (ms-120, e-3896, op-1) start with a letter, never `-`, so
-# they are never caught here; a lone "-" is a valid value (only `-?*` matches).
-#
-# $1 = the offending token (already matched `-?*` at the call site).
-# Reject an unexpected NON-flag argument on a command that takes no positional
-# value (ms-178, AX review PR#766). Distinct from _guard_positional above, which
-# rejects a FLAG-LIKE token sitting in a slot that does take a value: these are
-# opposite cases and must not share a name (an earlier revision of this change
-# reused `_guard_positional` and silently shadowed it, breaking its four existing
-# call sites — caught by tests/test_milestone_add_flag_guard.py in CI).
-#
-# $1 = the command path (e.g. "note list"), $2 = the offending token.
 _guard_no_positional() {
     echo "Error: unexpected argument '${2}' for 'beacon ${1}'." >&2
     echo "Run 'beacon ${1} --help' to see the accepted form." >&2
     exit 1
 }
 
-# ms-160 e-5981: 位置引数を 1 つしか取らない動詞で、2 つ目が来たら止める。
-# main の _guard_no_positional (= 位置引数を一切取らない動詞用、ms-178) とは別物で、
-# こちらは「1 つだけ取る動詞で 2 つ目が来た」を止める。名前を分けているのは、
-# 共有すると呼び出し側の契約が silent に入れ替わるため (ms-178 のコメント参照)。
-#
-# bash の `*) var="$1"; shift` という catch-all は **最後の値で上書きする** ので、
-# 引用符の閉じ忘れや余計な語で生まれた 2 つ目の token が黙って採用され、
-# 「意図と違う対象に、成功したことにして」書き込む (独立 AX レビュー A-2)。
-# 実測: `sales send-account add A B --email x` は label=B で exit 0、
-# `watch set wi-1 wi-2 --channel email` は wi-2 を見張り始めていた。
-# 捨てる (silent drop) のでも最後を採る (silent swap) のでもなく、止める。
 _guard_extra_positional() {
-    # $1 = 既に埋まっている値 / $2 = 新しく来た token / $3 = Usage 行
     [ -z "$1" ] && return 0
     echo "Error: 余分な引数 '$2' があります ('$1' が既に指定されています)。" >&2
     echo "  引用符の閉じ忘れではありませんか (例: 値に空白を含むなら \"...\" で囲む)。" >&2
@@ -123,19 +66,13 @@ _guard_flag() {
     local caller="${FUNCNAME[1]:-}"
     local cmd
     if [ "${caller#cmd_}" != "$caller" ]; then
-        # Called from a cmd_<noun>_<verb> function: derive the path from it.
         cmd="${caller#cmd_}"
         cmd="${cmd//_/ }"
     else
-        # Inline command arm (trek / bus / cycle …) has no cmd_* frame; use the
-        # command path captured at dispatch (ms-120 e-3897, avoids the empty
-        # "beacon " / "beacon main" mis-label in the error).
         cmd="${_BEACON_CMD:-beacon}"
     fi
     case "$tok" in
         -h|--help)
-            # Full single-source usage is e-3897's job; until then point at the
-            # command's own help rather than mis-parsing --help as a value.
             echo "beacon ${cmd} — run 'beacon ${cmd% *} --help' for usage."
             exit 0
             ;;
@@ -147,28 +84,14 @@ _guard_flag() {
     esac
 }
 
-# ms-166 e-5971 (AX review): a value-taking flag placed last with no value makes the
-# `shift 2` fail under `set -euo pipefail` → exit 1 with NO output (unhelpful). Call
-# this BEFORE `shift 2` so a missing value fails loud with a recovery hint instead.
 _need_flag_value() {
-    # _need_flag_value <remaining-argc "$#"> <flag "$1">
     [ "$1" -ge 2 ] || {
         echo "Error: フラグ '$2' に値がありません (使い方: $2 <value>)。" >&2
         exit 1
     }
 }
 
-# _need_flag_value の姉妹 (ms-178 e-7150 / AX レビュー 2026-10-26)。
-# _need_flag_value は「残り引数が 2 本以上あるか」だけを見るので、
-# `--since-min --yes` のように **次のフラグが値の位置に来た** ケースを通してしまう。
-# 通すと利用者が明示した `--yes` が値として消え、書いた通りに動かないのにそうと
-# 分からない。値を取るフラグのうち「`--` で始まる値を取ることが有り得ない」ものは
-# こちらを使う (値の型そのものの検査は Python 側が持つ = 2 つのフロントで方針を
-# 割らないため、ここでは形だけを見る)。
-# 既存 9 箇所の _need_flag_value は据え置き: `--desc -- ...` のような値を渡す
-# 呼び出しが在るかを確認できていないので、共有ヘルパの挙動は変えない。
 _need_flag_value_not_flag() {
-    # _need_flag_value_not_flag <remaining-argc "$#"> <flag "$1"> <value "$2">
     _need_flag_value "$1" "$2"
     case "$3" in
         --*)
@@ -180,26 +103,12 @@ _need_flag_value_not_flag() {
     esac
 }
 
-# ms-120 e-3907: `<entity> status <id> <state>` writes state, which reverses
-# the polarity of the read-only `beacon status`. The canonical path is a named
-# intent verb (activate / close / start / observe / done) — the verb names what
-# happens, and illegal transitions simply have no verb. The old status-write
-# form still works for backward compatibility but prints this notice and is no
-# longer advertised in help. $1 = entity, $2 = the verbs to use instead.
 _deprecate_status_write() {
     echo "note: 'beacon $1 status <id> <state>' is deprecated — 'status' now" \
          "means read-only (like 'beacon status')." >&2
     echo "      Use a named verb instead: $2" >&2
 }
 
-# ms-120 e-3906 danger-class: destructive / irreversible operations require an
-# audit entry — a non-empty --reason, or an explicit --acknowledge. Mirrors the
-# server-side _require_reason_or_skip gate (option B: no ambiguous empty).
-# Called as a statement (not $(...)) so `exit 1` stops the caller directly.
-# $1 = verb (for the message), $2 = reason, $3 = acknowledge flag ("1"/"").
-# When neither is supplied it exits 1; otherwise returns 0. The caller maps an
-# empty reason (= acknowledge was used) to the sentinel with:
-#   [ -z "$reason" ] && reason="$BEACON_ACK_SENTINEL"
 _require_audit_reason() {
     local verb="$1" reason="$2" ack="$3"
     if [ -n "$reason" ] || [ "$ack" = "1" ]; then
@@ -212,23 +121,11 @@ _require_audit_reason() {
 }
 BEACON_ACK_SENTINEL="(acknowledged: no detailed reason given)"
 
-# ms-127 e-4867: noun-family command bodies are split into bin/lib/cmd_*.sh
-# and sourced here (bash has no module system; `source` is the import). This
-# runs in the main shell so the functions land in scope; the files only
-# DEFINE functions (no execution), and helpers above resolve at call time.
-# The [ -f ] guard keeps `set -e` happy if the glob matches nothing.
 for _cmd_family in "$BEACON_DIR"/bin/lib/cmd_*.sh; do
     [ -f "$_cmd_family" ] && source "$_cmd_family"
 done
 unset _cmd_family
 
-# --- Locate the project root by walking up from CWD (like git) so beacon
-#     works from any subdirectory, not just the dir that holds .beacon/ (e-862).
-#     ms-84 Phase 3 (e-2037): cloud mode no longer keeps a local
-#     project.json, so cloud.json is also accepted as a root marker. The
-#     two markers are equivalent for discovery; the truth-source decision
-#     (local file vs cloud API) is made later in `get_store()` based on
-#     cloud.json existence alone.
 find_beacon_root() {
     local dir="$PWD"
     while [ -n "$dir" ]; do
@@ -242,19 +139,8 @@ find_beacon_root() {
     return 1
 }
 
-# e-1227 (ms-17): stash the cwd at invocation time *before* the relocate
-# below changes it. Handlers that need git HEAD from the user's actual
-# location (notably `cmd_log`, which runs inside parallel sub-agent
-# worktrees where .beacon/ lives in the parent repo) consult
-# $BEACON_INVOCATION_CWD via `git -C` so they don't accidentally capture
-# the parent repo's HEAD after the relocate below.
 export BEACON_INVOCATION_CWD="$PWD"
 
-# ms-64 / e-1458: top-level `--profile <name>` flag. Parsed early so it
-# affects all subcommands uniformly. Exported as BEACON_PROFILE which the
-# Python-side profile resolver (lib/profile.py) honors above cwd cloud.json
-# and below an explicit `--profile` passed to a Python entry point. The flag
-# is repeatable but only the last value wins.
 while [ "${1:-}" = "--profile" ]; do
     if [ -z "${2:-}" ]; then
         echo "Error: --profile requires a value (profile name)" >&2
@@ -264,18 +150,6 @@ while [ "${1:-}" = "--profile" ]; do
     shift 2
 done
 
-# ms-120 e-3897: reserve -h/--help at top priority for EVERY subcommand.
-# A standalone -h/--help anywhere in the args renders usage from the single
-# registry (lib/commands.py _help_registry) and exits, before any command
-# parser runs. This is the structural form of "--help を全 subcommand で
-# パーサ最優先に予約する": help can never diverge from `beacon help --json`
-# (same registry) and `--help` works on every command — including ones whose
-# parser would otherwise mis-read it (task update --help の "Entry not found"
-# 破れの恒久修正)。Rendered from the registry, so it needs no project dir.
-# Command path = the leading non-flag tokens (verb path, e.g. "milestone
-# start"). Positional ids beyond the 2nd verb token are dropped so
-# `task update e-1 --help` still resolves to "task update". Computed once and
-# reused by the --help renderer and by _guard_flag's inline-command errors.
 _BEACON_CMD=""
 _beacon_cmd_n=0
 _beacon_wants_help=""
@@ -292,32 +166,12 @@ for _a in "$@"; do
     esac
 done
 if [ -n "$_beacon_wants_help" ]; then
-    # Render from the registry. Exit 0 = handled (registry match or top help).
-    # Exit 3 = no registry entry for this specific command, so fall through to
-    # the command's own --help handling (bash-only commands keep bespoke help).
     if BEACON_HELP_QUERY="$_BEACON_CMD" python3 "$COMMANDS_PY" help_render; then
         exit 0
     fi
-    # ms-178 e-6654: the registry had no entry (exit 3), so we fall through to
-    # the command's own bespoke help. That fall-through was only ever SAFE for
-    # commands whose parser actually reads -h/--help; a parser that ignores
-    # trailing flags EXECUTES instead of explaining. `beacon note clear --help`
-    # deleted every session note that way (data loss from asking for help).
-    #
-    # Rather than special-casing note, mark the whole remainder of this process
-    # as "the operator asked for help" and let the python chokepoint refuse any
-    # non-read-only verb. The class is then closed for every command, including
-    # ones added later: a missing registry entry can degrade help, never data.
-    # The inversion harness scripts/invert-note-backup-ordering.py anchors on
-    # the exact `export` line below (M1). Read it before changing this line.
     export BEACON_HELP_ONLY=1
 fi
 
-# Relocate to the project root before dispatch. `setup`/`init` operate on the
-# current directory by design, so they are exempt.
-# ms-84 Phase 3 (e-2037): cloud mode has no local project.json. We
-# therefore relocate whenever neither marker is present in CWD, accepting
-# .beacon/cloud.json as a sufficient root signal as well.
 case "${1:-}" in
     setup|init|_lib-path|_install-root) ;;
     *)
@@ -330,20 +184,11 @@ case "${1:-}" in
         ;;
 esac
 
-# --- Main dispatch ---
 case "${1:-}" in
     ""|start)
         cmd_launch
         ;;
     _lib-path|_install-root)
-        # ms-106 e-3500 — expose the beacon *install* location so Skills can
-        # locate lib/commands.py and scripts/ from the running binary, NOT from
-        # beacon-find-root (= the project DATA dir). Those two coincide only in
-        # the beacon source repo; in real deployments the install (~/tools/beacon)
-        # and the project data (~/sales-dogfood) live in different directories,
-        # so `$ROOT=beacon-find-root; python3 "$ROOT/lib/commands.py"` breaks with
-        # "No such file". BEACON_DIR is the same root bin/beacon uses to find its
-        # own lib, so echoing it stays consistent with how this binary runs.
         if [ "$1" = "_lib-path" ]; then
             echo "$BEACON_DIR/lib"
         else
@@ -357,17 +202,7 @@ case "${1:-}" in
     init)
         shift
         _init_name="" _init_objective="" _init_retro_day="" _init_storage="local"
-        # ms-63 / e-1441: default sensitivity is high (= SPEC § 設計方針 2
-        # safe default). Opt-in low via --sensitivity low for OSS-style
-        # open projects.
         _init_sensitivity="high"
-        # ms-133 e-4648: the profession front door. `--profession` chooses the
-        # occupation (dev / sales / backoffice / any data-defined name); before
-        # this only the undocumented BEACON_PROFESSION env selected it, so the
-        # README-advertised `beacon init --profession sales` errored. `--plan`
-        # is read-only: emit the occupation's onboarding plan (WHAT to ask +
-        # vision role) as JSON and exit, so /beacon-init renders the right
-        # questions without hardcoding them.
         _init_profession="" _init_plan=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
@@ -498,22 +333,11 @@ case "${1:-}" in
             context)  shift 2; cmd_review_context "$@" ;;
             status)
                 shift 2
-                # ms-119 e-6859: 関門の状態を副作用なしで読む。促し
-                # (`beacon trigger check`) は別の面なので、関門を確かめたいときは
-                # こちらを使う (促しの空リストを「関門が開いた」と読ませない)。
                 _rst_pr="" _rst_repo="" _rst_json="" _rst_target=""
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --pr)   _need_flag_value "$#" "$1"; _rst_pr="$2";   shift 2 ;;
                         --repo) _need_flag_value "$#" "$1"; _rst_repo="$2"; shift 2 ;;
-                        # 兄弟 (`review done` / `review skip`) が (--pr | --target) を
-                        # 取るので、この動詞にも --target を転移して打つ呼び出し側が居る
-                        # (独立 AX レビュー, 2026-11-10)。素の _guard_flag に落とすと
-                        # 「'--target' は valid な flag でない」としか出ず、
-                        # **兄弟では在る文法がここでは未対応**だと伝わらない。
-                        # 受け取って commands.py に渡し、**文面の正本は 1 箇所**
-                        # (cmd_review_status) に置く — 両フロントに同じ説明を
-                        # 書き写すと、片方だけ直って黙ってズレる。
                         --target) _need_flag_value "$#" "$1"; _rst_target="$2"; shift 2 ;;
                         --json) _rst_json="1";                              shift ;;
                         -?*)    _guard_flag "$1" ;;
@@ -526,45 +350,19 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" review_status ;;
             done)
                 shift 2
-                _rd_type="" _rd_pr="" _rd_summary="" _rd_adj="" _rd_repo="" _rd_target="" _rd_nofind="" _rd_sha=""
+                _rd_type="" _rd_pr="" _rd_summary="" _rd_adj="" _rd_repo="" _rd_target="" _rd_nofind="" _rd_sha="" _rd_unchanged=""
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --type)                 _need_flag_value "$#" "$1"; _rd_type="$2";    shift 2 ;;
                         --pr)                   _need_flag_value "$#" "$1"; _rd_pr="$2";      shift 2 ;;
-                        # ms-166 e-6918: PR を作らない作業 (branch でレビューした /
-                        # target の完了節目) にも実施を記録できるようにする。兄弟の
-                        # `review skip` は最初から --pr / --target の両対応だったのに
-                        # done だけ --pr しか無く、PR を作る前にレビューを走らせると
-                        # **関門を外す経路が存在しなかった**。
                         --target)               _need_flag_value "$#" "$1"; _rd_target="$2";  shift 2 ;;
-                        # ms-166 e-6971: どのリポジトリの PR 番号に対する実施か。
-                        # 関門を外す記録がどの差分のものか辿れるようにするため。
                         --repo)                 _need_flag_value "$#" "$1"; _rd_repo="$2";    shift 2 ;;
                         --adjudication-summary) _need_flag_value "$#" "$1"; _rd_summary="$2"; shift 2 ;;
                         --adjudications)        _need_flag_value "$#" "$1"; _rd_adj="$2";     shift 2 ;;
-                        # ms-166 e-6997: findings が 0 件だったことの **明示**。
-                        # 以前は採否を省くと黙って関門が開いたので、「0 件だった」と
-                        # 「書き忘れた」が記録上まったく同じだった。省略を許さず、
-                        # 0 件ならそう宣言してもらう (値を取らない旗)。
                         --no-findings)          _rd_nofind="1";                                shift ;;
-                        # ms-119 e-6859: **どの差分に対する実施か** を明示する。
-                        # 既定は gh に聞いた「いまの PR head」。judge に渡した
-                        # bundle が古い head のものだったときに、正直にその sha を
-                        # 記録できるようにするための上書き口 (関門はこの sha と
-                        # いまの head を突き合わせるので、嘘を書くと通らない)。
+                        --unchanged)            _rd_unchanged="1";                             shift ;;
                         --reviewed-sha)         _need_flag_value "$#" "$1"; _rd_sha="$2";     shift 2 ;;
                         -?*)    _guard_flag "$1" ;;
-                        # ms-166 e-6918: 位置引数を黙って捨てない。done だけ
-                        # `*) shift ;;` で捨てており `beacon review done ms-166` が
-                        # 無言で何もしなかった (既出の e-6762 と同じ型)。
-                        #
-                        # 専用の `_guard_no_positional` を使う。最初は
-                        # `_guard_positional` を「非 flag でも使えるよう」広げたが、
-                        # **その用途の helper は既に在った** (しかもその関数の
-                        # コメントに「以前 _guard_positional を兼用しようとして
-                        # 4 箇所を壊した」経緯が書いてある)。独立 AX レビュー medium。
-                        # 文面も Usage を手で再掲せず --help へ誘導する
-                        # (= 文法の写しを 3 箇所に増やさない)。
                         *)      _guard_no_positional "review done" "$1" ;;
                     esac
                 done
@@ -573,6 +371,7 @@ case "${1:-}" in
                     BEACON_REVIEW_ADJUDICATION_SUMMARY="$_rd_summary" \
                     BEACON_REVIEW_ADJUDICATIONS="$_rd_adj" \
                     BEACON_REVIEW_NO_FINDINGS="$_rd_nofind" \
+                    BEACON_REVIEW_UNCHANGED="$_rd_unchanged" \
                     BEACON_REVIEWED_SHA="$_rd_sha" \
                     python3 "$COMMANDS_PY" review_done ;;
             skip)
@@ -595,17 +394,6 @@ case "${1:-}" in
                     BEACON_TARGET_ID="$_rs_target" BEACON_REASON="$_rs_reason" \
                     BEACON_JSON="$_rs_json" python3 "$COMMANDS_PY" review_skip ;;
             *)
-                      # ms-166 e-6918 (独立保守性レビュー high): **文法を手で
-                      # 再掲しない**。ここに done / skip / context の文法の第 3 の
-                      # 写しが在り、done の行には --target も (--pr | --target) の
-                      # 排他表記も無かった (すぐ下の skip の行だけ正しく、兄弟
-                      # 同士で食い違っていた)。しかもこの文言は不正な sub-verb を
-                      # 打ったときだけ出るので目視でも気づきにくく、help drift の
-                      # 機械ガード (curated な REQUIRED_FLAG_PARITY) にも review
-                      # family は入っていない。
-                      #
-                      # `beacon review --help` と **同じ renderer** を呼ぶ
-                      # (= help registry が唯一の文法の源)。
                       echo "Error: 知らない review の sub-verb です: ${2:-(空)}" >&2
                       BEACON_HELP_QUERY="review" python3 "$COMMANDS_PY" help_render >&2 || true
                       echo "  注: ax/philosophy は助言 judge の bundle、attainment は目的達成の証拠を独立 judge に生成させる bundle (verdict は human: 'beacon target approve')。完了ゲートは 'beacon milestone done --review'。" >&2
@@ -630,8 +418,6 @@ case "${1:-}" in
             assign)  shift 2; cmd_account_assign "$@" ;;
             nurturing) shift 2; cmd_account_nurturing "$@" ;;
             delete)  shift 2; cmd_account_delete "$@" ;;
-            # ms-160 e-5981: 顧客ごとの議事録取得元。中身は data["accounts"] = 顧客の
-            # 設定なので、送信元台帳 (beacon sales identity) ではなくここに置く。
             transcript-source) shift 2; cmd_account_transcript_source "$@" ;;
             *)       echo "Usage: beacon account [add|list|contact|phase|rename|assign|nurturing|delete|transcript-source]  (cross-project 開示は: beacon disclose <acc-id> --to-project <id>)" ;;
         esac
@@ -643,7 +429,6 @@ case "${1:-}" in
         case "${2:-}" in
             add)      shift 2; cmd_acquisition_add "$@" ;;
             list|ls)  shift 2; cmd_acquisition_list "$@" ;;
-            # ms-132 e-4501: attack-list (table-doc) 紐づけ / 一覧。
             attack-list)      shift 2; cmd_acquisition_attach_list "$@" ;;
             attack-lists)     shift 2; cmd_acquisition_lists "$@" ;;
             attack-list-fill) shift 2; cmd_acquisition_attack_list_fill "$@" ;;
@@ -652,17 +437,10 @@ case "${1:-}" in
             attack-list-awaiting-reply) shift 2; cmd_acquisition_attack_list_awaiting_reply "$@" ;;
             attack-list-reply-record) shift 2; cmd_acquisition_attack_list_reply_record "$@" ;;
             attack-list-promote) shift 2; cmd_acquisition_attack_list_promote "$@" ;;
-            # ms-120 e-3907 / ms-132 e-4507: named intent verbs for the lifecycle
-            # (todo → in_progress → done; observing 除去)。status is read-only。
-            # ms-166 e-6893: 旗を解釈する handler に委譲する (旧 inline 形は
-            # --reason / --acknowledge を黙って捨てており、done = 終端遷移に
-            # 監査エントリを渡せなかった)。
             start)    shift 2; cmd_acquisition_status_intent in_progress "$@" ;;
             done)     shift 2; cmd_acquisition_status_intent done "$@" ;;
-            # ms-132 e-4507: 打ち切りは status でなく削除 (soft-cancel) で表す。
             delete|cancel|rm) shift 2; cmd_acquisition_delete "$@" ;;
             status)
-                # Deprecated write form (kept for backward compatibility).
                 shift 2
                 _deprecate_status_write acquisition "beacon acquisition start|done <acq-id>"
                 cmd_acquisition_status "$@"
@@ -724,11 +502,6 @@ case "${1:-}" in
             end)        shift 2; cmd_meeting_end "$@" ;;
             cancel)     shift 2; cmd_meeting_cancel "$@" ;;
             list|ls)    shift 2; cmd_meeting_list "$@" ;;
-            # e-3909: `list-ended` is the canonical READ verb — it lists meetings
-            # whose scheduled end has passed (no mutation). The old name `ended`
-            # was a minimal pair with the WRITE verb `end` (mark one ended), so
-            # you couldn't tell read from write by the word. `ended` stays as a
-            # deprecated alias with a nudge.
             list-ended) shift 2; cmd_meeting_ended "$@" ;;
             ended)
                 echo "Note: 'beacon meeting ended' は 'beacon meeting list-ended' に改名されました (e-3909: 書く end と読む ended の紛らわしさ解消)。ended は当面 alias として動きます。" >&2
@@ -739,8 +512,6 @@ case "${1:-}" in
     sales)
         case "${2:-}" in
             target)  shift 2; cmd_sales_target "$@" ;;
-            # ms-160 e-5981: 送信元アカウント / 送信 identity。body は bin/lib/cmd_sales.sh。
-            # `send-account` は既存の `beacon account` (顧客) と別概念なので名前で分ける。
             identity)     shift 2; cmd_sales_identity "$@" ;;
             gmail-permalink) shift 2; cmd_sales_gmail_permalink "$@" ;;
             reply-watch)  shift 2; cmd_sales_reply_watch "$@" ;;
@@ -874,8 +645,6 @@ case "${1:-}" in
         esac
         ;;
     operation)
-        # purge is a recovery path — it must run even on a project that fails
-        # validation, so it skips ensure_project (like milestone purge).
         if [ "${2:-}" != "purge" ]; then
             ensure_project
         fi
@@ -885,12 +654,6 @@ case "${1:-}" in
                 cmd_operation_purge "$@"
                 ;;
             open)
-                # ms-120 / e-3907: `open` is a lifecycle STATE value, not a
-                # command verb. Creating an Operation directly in the open state
-                # is `operation create --status open` (create already takes
-                # --status). This alias stays for back-compat with a nudge so
-                # the word `open` stops meaning three things (create-verb / state
-                # value / activate-target).
                 echo "Note: 'beacon operation open' は 'beacon operation create --status open' に統一されました (e-3907: open は状態値でありコマンド動詞ではない)。open は当面 alias として動きます。" >&2
                 shift 2
                 title="" schedule="weekdays" log_source="" status="open"
@@ -920,7 +683,6 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" operation_open
                 ;;
             create)
-                # alias: create in todo state by default
                 shift 2
                 title="" schedule="weekdays" log_source="" status="todo"
                 activation_hint="" objective="" ac="" priority=""
@@ -949,8 +711,6 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" operation_open
                 ;;
             start)
-                # ms-120 e-3907: named verb for the prep transition (→in_progress)
-                # so operation setup has a non-deprecated path (todo → in_progress).
                 BEACON_OPERATION_ID="${3:-}" BEACON_OPERATION_STATUS="in_progress" \
                     python3 "$COMMANDS_PY" operation_set_status
                 ;;
@@ -959,11 +719,6 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" operation_set_status
                 ;;
             server-tick)
-                # ms-166 e-5980: この Operation をサーバ側の定期ティックの発火対象に
-                # する / しない。python 側の動詞は在ったが **どのフロントからも
-                # 到達できなかった** (bin/beacon 未 route + Skill からの呼び出しゼロ)。
-                # 「内部専用だから出さない」という元の意図が、結果として
-                # 「誰も opt-in できない機能」を作っていた (ms-166 の主題)。
                 shift 2
                 _ost_id="" _ost_mode="on" _ost_cadence=""
                 while [ "$#" -gt 0 ]; do
@@ -973,11 +728,6 @@ case "${1:-}" in
                         --cadence) _need_flag_value "$#" "$1"; _ost_cadence="$2"; shift 2 ;;
                         -?*)       _guard_flag "$1" ;;
                         *)
-                            # ms-166 e-5980: 余分な位置引数は打ち間違い。
-                            # 共通の _guard_extra_positional に揃える
-                            # (独立保守性レビュー medium: operation noun の中に
-                            #  「最初が勝つ」と「拒否」の 2 流儀が並存していた。
-                            #  拒否側に全部揃えた)。
                             _guard_extra_positional "$_ost_id" "$1" \
                                 "Usage: beacon operation server-tick <op-id> [--on|--off] [--cadence <分>]"
                             _ost_id="$1"; shift
@@ -994,10 +744,6 @@ case "${1:-}" in
                     python3 "$COMMANDS_PY" operation_server_tick
                 ;;
             status)
-                # ms-120 e-3907: deprecated write form. `activate` (→open) and
-                # `close` (→closed) are the canonical named verbs; `status` now
-                # reads (like `beacon status`). Kept for backward compatibility
-                # (incl. prep todo/in_progress transitions) but warns.
                 _deprecate_status_write operation "beacon operation activate|close <op-id>"
                 BEACON_OPERATION_ID="${3:-}" BEACON_OPERATION_STATUS="${4:-}" \
                     python3 "$COMMANDS_PY" operation_set_status
@@ -1030,8 +776,6 @@ case "${1:-}" in
                 BEACON_OPERATION_ID="${3:-}" python3 "$COMMANDS_PY" operation_close
                 ;;
             pause|resume)
-                # ms-160 e-5814: operator stop/resume of an Operation's scheduled
-                # fire. `pause` suppresses the tick; `resume` re-enables it.
                 _op_verb="$2"
                 shift 2
                 op_id="" reason="" json_flag=""
@@ -1054,7 +798,6 @@ case "${1:-}" in
                 BEACON_OPERATION_ID="${3:-}" BEACON_JSON="${4:+1}" python3 "$COMMANDS_PY" operation_show
                 ;;
             approve)
-                # beacon operation approve <op-id> --spec <doc-id> [--expires-at YYYY-MM-DD | --ttl-seconds N] [--json]
                 shift 2
                 op_id="" spec="" expires_at="" ttl_seconds="" json_flag=""
                 while [[ $# -gt 0 ]]; do
@@ -1068,7 +811,6 @@ case "${1:-}" in
                            op_id="$1"; shift ;;
                     esac
                 done
-                # Translate --expires-at YYYY-MM-DD into ttl_seconds (the API expects seconds).
                 if [[ -n "$expires_at" && -z "$ttl_seconds" ]]; then
                     if ! ttl_seconds=$(python3 -c "
 import datetime, sys
@@ -1090,7 +832,6 @@ except ValueError as e:
                     python3 "$COMMANDS_PY" operation_approve
                 ;;
             revoke)
-                # beacon operation revoke <op-id> [--envelope-id ENV] [--reason TEXT] [--json]
                 shift 2
                 op_id="" env_id="" reason="" json_flag=""
                 while [[ $# -gt 0 ]]; do
@@ -1108,7 +849,6 @@ except ValueError as e:
                     python3 "$COMMANDS_PY" operation_revoke
                 ;;
             envelope)
-                # beacon operation envelope verify <op-id> <action> [--json]
                 case "${3:-}" in
                     verify)
                         shift 3
@@ -1189,13 +929,6 @@ except ValueError as e:
                 esac
                 ;;
             *)
-                # ms-166 e-5980 (独立 AX レビュー high): 知らない sub-verb と
-                # 「sub-verb 無し / --help (= 一覧が見たい)」を分ける。以前はどちらも
-                # Usage を stdout に出して **exit 0** だったので、終了コードだけを
-                # 見る script / AI には「成功した」と読めた。judge が実測: 他の
-                # noun の作法 (`channel opt-in`) から類推した
-                # `beacon operation opt-in <op-id>` が exit 0 で何もしなかった。
-                # 兄弟 (`beacon review <知らない語>`) は exit 1 なので揃える。
                 _op_unknown=""
                 case "${2:-}" in
                     ""|-h|--help) _op_unknown="" ;;
@@ -1223,8 +956,6 @@ except ValueError as e:
                 echo "       beacon operation envelope verify <op-id> <action> [--json]"
                 echo "       beacon operation server-tick <op-id> [--on|--off] [--cadence <分>]"
                 echo "       beacon operation task add/done/list ..."
-                # `[ -n "" ] && exit 1` は偽のとき終了コード 1 を残すので、
-                # sub-verb 無し (= 一覧が見たいだけ) が失敗扱いになる。if で書く。
                 if [ -n "$_op_unknown" ]; then exit 1; fi
                 ;;
         esac
@@ -1272,7 +1003,6 @@ except ValueError as e:
         esac
         ;;
     machine-key)
-        # ms-151 / e-5474: headless machine 認証の鍵の発行 CLI (owner 限定)。
         ensure_project
         _mk_sub="${2:-}"
         shift 2 || true
@@ -1325,10 +1055,6 @@ except ValueError as e:
     incident)
         ensure_project
         case "${2:-}" in
-            # ms-120 / e-3907: `add` is the canonical create verb (parallels
-            # milestone/opportunity/account add). `open` stays as a deprecated
-            # alias with a nudge so the word `open` stops doubling as a create
-            # verb and a lifecycle state value.
             add|open)
                 if [ "${2:-}" = "open" ]; then
                     echo "Note: 'beacon incident open' は 'beacon incident add' に統一されました (e-3907: open は状態値、add が作成動詞)。open は当面 alias として動きます。" >&2
@@ -1389,8 +1115,6 @@ except ValueError as e:
                     case "$1" in
                         -o|--op)         op_id="${2:-}"; shift 2 ;;
                         --status)        status="${2:-}"; shift 2 ;;
-                        # e-3895: `--all` is the universal "show hidden too" flag;
-                        # --include-closed stays as a self-describing alias.
                         --all|--include-closed) include_closed="1"; shift ;;
                         --json)          json_mode="1"; shift ;;
                         -?*) _guard_flag "$1" ;;
@@ -1462,18 +1186,12 @@ except ValueError as e:
                             python3 "$COMMANDS_PY" session_log_list
                         ;;
                     handoff)
-                        # ms-160 e-7314: 最新の引き継ぎの「次セッション最優先」節
-                        # だけを本文のまま出す。list は全セッション分を返すので、
-                        # 読む側が切り出す最中に要約へ化けていた。
                         shift 3
                         _sn_json=""
                         while [[ $# -gt 0 ]]; do
                             case "$1" in
                                 --json) _sn_json="1"; shift ;;
                                 -?*) _guard_flag "$1" ;;
-                                # この verb は位置引数を取らない。黙って捨てると
-                                # Python 側 (argparse) は exit 2 で断るので、同じ
-                                # 入力で結果が割れる (独立 AX レビューが実測)。
                                 *) echo "Error: 'beacon session log handoff' takes no arguments (got '$1')." >&2
                                    echo "Usage: beacon session log handoff [--json]" >&2
                                    exit 2 ;;
@@ -1502,14 +1220,9 @@ except ValueError as e:
                 esac
                 ;;
             id)
-                # ms-54 e-1150 / e-1152: print the current session_id, minting
-                # and persisting .beacon/session.json as a side effect. Used by
-                # channel/bus.mjs at startup and /beacon-session-start Skill
-                # for explicit heartbeat.
                 python3 "$COMMANDS_PY" session_id
                 ;;
             focus)
-                # ms-54 / e-1369 Layer 4: AI-authored intent.
                 shift 2
                 _sf_text=""
                 _sf_clear=""
@@ -1534,7 +1247,6 @@ except ValueError as e:
                     python3 "$COMMANDS_PY" session_focus
                 ;;
             attention)
-                # ms-54 / e-1369 Layer 4: AI signals "human input required".
                 shift 2
                 _sa_set=""
                 _sa_json=""
@@ -1551,10 +1263,6 @@ except ValueError as e:
                     python3 "$COMMANDS_PY" session_attention
                 ;;
             working)
-                # ms-159 / e-6291: AI declares WHICH target it works on. The
-                # activity ("what am I doing") reuses the intent text set by
-                # `session focus`; this sets the structured working_target.
-                # Absent a declaration the server derives it from branch/cwd/focus.
                 shift 2
                 _sw_target=""
                 _sw_title=""
@@ -1580,15 +1288,8 @@ except ValueError as e:
                     python3 "$COMMANDS_PY" session_working
                 ;;
             fork)
-                # ms-67 / e-1549: create a sibling worktree + bclaude-ready
-                # workspace for parallel work on a target milestone.
-                # ms-67 / e-1553: `fork list` sub-sub-command to enumerate
-                # active forks (used by /beacon-session-merge-back picker).
                 shift 2
                 if [[ "${1:-}" == "cleanup" ]]; then
-                    # ms-178 e-6702/e-6703: the deletion lives in the tool layer
-                    # so its "snapshot notes ⇒ then delete" ordering cannot be
-                    # skipped by a caller.
                     shift
                     _sfc_path="" _sfc_force="" _sfc_json=""
                     while [[ $# -gt 0 ]]; do
@@ -1597,11 +1298,6 @@ except ValueError as e:
                             --json)  _sfc_json="1"; shift ;;
                             -?*)     _guard_flag "$1" ;;
                             *)
-                                # AX review PR#770: a second positional used to
-                                # be dropped in silence here while dispatch.py's
-                                # argparse rejected it — the two frontends
-                                # disagreed, and a typo'd arg vanished without a
-                                # trace. Same guard as `note list` (e-6654).
                                 if [[ -n "$_sfc_path" ]]; then
                                     _guard_no_positional "session fork cleanup" "$1"
                                 fi
@@ -1666,8 +1362,6 @@ except ValueError as e:
         esac
         ;;
     profile)
-        # ms-64 / e-1461: enumerate Beacon profiles under ~/.beacon/profiles/.
-        # cwd-independent: profiles live in the user home, not the project.
         shift || true
         _prof_sub="${1:-list}"
         _prof_json=""
@@ -1701,9 +1395,6 @@ EOF
         esac
         ;;
     sessions)
-        # ms-54 / e-1587: cross-project session directory. Cwd-independent —
-        # no ensure_project here, the API resolves the calling user across
-        # all their project memberships.
         shift || true
         _ses_live=""
         _ses_healthy=""
@@ -1734,7 +1425,7 @@ For "who in this project is live" use `beacon bus directory --live` instead.
 EOF
                     exit 0
                     ;;
-                -?*) _guard_flag "$1" ;;   # e-3896: no silent unknown-flag drop
+                -?*) _guard_flag "$1" ;;
                 *) shift ;;
             esac
         done
@@ -1750,9 +1441,6 @@ EOF
         ensure_project
         case "${2:-}" in
             list)
-                # ms-178 e-6654: only --json selects JSON. The old `${3:+1}`
-                # treated ANY third token as "json", so `note list --help`
-                # dumped the notes instead of explaining the command.
                 shift 2
                 note_json=""
                 note_all=""
@@ -1761,19 +1449,10 @@ EOF
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         --json) note_json="1"; shift ;;
-                        # ms-178 e-7150 (AC7): the read is windowed by default
-                        # (直近 N 日 かつ 最大 M 件) because session-start pulls
-                        # this into context on every startup. --all opts out.
                         --all) note_all="1"; shift ;;
                         --since-days) _need_flag_value_not_flag "$#" "$1" "${2:-}"; note_since_days="$2"; shift 2 ;;
                         --limit) _need_flag_value_not_flag "$#" "$1" "${2:-}"; note_limit="$2"; shift 2 ;;
                         -?*)    _guard_flag "$1" ;;
-                        # ms-178 (AX review PR#766): reject stray positionals
-                        # instead of shift-ing them away. Silently swallowing an
-                        # unexpected token is the same defect class as the old
-                        # `${3:+1}` — a malformed call looks like a correct one.
-                        # scripts/invert-note-backup-ordering.py anchors on the
-                        # exact `*)` line below (M14).
                         *)      _guard_no_positional "note list" "$1" ;;
                     esac
                 done
@@ -1784,11 +1463,6 @@ EOF
                     python3 "$COMMANDS_PY" note_list
                 ;;
             reap)
-                # ms-178 e-7150: delete notes no LIVE session can claim. The
-                # missing third option between `clear` (only my own, which a
-                # finished session can no longer run) and
-                # `clear --include-other-sessions` (also takes running
-                # sessions' handoff notes).
                 shift 2
                 note_reap_yes=""
                 note_reap_untagged=""
@@ -1808,8 +1482,6 @@ EOF
                     python3 "$COMMANDS_PY" note_reap
                 ;;
             restore)
-                # ms-178 e-6656: recover from the backups `note clear` left.
-                # Additive + idempotent, so no confirmation flag is needed.
                 shift 2
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
@@ -1820,10 +1492,6 @@ EOF
                 python3 "$COMMANDS_PY" note_restore
                 ;;
             purge-probes)
-                # ms-160 e-6715: remove the notes an unguarded AX surface audit
-                # already wrote (text == the probe sentinel). Dry-run unless
-                # --confirm: the cloud leg is clear + re-post (the notes API has
-                # no delete-one), so it is not a free operation.
                 shift 2
                 note_purge_confirm=""
                 while [[ $# -gt 0 ]]; do
@@ -1837,23 +1505,12 @@ EOF
                     python3 "$COMMANDS_PY" note_purge_probes
                 ;;
             clear)
-                # ms-178 e-6654: clear wipes the LOCAL file (recoverable via
-                # .bak) *and* the project's shared cloud notes (not recoverable
-                # before e-6656), so every parallel session's handoff notes go
-                # with it. Require an explicit -y/--yes rather than deleting on
-                # a bare verb.
                 shift 2
                 note_yes=""
                 note_all=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         -y|--yes|--confirm) note_yes="1"; shift ;;
-                        # ms-160 e-6714: default is this session's notes only.
-                        # --include-other-sessions takes every session's and says
-                        # whose first. NOT named --all: every other --all in this
-                        # CLI widens a READ (status / task list / trek list), so
-                        # reusing it for a destructive scope teaches the wrong
-                        # reflex (AX review, PR #782).
                         --include-other-sessions) note_all="1"; shift ;;
                         -?*)      _guard_flag "$1" ;;
                         *)        _guard_no_positional "note clear" "$1" ;;
@@ -1891,13 +1548,6 @@ EOF
         esac
         ;;
     attention)
-        # ms-159 e-6246/e-6293: the ops面. Default = a roster of the caller's
-        # sessions grouped by root target (作業 target / 状態 / activity / 待機).
-        # `--attention-only` narrows to 要対応 (awaiting_human/blocked/failed) =
-        # the C+A "who is waiting on me" view. `--scope team` shows everyone in
-        # the project; `--root <id>` filters to one root target (named --root, not
-        # --target, to disambiguate from `session working --target <kind:id>`).
-        # Distinct from `session attention --set` (= one session's intent flag).
         shift
         _att_all=""
         _att_json=""
@@ -1912,25 +1562,13 @@ EOF
                 --root)           _att_root="${2:-}";      shift 2 ;;
                 --json)           _att_json="1";           shift ;;
                 -?*)              _guard_flag "$1" ;;
-                # ms-159 review (#735): a positional arg is not a state filter —
-                # error instead of silently dropping it, else `beacon attention
-                # awaiting_human` returns every row and the AI mis-reads it as
-                # "these all match". Scope is set by --scope, not positionals.
                 *)              echo "Error: unexpected argument '$1' (beacon attention は位置引数を取りません; スコープは --scope / --all-projects で指定します)." >&2; exit 1 ;;
             esac
         done
-        # ms-159 review #739 (AX high): reject an out-of-vocab --scope so
-        # `--scope all`/typo can't silently escalate to team (over-share).
         if [[ -n "$_att_scope" && "$_att_scope" != "self" && "$_att_scope" != "team" ]]; then
             echo "Error: --scope must be 'self' or 'team' (got '$_att_scope')." >&2
             exit 2
         fi
-        # ms-159 review (#735 AX medium): --all-projects is user-scoped (spans
-        # every project you belong to), so it must NOT require a cwd project —
-        # gating it behind ensure_project made `beacon attention --all-projects`
-        # fail from a non-project dir while the dispatch.py frontend worked there,
-        # a silent two-frontend divergence. Gate only the cwd-scoped path; parse
-        # flags first so the gate can see --all-projects.
         [[ -n "$_att_all" ]] || ensure_project
         BEACON_ATTENTION_ALL_PROJECTS="$_att_all" \
             BEACON_ATTENTION_ATTENTION_ONLY="$_att_only" \
@@ -1940,10 +1578,6 @@ EOF
             python3 "$COMMANDS_PY" attention
         ;;
     tool|tools)
-        # ms-180 e-7000: the declared registry of the tools this project uses.
-        # Beacon holds the DECLARATION (what exists / what it does / where its use
-        # is recorded); it never holds or runs the tool itself (SPEC 方針5), so
-        # there is deliberately no `tool run`.
         ensure_project
         case "${2:-}" in
             add)
@@ -2096,19 +1730,11 @@ EOF
                 echo "  ネットワークを伴わず、クラウドへは一方向ミラー (doc: tool-ledger) として同期する。"
                 echo "  Bash / Write / Edit / WebFetch / Task は read-only として登録できない (ms-169 の承認ゲートが"
                 echo "  この判定に依っているため)。厳しくする方向の宣言は可能。"
-                # Usage for a missing / unknown subcommand is a FAILURE. The Python
-                # frontend already returned 1, so exiting 0 made the two entry
-                # points disagree about the identical mistake (AX review of PR
-                # #802). Sibling bash families are inconsistent today
-                # (`deliverable` exits 1; `decision` / `note` / `doc` exit 0) —
-                # left alone deliberately, since silently changing another
-                # family's exit code could break its existing callers.
                 exit 1
                 ;;
         esac
         ;;
     decision)
-        # ms-154 e-5594: record an AI decision to the unified decision arm.
         ensure_project
         case "${2:-}" in
             record)
@@ -2121,6 +1747,8 @@ EOF
                 _dec_related_task=""
                 _dec_json=""
                 _dec_related_target=""
+                _dec_file=""
+                _dec_supersedes=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         --what)         _dec_what="${2:-}"; shift 2 ;;
@@ -2130,6 +1758,8 @@ EOF
                         --evidence)     _dec_evidence="${_dec_evidence:+$_dec_evidence$'\n'}${2:-}"; shift 2 ;;
                         --related-task) _dec_related_task="${2:-}"; shift 2 ;;
                         --related-target) _dec_related_target="${2:-}"; shift 2 ;;
+                        --supersedes)   _dec_supersedes="${2:-}"; shift 2 ;;
+                        --file)         _dec_file="${_dec_file:+$_dec_file$'\n'}${2:-}"; shift 2 ;;
                         --json)         _dec_json="1"; shift ;;
                         -?*)            _guard_flag "$1" ;;
                         *)              [[ -z "$_dec_what" ]] && _dec_what="$1"; shift ;;
@@ -2141,6 +1771,8 @@ EOF
                     BEACON_DECISION_EVIDENCE="$_dec_evidence" \
                     BEACON_DECISION_RELATED_TASK="$_dec_related_task" \
                     BEACON_DECISION_RELATED_TARGET="$_dec_related_target" \
+                    BEACON_DECISION_SUPERSEDES="$_dec_supersedes" \
+                    BEACON_DECISION_FILE="$_dec_file" \
                     BEACON_JSON="$_dec_json" \
                     python3 "$COMMANDS_PY" decision_record
                 ;;
@@ -2150,6 +1782,7 @@ EOF
                 _dec_limit=""
                 _dec_session=""
                 _dec_target=""
+                _dec_file=""
                 _dec_json=""
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
@@ -2157,6 +1790,7 @@ EOF
                         --limit)   _dec_limit="${2:-}"; shift 2 ;;
                         --session) _dec_session="${2:-}"; shift 2 ;;
                         --target)  _dec_target="${2:-}"; shift 2 ;;
+                        --file)    _dec_file="${_dec_file:+$_dec_file$'\n'}${2:-}"; shift 2 ;;
                         --json)    _dec_json="1"; shift ;;
                         -?*)       _guard_flag "$1" ;;
                         *)         shift ;;
@@ -2164,8 +1798,22 @@ EOF
                 done
                 BEACON_DECISION_KIND="$_dec_kind" BEACON_DECISION_LIMIT="$_dec_limit" \
                     BEACON_DECISION_SESSION="$_dec_session" BEACON_DECISION_TARGET="$_dec_target" \
+                    BEACON_DECISION_FILE="$_dec_file" \
                     BEACON_JSON="$_dec_json" \
                     python3 "$COMMANDS_PY" decision_list
+                ;;
+            show)
+                shift 2
+                _dec_ref="" _dec_json=""
+                while [[ $# -gt 0 ]]; do
+                    case "$1" in
+                        --json) _dec_json="1"; shift ;;
+                        -?*)    _guard_flag "$1" ;;
+                        *)      _dec_ref="$1"; shift ;;
+                    esac
+                done
+                BEACON_DECISION_REF="$_dec_ref" BEACON_JSON="$_dec_json" \
+                    python3 "$COMMANDS_PY" decision_show
                 ;;
             derive)
                 shift 2
@@ -2183,9 +1831,11 @@ EOF
                 ;;
             *)
                 echo "Usage: beacon decision record --what \"<決定>\" --evidence \"<link>\" [--rationale \"<なぜ>\"]"
-                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--json]"
+                echo "                              [--kind log-backstop] [--decided-by <enum>] [--related-task e-XXX] [--related-target ms-XX] [--file <path> [--supersedes <dec-xxxxxxxx>]] [--json]"
+                echo "                              (--file を付けると、そのファイルの実装の理由として記録する。--rationale が要る。--supersedes は、古くなった理由を置き換える)"
                 echo "                              (--decided-by 省略時はセッション種別から導出: 人間端末なら human-delegated、それ以外は autonomous-AI)"
-                echo "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--limit N] [--json]  (--session/--target は『このセッション/この作業対象で下した判断』に絞る; ms-164 e-6030)"
+                echo "       beacon decision list [--kind <kind>] [--session <sid>] [--target <id>] [--file <path>] [--limit N] [--json]  (--session/--target は『このセッション/この作業対象で下した判断』に絞る; ms-164 e-6030)"
+                echo "       beacon decision show <dec-xxxxxxxx> [--json]  (短い ID やテスト名から 1 件引く)"
                 echo "       beacon decision derive [--apply] [--json]  (既存 PR の intent から decision を導出; 現状 PR intent のみ対応; dry-run 既定、--apply で書込; ms-166 e-5972)"
                 echo ""
                 echo "  --evidence は複数回指定可 (1 link ごと)。decided_by を立てる一級決定は evidence 必須。"
@@ -2193,10 +1843,6 @@ EOF
         esac
         ;;
     stop)
-        # ms-55 e-1646: Andon-cord-style halt protocol.
-        # `beacon stop scoped --target <kind>:<id>` halts a specific MS / task
-        # / session; `beacon stop global` halts the whole project.
-        # SPEC §2: anyone can broadcast (no envelope-tier gate here).
         ensure_project
         _stop_sub="${2:-}"
         shift 2 || true
@@ -2216,16 +1862,11 @@ EOF
                 *) shift ;;
             esac
         done
-        # --target is "kind:id" (e.g. "ms:ms-55") — split into env vars so the
-        # Python CLI can validate each piece independently.
         _stop_target_kind=""
         _stop_target_id=""
         if [[ -n "$_stop_target" ]]; then
             _stop_target_kind="${_stop_target%%:*}"
             _stop_target_id="${_stop_target#*:}"
-            # If no colon was present the substitutions both yield the whole
-            # string — guard against that so a bare `--target ms-55` doesn't
-            # silently encode kind="ms-55" id="ms-55".
             if [[ "$_stop_target_kind" == "$_stop_target_id" && "$_stop_target" != *:* ]]; then
                 echo "Error: --target must be <kind>:<id> (e.g. ms:ms-55)" >&2
                 exit 1
@@ -2274,10 +1915,6 @@ EOF
         esac
         ;;
     rollback)
-        # ms-55 e-1647: SPEC §4 safe-boundary rollback. Working tree edits +
-        # un-pushed commits are auto-undone; anything past upstream is
-        # surfaced as a "report + compensation proposal" instead of being
-        # silently destroyed.
         ensure_project
         shift
         _rb_commits=""
@@ -2314,7 +1951,7 @@ Flags:
 EOF
                     exit 0
                     ;;
-                -?*) _guard_flag "$1" ;;   # e-3896: no silent unknown-flag drop
+                -?*) _guard_flag "$1" ;;
                 *) shift ;;
             esac
         done
@@ -2325,9 +1962,6 @@ EOF
             python3 "$COMMANDS_PY" rollback
         ;;
     resume)
-        # ms-55 e-1646: clear a previously-broadcast stop signal.
-        # Resume itself is also unrestricted at this layer — a workflow that
-        # wants leader-only resume can layer a hook on the receive side.
         ensure_project
         _res_sub="${2:-}"
         shift 2 || true
@@ -2382,9 +2016,6 @@ EOF
         esac
         ;;
     morning)
-        # ms-55 e-1650: 4-category briefing of recent autonomous activity.
-        # Reads stop-signal + claim-signal channels (or a JSON dump for
-        # offline / testing) and renders 完了 / 停止 / skip / 介入要望.
         ensure_project
         shift
         _morning_since=""
@@ -2419,7 +2050,7 @@ Flags:
 EOF
                     exit 0
                     ;;
-                -?*) _guard_flag "$1" ;;   # e-3896: no silent unknown-flag drop
+                -?*) _guard_flag "$1" ;;
                 *) shift ;;
             esac
         done
@@ -2430,10 +2061,6 @@ EOF
             python3 "$COMMANDS_PY" morning
         ;;
     stuck)
-        # ms-55 e-1649: STUCK detector. Read session telemetry, identify
-        # rows past the idle timeout, emit stop signals with
-        # reason_kind="stuck" so the morning briefing can categorize
-        # them as "intervention needed".
         ensure_project
         _stuck_sub="${2:-}"
         shift 2 || true
@@ -2493,15 +2120,10 @@ EOF
         esac
         ;;
     claim)
-        # ms-55 e-1648: claim primitives. request / handoff need a
-        # recipient (--to); plain claim is broadcast. respond / release /
-        # list round out the lifecycle. Local persistence keeps the
-        # issuer's view across session restarts.
         ensure_project
         _claim_sub="${2:-}"
         shift 2 || true
         _claim_id_positional=""
-        # respond + release take a positional claim_id as the first arg.
         if [[ "$_claim_sub" == "respond" || "$_claim_sub" == "release" ]]; then
             if [[ -n "${1:-}" && "${1:0:1}" != "-" ]]; then
                 _claim_id_positional="${1:-}"
@@ -2533,7 +2155,6 @@ EOF
                 *) shift ;;
             esac
         done
-        # Split --target kind:id.
         _claim_tk=""
         _claim_ti=""
         if [[ -n "$_claim_target" ]]; then
@@ -2546,7 +2167,6 @@ EOF
         fi
         case "$_claim_sub" in
             request|handoff|post)
-                # `post` maps to the broadcast `claim` kind on the Python side.
                 _claim_py="claim_$_claim_sub"
                 BEACON_CLAIM_TARGET_KIND="$_claim_tk" \
                     BEACON_CLAIM_TARGET_ID="$_claim_ti" \
@@ -2586,8 +2206,6 @@ EOF
                     python3 "$COMMANDS_PY" claim_list
                 ;;
             view)
-                # ms-112 e-3674: 2-layer claim view (LIVE occupation + persistent
-                # assignee). Read-only; --target narrows to one target.
                 BEACON_CLAIM_TARGET_KIND="$_claim_tk" \
                     BEACON_CLAIM_TARGET_ID="$_claim_ti" \
                     BEACON_JSON="$_claim_json" \
@@ -2633,36 +2251,22 @@ EOF
     bus)
         ensure_project
         _bus_sub="${2:-}"
-        # ms-120 e-3898: drop the tokens we consumed explicitly. The old
-        # `shift 2 || true` failed as a unit when `beacon bus` had no
-        # subcommand (only 1 positional), leaving "bus" behind — the generic
-        # flag loop then reported it as "unexpected argument 'bus' for
-        # 'beacon bus '" (the command named as its own bad arg, 原則 3). Shift
-        # 'bus' always, and the subcommand only when it was actually present.
         shift || true
         if [[ -n "$_bus_sub" ]]; then
             shift || true
         else
-            # No subcommand → show usage rather than the self-referential error.
             _bus_sub="__help__"
         fi
-        # `budget` has a 2nd-level subcommand (grant/show/clear) — extract it
-        # before the generic arg-parsing loop eats it as an unknown positional.
         _bud_sub=""
         if [[ "$_bus_sub" == "budget" ]]; then
             _bud_sub="${1:-}"
             shift || true
         fi
-        # `auto-execute` mirrors the budget shape: <add|remove|list> as a
-        # 2nd-level subcommand. Extracted up front so --channel still flows
-        # through the generic arg-parsing loop.
         _ae_sub=""
         if [[ "$_bus_sub" == "auto-execute" ]]; then
             _ae_sub="${1:-}"
             shift || true
         fi
-        # ms-54 / e-1348: `status <event_id>` takes a single positional arg.
-        # Extract it up front so the generic flag loop below doesn't drop it.
         _bus_event_id=""
         if [[ "$_bus_sub" == "status" && -n "${1:-}" && "${1:0:1}" != "-" ]]; then
             _bus_event_id="${1:-}"
@@ -2688,46 +2292,19 @@ EOF
         _bus_since_min=""
         _bud_turns=""
         _bus_in_reply_to=""
-        _bus_context=""       # ms-90 / e-3246: decision-event の背景 (直面した問題)
-        _bus_rationale=""     # ms-90 / e-3246: decision-event の判断理由 (任意)
+        _bus_context=""
+        _bus_rationale=""
         _bus_project_id=""
         _bus_to=""
-        # ms-75 / e-1858: --to repeatable. _bus_to_list collects every --to
-        # value newline-separated; send fans out per-recipient.
         _bus_to_list=""
-        # ms-54 / e-2934: --to-user for user-scoped (project × user) 宛先。
-        # session_id churn (= bclaude 再起動で sid が変わる) しても、受信者側で
-        # 新 session が起動すれば inbox に届く。email or user_id 受け付ける
-        # (email はサーバー側で user_id に解決)。--to (session-scoped) との
-        # 併用は禁止 (= cmd_bus_send で hard error)、どちらか一方のみ。
         _bus_to_user=""
-        _bus_action=""          # e-1290: comma-joined actions_authorized for T1 envelope
-        _bus_no_envelope=""     # e-1290: opt-out of envelope path (debug legacy)
-        _bus_recipient_confirmed=""  # ms-110/e-3445: human confirmed recipient (set by /beacon-dm-send)
-        # ms-120 / e-3901: explicit human-approved manual override of the armed
-        # auto-reply gate. Absent by default; only a human (or the /beacon-dm-send
-        # send-mode path) sets it so an armed session's autonomous loop cannot
-        # forge a bypass. Threaded to cmd_bus_send as BEACON_BUS_MANUAL.
+        _bus_action=""
+        _bus_no_envelope=""
+        _bus_recipient_confirmed=""
         _bus_manual=""
-        # ms-141 / e-4965: --allow-duplicate opts out of the client-side
-        # recent-send guard (which otherwise serves an accidental identical dm
-        # re-send within the window as an idempotent replay). Set it for an
-        # intentional resend of the same message. Threaded as
-        # BEACON_BUS_ALLOW_DUPLICATE.
         _bus_allow_duplicate=""
-        # ms-128 / e-4289: idempotent cross-invocation resend. --client-event-id
-        # lets a caller reuse the key from a first (ambiguous) attempt; --retry
-        # sets is_retry so the server dedups instead of double-posting.
         _bus_client_event_id=""
         _bus_is_retry=""
-        # ms-94 / e-2291 (2026-07-06): `bus directory` の default 挙動を反転。
-        # 今まで cwd project 限定 (= 他 project の live session が見えない) が
-        # default だったので、user / AI が --all-projects と付けても phantom flag
-        # で無視されて silent に cwd 限定のまま返るという構造的footgun があった
-        # (= 「セッションがいません」誤報告の直接原因)。 default を全 project 横断
-        # (= 自 user が member の全 project の live session) にし、明示的に cwd
-        # 限定したい時は --cwd-only opt-in にする。 --all-projects は
-        # deprecated (= もう default だよ) の stderr warning で phantom を可視化。
         _bus_cwd_only=""
         _bus_all_projects_seen=""
         while [[ $# -gt 0 ]]; do
@@ -2742,11 +2319,6 @@ EOF
                 --interval)       _bus_interval="${2:-}"; shift 2 ;;
                 --timeout)        _bus_timeout="${2:-}"; shift 2 ;;
                 --last-seen-at)   _bus_last_seen="${2:-}"; shift 2 ;;
-                # e-1423 (ms-54, Bug 4 第 2 層): ack a specific event_id;
-                # the server resolves its created_at and advances the cursor
-                # past it. Used by /beacon-operation-execute as a forcing
-                # function so Skill completion structurally clears the
-                # triggering event from the next inbox-hook inject.
                 --event)          _bus_ack_event_id="${2:-}"; shift 2 ;;
                 --once)           _bus_once="1"; shift ;;
                 --auto-ack)       _bus_auto_ack="1"; shift ;;
@@ -2762,15 +2334,8 @@ EOF
                 --context)        _bus_context="${2:-}"; shift 2 ;;
                 --rationale|--reason)      _bus_rationale="${2:-}"; shift 2 ;;
                 --project)        _bus_project_id="${2:-}"; shift 2 ;;
-                # ms-94 / e-2291: opt-in cwd 限定モード (bus directory の逆 default)。
                 --cwd-only)       _bus_cwd_only="1"; shift ;;
-                # ms-94 / e-2291: 過去 phantom flag だった --all-projects を明示検知。
-                # bus directory 側で default = cross-project になったので冗長。
-                # 他 subcommand では意味なし、silent skip して stderr で気付かせる。
                 --all-projects)   _bus_all_projects_seen="1"; shift ;;
-                # e-1290: --action <name> may repeat; collected as
-                # comma-joined string then split back in commands.py. Wildcards
-                # are rejected server-side at envelope/issue time.
                 --action)
                     if [[ -n "$_bus_action" ]]; then
                         _bus_action="${_bus_action},${2:-}"
@@ -2779,29 +2344,12 @@ EOF
                     fi
                     shift 2 ;;
                 --no-envelope)    _bus_no_envelope="1"; shift ;;
-                # ms-110 / e-3445: /beacon-dm-send sets this after the human
-                # confirms the recipient, so the CLI attaches the
-                # recipient_confirmed claim the server backstop (e-3443)
-                # requires for cross-user DMs. Not for hand use.
                 --recipient-confirmed) _bus_recipient_confirmed="1"; shift ;;
-                # ms-120 / e-3901: explicit manual override of the armed gate.
                 --manual)         _bus_manual="1"; shift ;;
                 --allow-duplicate) _bus_allow_duplicate="1"; shift ;;
-                # ms-128 / e-4289: idempotent resend across CLI invocations.
                 --client-event-id) _bus_client_event_id="${2:-}"; shift 2 ;;
                 --retry)          _bus_is_retry="1"; shift ;;
-                # Route help to the usage block via the dispatch `*)` arm so we
-                # don't duplicate the heredoc. `__help__` matches no real sub.
                 -h|--help)        _bus_sub="__help__"; shift ;;
-                # ms-89: reject unknown flags instead of silently dropping them.
-                # The pre-fix `*) shift ;;` swallowed typos like `--body`/`--text`,
-                # so `beacon bus send --to X --body "hi"` posted an EMPTY payload
-                # with no error (2026-07-09 Codex operator footgun: an empty DM was
-                # sent because --body was discarded and --payload never set). Every
-                # legitimate bus flag is enumerated above, and the sub-subcommands
-                # (budget/auto-execute) plus `status <event_id>` are extracted
-                # before this loop, so any token reaching here is a user error —
-                # surface it loudly rather than eating the message body.
                 -*)
                     echo "Error: unknown flag '$1' for 'beacon bus ${_bus_sub}'." >&2
                     echo "       Run 'beacon bus' (no subcommand) for the full flag list." >&2
@@ -2815,12 +2363,6 @@ EOF
                     ;;
             esac
         done
-        # e-3895: `--to` (send: the addressee) and `--recipient` (receive/listen/
-        # ack: whose inbox) are the same thing — a session id — split across two
-        # flag names. Cross-alias them so an AI never picks the wrong one: on
-        # send, a stray --recipient fills the addressee; on the read verbs, a
-        # stray --to fills the inbox. The canonical per-verb name still shows in
-        # help; this only rescues the mismatched choice.
         if [[ "$_bus_sub" == "send" && -z "$_bus_to_list" && -z "$_bus_to" && -n "$_bus_recipient" ]]; then
             _bus_to="$_bus_recipient"; _bus_to_list="${_bus_recipient}"$'\n'
         elif [[ ("$_bus_sub" == "listen" || "$_bus_sub" == "receive" || "$_bus_sub" == "ack") \
@@ -2829,19 +2371,10 @@ EOF
         fi
         case "$_bus_sub" in
             send)
-                # ms-54 / e-2934: --to と --to-user は相互排他 (どちらか片方のみ)。
-                # 両方 or どちらも無し (channel=dm 時) はここでは通し、 python 側
-                # (cmd_bus_send) が最終判定して親切エラーを出す。
                 if [[ -n "$_bus_to_user" ]] && [[ -n "$_bus_to_list" || -n "$_bus_to" ]]; then
                     echo "Error: --to と --to-user は相互排他です (どちらか片方のみ指定してください)。" >&2
                     exit 2
                 fi
-                # ms-128 / e-4289: --client-event-id keys ONE logical send for
-                # idempotent resend. Reusing it across a multi-recipient fan-out
-                # would make every recipient after the first collide (same key,
-                # different per-recipient payload → server 409). Idempotent
-                # resend is single-recipient by construction, so reject the combo
-                # loudly instead of letting a fan-out half-fail.
                 if [[ -n "$_bus_client_event_id" ]]; then
                     _cei_recip_count=$(printf '%s' "$_bus_to_list" | grep -c .)
                     if [[ "$_cei_recip_count" -gt 1 ]]; then
@@ -2850,8 +2383,6 @@ EOF
                         exit 2
                     fi
                 fi
-                # Dedupe and fan out one send per recipient. The legacy
-                # behavior (single --to) collapses to a single subprocess.
                 if [[ -z "$_bus_to_list" ]]; then
                     BEACON_BUS_CHANNEL="$_bus_channel" \
                         BEACON_BUS_PAYLOAD="$_bus_payload" \
@@ -2899,20 +2430,6 @@ EOF
                             BEACON_JSON="$_bus_json" \
                             python3 "$COMMANDS_PY" bus_send || _rc=$?
                     done <<< "$_bus_to_list"
-                    # ms-93 / e-2274: explicit `exit "$_rc"` rather than the
-                    # legacy `[[ -ne 0 ]] && exit "$_rc"` idiom.
-                    #
-                    # The old idiom is poisonous when `_rc=0`: the `[[ ]]`
-                    # test returns false (= exit status 1), the `&&` short-
-                    # circuits, and because this line is the LAST executed
-                    # simple command before the case block ends, bash
-                    # propagates exit 1 as the script's exit code even though
-                    # every recipient succeeded. Direct `python3 commands.py
-                    # bus_send` returned 0 (success path), but `beacon bus
-                    # send --to <sid>` returned 1, breaking Codex CLI
-                    # agents that gate next-action on `$?`. Always exit
-                    # with the explicit `_rc` so success path = 0 / failure
-                    # path = the failing recipient's exit code.
                     exit "$_rc"
                 fi
                 ;;
@@ -2943,17 +2460,12 @@ EOF
                     python3 "$COMMANDS_PY" bus_ack
                 ;;
             status)
-                # ms-54 / e-1348: 3-stage receipt view (sent / delivered / opened).
                 BEACON_BUS_EVENT_ID="$_bus_event_id" \
                     BEACON_BUS_PROJECT_ID="$_bus_project_id" \
                     BEACON_JSON="$_bus_json" \
                     python3 "$COMMANDS_PY" bus_status
                 ;;
             consent-check)
-                # ms-160 e-6349: その送信に人間の宛先確認が要るかを判定に問い合わせる
-                # (読み取り専用)。判定軸は「宛先が別ユーザーか」で、プロジェクトが
-                # 同じかどうかは関係しない。/beacon-dm-send がこれを叩くことで、
-                # 手順書が散文で規則を再実装して食い違う経路を断つ。
                 BEACON_BUS_RECIPIENT="${_bus_to:-$_bus_recipient}" \
                     BEACON_BUS_CHANNEL="$_bus_channel" \
                     BEACON_BUS_IN_REPLY_TO="$_bus_in_reply_to" \
@@ -2961,9 +2473,6 @@ EOF
                     python3 "$COMMANDS_PY" bus_consent_check
                 ;;
             directory|dir)
-                # ms-94 / e-2291: --all-projects は phantom flag だった名残なので
-                # 気付きの stderr を出す (subcommand=directory 経路のみ)。 default
-                # が cross-project になったので指定しても no-op。
                 if [[ -n "$_bus_all_projects_seen" ]]; then
                     echo "Note: --all-projects は既に default になりました (ms-94 / e-2291)。 このフラグは不要です。 cwd 限定したい時は --cwd-only を使ってください。" >&2
                 fi
@@ -3117,26 +2626,11 @@ EOF
                 ;;
         esac
         ;;
-    # ms-70 / e-1716: receiver-side DM action decision primitive.
-    # Usage: `beacon dm respond approve|deny <event_id>`
-    # The decision is recorded server-side; decision_by comes from the Bearer
-    # token's sub claim — the CLI cannot forge a different actor. Designed
-    # for a human typing the command in their terminal (SPEC 設計方針 3).
     dm)
         ensure_project
         _dm_sub="${2:-}"
         shift 2 || true
         case "$_dm_sub" in
-            # ms-120 / e-3899: `beacon dm send` is the canonical verb for the
-            # DM domain. A context-free AI reaches for `dm send` first (the
-            # feature is "DM"), but historically the only way to send was
-            # `bus send --channel dm` — split across the bus transport surface
-            # where it was undiscoverable. This delegates to that same
-            # implementation (single source of truth for flag parsing, incl.
-            # --to / --to-user / --in-reply-to / --manual / --recipient-confirmed
-            # / --payload / --action / --project / --json), so the dm domain
-            # owns the verb while bus stays the transport. --channel is implicit
-            # (dm); passing it is rejected to keep the two surfaces from drifting.
             send)
                 for _a in "$@"; do
                     if [[ "$_a" == "--channel" ]]; then
@@ -3148,10 +2642,6 @@ EOF
                 exec "$BEACON_DIR/bin/beacon" bus send --channel dm "$@"
                 ;;
             respond)
-                # Two positional forms are accepted to match both the helper
-                # hint string (= `beacon dm respond approve|deny <event_id>`)
-                # and the natural typing flow some users prefer
-                # (= `beacon dm respond <event_id> approve|deny`).
                 _dm_decision=""
                 _dm_event_id=""
                 _dm_json=""
@@ -3163,7 +2653,6 @@ EOF
                         approve|deny)
                             _dm_decision="$1"; shift ;;
                         *)
-                            # First non-flag, non-verb positional is event_id.
                             if [[ -z "$_dm_event_id" ]]; then
                                 _dm_event_id="$1"
                             fi
@@ -3176,19 +2665,6 @@ EOF
                     BEACON_JSON="$_dm_json" \
                     python3 "$COMMANDS_PY" dm_respond
                 ;;
-            # ms-70 / e-1923 (e-1718 AC 4): audit history viewer in the
-            # terminal. Same endpoint and rows as the Web UI's Settings >
-            # Audit table; 6 columns sized for typical terminal widths.
-            #
-            # ms-120 / e-3899: canonical verb is `dm audit` (a READ). The old
-            # `dm log` name collided head-on with `beacon log` (a WRITE that
-            # records commit progress) — the same word "log" meant write in one
-            # place and read in another, the exact read/write polarity confusion
-            # e-3907 targets. `dm log` stays as a deprecated alias (SPEC 方針2:
-            # single canonical name + alias everywhere, no breaking rename) with
-            # a one-line stderr nudge toward `dm audit`.
-            # Usage: `beacon dm audit [<project_id>] [--limit N] [--json]
-            #                         [--project <id>]`
             audit|log)
                 if [[ "$_dm_sub" == "log" ]]; then
                     echo "Note: 'beacon dm log' は 'beacon dm audit' に改名されました (e-3899: 'log'=書く/'audit'=読む の語義衝突解消)。log は当面 alias として動きます。" >&2
@@ -3230,7 +2706,6 @@ EOF
                 if [[ -n "${_dm_log_help:-}" ]]; then
                     :
                 else
-                    # --project wins; positional is fallback (= dispatch.py mirror).
                     _dm_log_resolved_project="${_dm_log_project_override:-$_dm_log_project_positional}"
                     BEACON_DM_LOG_PROJECT_ID="$_dm_log_project_positional" \
                         BEACON_DM_LOG_LIMIT="$_dm_log_limit" \
@@ -3239,9 +2714,6 @@ EOF
                         python3 "$COMMANDS_PY" dm_log
                 fi
                 ;;
-            # ms-141 / e-4966: sender-side "DMs I sent" audit — the complement
-            # of `dm audit` (receive-side approval decisions). READ-only.
-            # Usage: `beacon dm sent [--limit N] [--project <id>] [--json]`
             sent)
                 _dm_sent_limit=""
                 _dm_sent_json=""
@@ -3266,8 +2738,6 @@ receive-side cross-user approval decisions).
 --json:         emit {session_id, sent:[...]} as JSON instead of a table.
 EOF
                             shift; _dm_sent_help="1" ;;
-                        # AX (PR #622): no positional args expected here, so an
-                        # unknown option is a typo — fail loudly, don't drop it.
                         *) echo "beacon dm sent: unknown option: $1" >&2; exit 2 ;;
                     esac
                 done
@@ -3278,11 +2748,6 @@ EOF
                         python3 "$COMMANDS_PY" dm_sent
                 fi
                 ;;
-            # ms-169 / e-6238: explicit fetch for a cross-user DM body that the
-            # inbox hook withheld from AI context (injection root fix B). Reads
-            # the locally-stashed body, prints it under the untrusted frame, and
-            # arms the untrusted-turn so subsequent side-effect tools gate.
-            # Usage: beacon dm show <event_id> [--json]
             show)
                 _dm_show_event_id=""
                 _dm_show_json=""
@@ -3392,10 +2857,6 @@ EOF
                 python3 "$COMMANDS_PY" trigger_check
                 ;;
             tick)
-                # ms-98 / e-2764: run auto-fire + cleanup pipeline. This is
-                # the server-touching half that used to be baked into
-                # `trigger check`. Call it on a debounced cadence (Skill /
-                # cron) — never in a tight loop or per-hook.
                 python3 "$COMMANDS_PY" trigger_tick
                 ;;
             clear)
@@ -3416,16 +2877,6 @@ EOF
     cloud)
         case "${2:-}" in
             upload-initial)
-                # ms-84 Phase 4 (e-2038): only `upload-initial` remains.
-                # The deprecated `push` / `pull` / `force-pull` aliases were
-                # removed because cloud is now the sole truth source — a
-                # cloud → local round-trip is structurally impossible by
-                # design (= no local cache to refresh into). These names
-                # now fall through to the wildcard 'unknown subcommand'
-                # branch so SPEC AC3 ("error: unknown subcommand") is
-                # satisfied (= structural removal, no soft deprecation).
-                # `upload-initial` is the one-shot local→cloud migration
-                # path; cmd_cloud_push() guards against accidental re-runs.
                 ensure_project
                 force=""
                 [[ "${3:-}" == "--force" || "${3:-}" == "-f" ]] && force="1"
@@ -3441,12 +2892,7 @@ EOF
             status) python3 "$COMMANDS_PY" cloud_status ;;
             list)   python3 "$COMMANDS_PY" cloud_list ;;
             migrate-from-local)
-                # ms-95 / e-2339: retire an orphan local project.json that
-                # survived the cloud cut-over. Two-factor confirm + pre-flight
-                # check mirror the `cloud off` pattern (e-1776 silent-flip
-                # incident shape applies here too — moving historical state
-                # out of the working tree must not be silently invocable).
-                shift 2  # drop 'cloud' and 'migrate-from-local'
+                shift 2
                 confirm_pid=""
                 force=""
                 while [ -n "${1:-}" ]; do
@@ -3470,14 +2916,6 @@ EOF
                     python3 "$COMMANDS_PY" cloud_migrate_from_local
                 ;;
             off)
-                # e-1861 (ms-61): "cloud off" is sandbox / verification-only now.
-                # Beacon = cloud-only in normal operation (Claude Code requires
-                # internet, so local mode has no production use case). This
-                # subcommand stays available for testing and for users who
-                # explicitly want to detach from cloud sync — but it requires
-                # ``--confirm <project_id>`` to prevent silent / accidental
-                # invocation by sub-agents (the same pattern that triggered the
-                # 2026-06-15 data-loss panic incident).
                 if [ ! -f .beacon/cloud.json ]; then
                     echo "Not in cloud mode (no .beacon/cloud.json found)."
                     exit 0
@@ -3487,7 +2925,6 @@ EOF
                     echo "Error: .beacon/cloud.json is malformed (no project_id)."
                     exit 1
                 fi
-                # parse --confirm flag
                 given_pid=""
                 if [ "${3:-}" = "--confirm" ] && [ -n "${4:-}" ]; then
                     given_pid="${4}"
@@ -3502,7 +2939,6 @@ EOF
                     echo "  sub-agent silently flip cloud → local and trigger a data-loss panic."
                     exit 1
                 fi
-                # Move cloud.json into .beacon/.trash/ with timestamp (never rm).
                 trash_dir=".beacon/.trash"
                 mkdir -p "$trash_dir"
                 ts=$(date +%Y%m%d-%H%M%S)
@@ -3520,9 +2956,6 @@ EOF
                 ;;
             "")     cmd_cloud_launch ;;
             *)
-                # ms-84 Phase 4 (e-2038): push / pull / force-pull were
-                # removed structurally. They now hit this wildcard branch
-                # ("error: unknown subcommand") per SPEC AC3.
                 echo "Error: unknown subcommand '${2}'."
                 echo "Usage: beacon cloud [open|status|list|join|upload-initial|migrate-from-local|off]"
                 echo "       (sandbox: cloud off --confirm <project_id>)"
@@ -3534,9 +2967,6 @@ EOF
     auth)
         case "${2:-}" in
             login)
-                # --dev / --email / --name: IdP 不要のローカル開発ログイン
-                # (ms-12 e-2041)。Windows pip 経路 (dispatch.py) と同じ env 契約に
-                # 翻訳して commands.py へ渡す。--dev 無しなら従来の Google/Cognito。
                 shift 2 2>/dev/null || shift $#
                 _auth_dev=""; _auth_email=""; _auth_name=""
                 while [ $# -gt 0 ]; do
@@ -3590,21 +3020,15 @@ EOF
         esac
         ;;
     channel)
-        # ms-54 e-1152 / e-1266: project-level Channel install + uninstall +
-        # opt-out + status. ensure_project runs on the python side so a
-        # clearer error surfaces when the user is outside a project root.
         case "${2:-}" in
             install) python3 "$COMMANDS_PY" channel_install ;;
             uninstall)
                 shift 2
                 _ch_purge=""
-                # --keep-files is the default behavior (just skip --purge-files).
-                # We accept it explicitly so the user-facing command surface
-                # documents both intents symmetrically.
                 while [[ $# -gt 0 ]]; do
                     case "$1" in
                         --purge-files) _ch_purge="1"; shift ;;
-                        --keep-files)  shift ;;  # default, no flag needed
+                        --keep-files)  shift ;;
                         -?*) _guard_flag "$1" ;;
                         *)             shift ;;
                     esac
@@ -3657,10 +3081,6 @@ EOF
         esac
         ;;
     monitor)
-        # ms-44 e-854: context-usage Stop hook discoverable from the CLI.
-        # The Stop hook itself is registered via beacon-hook-context-monitor
-        # (entry-point) or bin/context-usage-monitor.sh / .py — this verb is
-        # the same code path so users can dry-run the threshold logic.
         case "${2:-}" in
             context)
                 shift 2
@@ -3683,9 +3103,6 @@ EOF
         esac
         ;;
     org)
-        # ms-118 e-4231: organizations are a top-level tenancy entity (like
-        # treks), stored in ~/.beacon/orgs/ (local mode) or via /api/orgs
-        # (cloud). No project binding is required, so no ensure_project.
         case "${2:-}" in
             create)
                 shift 2
@@ -3698,8 +3115,6 @@ EOF
                             if [ -z "$oname" ]; then
                                 oname="$1"
                             else
-                                # 2 個目以降の positional を黙って捨てない (= 引用符落ちの
-                                # 複数語名で名前が切り詰められる silent no-op を構造で塞ぐ)。
                                 echo "Error: unexpected extra argument '$1'." >&2
                                 echo "  名前に空白を含む場合は引用符で囲んでください: beacon org create \"$oname $1\"" >&2
                                 exit 1
@@ -3723,7 +3138,6 @@ EOF
                         --all)  oall="1"; shift ;;
                         -?*) _guard_flag "$1" ;;
                         *)
-                            # list は positional を取らない。黙って無視せず拒否する。
                             echo "Error: unexpected argument '$1' (beacon org list は位置引数を取りません; 全件は --all)." >&2
                             exit 1 ;;
                     esac
@@ -3756,8 +3170,6 @@ EOF
                     python3 "$COMMANDS_PY" org_show
                 ;;
             add-member|invite)
-                # add-member is the canonical verb (= 即時追加、承諾フロー無し)。
-                # `invite` は後方互換の別名 (project 側 token+accept 招待とは別物)。
                 shift 2
                 oid="" oemail="" orole="" ojson=""
                 while [[ $# -gt 0 ]]; do
@@ -3809,7 +3221,6 @@ EOF
                     python3 "$COMMANDS_PY" org_remove_member
                 ;;
             delete|rm)
-                # Destructive: owner only (cloud は server が enforce)。personal org は不可。
                 shift 2
                 oid="" ojson=""
                 while [[ $# -gt 0 ]]; do
@@ -3833,7 +3244,6 @@ EOF
                     python3 "$COMMANDS_PY" org_delete
                 ;;
             rehome)
-                # Re-home a project into an org: identity 不変で org_id リンクだけ張替え。
                 shift 2
                 oproject="" otarget="" ojson=""
                 while [[ $# -gt 0 ]]; do
@@ -3876,11 +3286,6 @@ EOF
         esac
         ;;
     member)
-        # ms-78 e-1805: `member join` / `whoami` and the help banner can be
-        # invoked before any project is bound to this cwd — they're how a
-        # fresh user accepts an invite and inspects their state. All other
-        # member subcmds operate on the active project and require
-        # ensure_project.
         case "${2:-}" in
             join|whoami|"") : ;;
             *) ensure_project ;;
@@ -3950,7 +3355,6 @@ EOF
                     python3 "$COMMANDS_PY" member_role
                 ;;
             invite)
-                # ms-78 e-1805 — issue an invite URL for a Beacon project member.
                 shift 2
                 memail="" mrole="viewer" mjson=""
                 while [[ $# -gt 0 ]]; do
@@ -3970,7 +3374,6 @@ EOF
                     python3 "$COMMANDS_PY" member_invite
                 ;;
             invitation)
-                # ms-78 e-1805 — list / cancel pending invitations.
                 case "${3:-}" in
                     list|ls)
                         shift 3
@@ -4008,7 +3411,6 @@ EOF
                 esac
                 ;;
             join)
-                # ms-78 e-1805 — accept an invite token and bind this cwd.
                 shift 2
                 itoken="" dname="" mjson=""
                 while [[ $# -gt 0 ]]; do
@@ -4029,7 +3431,6 @@ EOF
                     python3 "$COMMANDS_PY" member_join
                 ;;
             whoami)
-                # ms-78 e-1805 — show your identity + role on the current cloud project.
                 shift 2
                 mjson=""
                 while [[ $# -gt 0 ]]; do
@@ -4204,10 +3605,6 @@ EOF
         case "${2:-}" in
             rename)
                 shift 2
-                # ms-122 AX finding: guard flag-shaped args so `beacon project
-                # rename --help` can't rename the project to "--help" (sibling
-                # target commands guard the same way). `--` ends option parsing
-                # so a name that legitimately starts with '-' can still be set.
                 _rn_end=0 _rn_parts=""
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
@@ -4242,21 +3639,11 @@ EOF
                 _confirm="0"
                 _limit=""
                 _ids=""
-                # ms-125 review (L3): one Usage string, referenced everywhere,
-                # so a new flag can't drift the four copies out of sync.
                 _cleanup_usage="Usage: beacon project cleanup [--confirm --ids <a,b,…>] [--limit N] [--json]"
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --confirm) _confirm="1"; shift ;;
                         --ids)
-                            # ms-125 e-4095: bind --confirm to the exact set the
-                            # dry-run printed. The dry-run emits the ready-to-paste
-                            # `--ids <comma-list>`; a confirmed run archives ONLY
-                            # those ids, never a freshly-recomputed candidate set.
-                            # ms-125 review (AX): validate the value like --limit —
-                            # a missing value or a swallowed next-flag would else
-                            # run the wrong mode silently. Require a present,
-                            # non-flag value.
                             if [ "$#" -lt 2 ] || case "${2:-}" in ''|-*) true ;; *) false ;; esac; then
                                 echo "Error: --ids には値 (project id をカンマ区切り) が必要です" >&2
                                 echo "$_cleanup_usage" >&2
@@ -4265,10 +3652,6 @@ EOF
                             _ids="$2"
                             shift 2 ;;
                         --limit)
-                            # ms-123 AX finding: fail-closed on a bad --limit so a
-                            # typo can't degrade the safety valve to "unlimited"
-                            # and mass-archive under --confirm. Require a positive
-                            # integer; reject empty / non-numeric with Usage.
                             _limit="${2:-}"
                             case "$_limit" in
                                 ''|*[!0-9]*)
@@ -4334,10 +3717,6 @@ EOF
                     python3 "$COMMANDS_PY" project_import
                 ;;
             dump)
-                # ms-160 e-5816: emit the assembled project dict as JSON on
-                # stdout, read from the source of truth (SQLite in local mode)
-                # rather than the best-effort project.json mirror. The Tauri
-                # desktop reads this so a stale mirror can't drive the display.
                 case "${3:-}" in
                     -h|--help)
                         echo "Usage: beacon project dump   (emit the current project as JSON on stdout)"
@@ -4349,7 +3728,6 @@ EOF
         esac
         ;;
     reset)
-        # ⚠️  DANGER: moves .beacon/ to a timestamped backup. LOCAL ONLY — cloud data is untouched.
         if [ ! -f "$BEACON_PROJECT_FILE" ]; then
             echo "Error: No .beacon/project.json found."
             exit 1
@@ -4383,9 +3761,6 @@ EOF
         ;;
     search)
         ensure_project
-        # Unified search (CORE doc 検索基盤の原則).
-        # Flags mirror SPEC `3ne57ccZegYQXDQA03op` so the CLI, server API, and
-        # /beacon-retrospect Skill all share the same parameter surface.
         search_query=""
         search_ms_id=""
         search_op_id=""
@@ -4401,8 +3776,6 @@ EOF
         search_limit=""
         search_offset=""
         search_json_flag=""
-        # ms-79 extensions for /beacon-retrospect (e-1832 / e-1833 / e-1834 / e-1835).
-        # 旧フラグだけ使う限りは search_project の旧経路で back-compat 維持。
         search_source=""
         search_actor=""
         search_claimant=""
@@ -4426,15 +3799,12 @@ EOF
                 --limit)       search_limit="${2:-}";    shift 2 ;;
                 --offset)      search_offset="${2:-}";   shift 2 ;;
                 --json)        search_json_flag="1";     shift ;;
-                # ms-79 extension flags
                 --source)      search_source="${2:-}";   shift 2 ;;
                 --actor)       search_actor="${2:-}";    shift 2 ;;
                 --claimant)    search_claimant="${2:-}"; shift 2 ;;
                 --include-bus-dm)       search_inc_bus_dm="1"; shift ;;
                 --include-session-logs) search_inc_session_logs="1"; shift ;;
                 --include-trek)         search_inc_trek="1"; shift ;;
-                # e-3896: reject unknown flags instead of absorbing them into the
-                # query (silent no-op); a bare positional is the search query.
                 -?*) _guard_positional "$1" "Usage: beacon search <query> [--ms <id>] [--scope <s>] [--type <t>] [--json] ..." ;;
                 *) [[ -z "$search_query" ]] && search_query="$1"; shift ;;
             esac
@@ -4463,13 +3833,6 @@ EOF
             python3 "$COMMANDS_PY" search
         ;;
     recap)
-        # ms-184 — 「昨日って何やったっけ」/「あのプロジェクト直近どうだっけ」。
-        # 2 動詞に分けるのは SPEC 方針 6 (幅を訊く問いと深さを訊く問いは別物)。
-        #
-        # ensure_project は help / 動詞無しを裁いた「後」に置く。先に置くと、
-        # プロジェクト外で `beacon recap` が bash では rc=1 のエラー、python
-        # フロントでは rc=0 の usage になり、同じコマンドが OS で別挙動になる
-        # (AX review PR#803 high)。使い方を知る操作はプロジェクト不要。
         shift
         recap_sub="${1:-}"
         case "$recap_sub" in
@@ -4530,22 +3893,12 @@ EOF
         python3 "$COMMANDS_PY" doctor "${@:2}"
         ;;
     view)
-        # ms-170 e-6344 — 手元で盤を立ち上げてブラウザで見る。ローカル /
-        # クラウドのどちらでも同じ画面 (取得元は変換層が吸収済)。
         ensure_project
         shift
         _view_port=""; _view_no_open=""; _view_json=""
         _view_host=""; _view_expose=""; _view_no_reuse=""; _view_idle=""
         while [ $# -gt 0 ]; do
             case "$1" in
-                # help は副作用ゼロで出す (旧: *) で握り潰されサーバ+ブラウザが
-                # 起動していた = ms-170 #742 AX review HIGH)。
-                #
-                # **文面は持たない** (ms-170 e-7147): `beacon view --help` は手前の
-                # 一括処理が台帳 (lib/commands.py _help_registry) から描くので、ここは
-                # 実際には通らない。通らない所に旗の一覧を書き写すと、台帳を直しても
-                # こちらが古いまま残り、どちらが正しいか読む人に分からなくなる。
-                # 万一ここに来たときも同じ台帳から描く。
                 -h|--help)
                     BEACON_HELP_QUERY="view" python3 "$COMMANDS_PY" help_render
                     exit 0 ;;
@@ -4553,18 +3906,12 @@ EOF
                 --port=*) _view_port="${1#*=}"; shift ;;
                 --no-open) _view_no_open="1"; shift ;;
                 --json) _view_json="1"; shift ;;
-                # 盤の二重起動と居残り (ms-170 e-7147)。既定は「既に在る盤を使う」
-                # 「誰も見なければ畳む」。どちらも承知で外せるように口を開けておく。
                 --no-reuse) _view_no_reuse="1"; shift ;;
                 --idle-timeout) _need_flag_value "$#" "$1"; _view_idle="$2"; shift 2 ;;
                 --idle-timeout=*) _view_idle="${1#*=}"; shift ;;
-                # サーバ設置 (e-6345)。--host を自分の機械の外に向けるときは
-                # --expose の明示が要る (盤は認証を持たないため)。
                 --host) _need_flag_value "$#" "$1"; _view_host="$2"; shift 2 ;;
                 --host=*) _view_host="${1#*=}"; shift ;;
                 --expose) _view_expose="1"; shift ;;
-                # 未知 flag は typo の可能性。黙って捨てず loud に落とす
-                # (旧: *) shift = silent 握り潰し。mac/Windows で挙動が割れていた)。
                 *) echo "beacon view: unknown option: $1" >&2; exit 2 ;;
             esac
         done
@@ -4602,9 +3949,6 @@ EOF
         esac
         ;;
     watch)
-        # ms-160 e-5981 — 返信待ちスレッドの張り込み。body は bin/lib/cmd_watch.sh。
-        # それ以前は Skill が commands.py を直叩きしており、CLI 境界
-        # (CORE doc architecture-tool-skill-separation §2) を飛ばしていた。
         shift
         cmd_watch "$@"
         ;;
@@ -4619,13 +3963,6 @@ EOF
         python3 "$COMMANDS_PY" version
         ;;
     trek)
-        # ms-185 e-7079: `trek` was removed structurally (e-7069), not
-        # renamed. Without this arm it fell to the generic wildcard below,
-        # where "Unknown command: trek" is indistinguishable from a typo for
-        # a verb that never existed — so an AI would retry variants or
-        # invent a workaround instead of learning that the feature is gone.
-        # Mirrors how `cloud push|pull|force-pull` announce their own
-        # structural removal rather than going silent.
         echo "Error: 'beacon trek' was removed (ms-185 e-7069). This is a"
         echo "       structural removal, not a rename — there is no"
         echo "       replacement verb and no soft deprecation."

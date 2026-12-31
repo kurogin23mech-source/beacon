@@ -1,30 +1,3 @@
-"""DM payload visibility relies on session.user_id (ms-95 fix).
-
-Regression captured on 2026-07-06: Iruka's Windows bridge (agent v0.54.0)
-registered its session without a ``user_id`` field, so
-``_apply_dm_payload_visibility`` resolved ``sid_to_uid["8d9b818f-..."] = ""``,
-which failed to match her authenticated caller uid — her own inbound DM's
-``payload.text`` was redacted from her own receiver-side AI.
-
-Two structural fixes:
-
-  * **Root cause**: PUT ``/api/projects/{p}/sessions/{sid}`` now stamps the
-    JWT ``sub`` (= user_id) on the session row unconditionally. The bridge
-    was never supposed to supply this itself — it lives on the auth token
-    the server already trusts.
-
-  * **Defense-in-depth**: ``_apply_dm_payload_visibility`` falls back to
-    ``session.actor.email → project.members[].user_id`` when the primary
-    ``sid_to_uid`` lookup returns empty. actor.email is server-stamped from
-    the same JWT and cannot be spoofed by the bridge, so legacy rows written
-    before the root-cause fix landed still resolve correctly on read.
-
-These tests pin both fixes independently: the endpoint test proves fresh
-mints get user_id, and the visibility test proves legacy rows (without
-user_id but with actor.email) still let the intended recipient see the
-body.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -38,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import firestore_client  # noqa: E402
+import firestore_client
 
 _bus_store: dict[str, list[dict]] = {}
 _sessions_store: dict[str, list[dict]] = {}
@@ -131,10 +104,10 @@ firestore_client.set_bus_event_receipt = lambda *a, **kw: None
 firestore_client.get_or_create_user = lambda *a, **kw: None
 
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-import app as app_module  # noqa: E402
-import store_router as db_module  # noqa: E402
+import app as app_module
+import store_router as db_module
 
 
 app_module._start_watcher = lambda project_id: None
@@ -167,12 +140,6 @@ def reset_store(monkeypatch):
     _sessions_store.clear()
     _event_seq[0] = 0
     monkeypatch.setattr(app_module, "_auth_enabled", True)
-    # ms-110 / e-3443: these tests post cross-user plain DMs directly as a
-    # fixture to exercise payload *visibility* (redaction), a separate
-    # subsystem. The ms-110 sender-consent backstop would (correctly) 403
-    # those unconfirmed cross-user posts; bypass it here so this file keeps
-    # testing visibility. The backstop itself is covered in
-    # test_sender_consent_backstop.py.
     monkeypatch.setattr(
         app_module.dm_consent_mod, "classify_send_consent",
         lambda **k: (False, "visibility-test-bypass"),
@@ -208,14 +175,7 @@ def _post_dm(sender_sid: str, recipient_sid: str, text: str) -> str:
         app_module._auth_enabled = saved
 
 
-# ---------------------------------------------------------------------------
-# Fix 1: upsert_session endpoint stamps user_id from JWT sub
-# ---------------------------------------------------------------------------
-
 def test_upsert_session_stamps_user_id_from_jwt_sub(monkeypatch):
-    """A fresh mint call (bridge sends actor + last_active, no user_id)
-    lands with user_id = the caller's JWT sub. Without this, the DM
-    visibility gate cannot resolve sid → uid on subsequent reads."""
     _stub_token(monkeypatch, "uid-bob", email="bob@example.com")
     client = TestClient(app_module.app)
     resp = client.put(
@@ -234,13 +194,10 @@ def test_upsert_session_stamps_user_id_from_jwt_sub(monkeypatch):
         f"user_id not stamped: got {stored[0].get('user_id')!r}, "
         "expected 'uid-bob' (JWT sub)"
     )
-    # Email stamp still lands via the existing mint path.
     assert stored[0]["actor"]["email"] == "bob@example.com"
 
 
 def test_upsert_session_stamps_user_id_on_heartbeat(monkeypatch):
-    """A heartbeat-only body (just last_active) also stamps user_id.
-    Idempotent: repeat heartbeats overwrite with the same value."""
     _sessions_store[PROJECT_ID] = [
         {"session_id": "sess-B", "actor": {"machine": "WORKMACHINE"}},
     ]
@@ -257,19 +214,10 @@ def test_upsert_session_stamps_user_id_on_heartbeat(monkeypatch):
     assert stored[0]["user_id"] == "uid-bob"
 
 
-# ---------------------------------------------------------------------------
-# Fix 2: visibility gate falls back to actor.email → member.user_id
-# ---------------------------------------------------------------------------
-
 def test_recipient_sees_dm_payload_when_registry_missing_user_id(monkeypatch):
-    """Legacy row: sess-B was minted before the root-cause fix landed, so
-    its ``user_id`` field is empty. But ``actor.email`` was still server-
-    stamped, and matches Bob's member email. The visibility gate must
-    resolve via email → member fallback and NOT redact Bob's inbound DM."""
     _sessions_store[PROJECT_ID] = [
         {"session_id": "sess-A", "user_id": "uid-alice",
          "actor": {"email": "alice@example.com"}},
-        # Legacy — no user_id, only email.
         {"session_id": "sess-B", "user_id": "",
          "actor": {"email": "bob@example.com"}},
     ]
@@ -291,9 +239,6 @@ def test_recipient_sees_dm_payload_when_registry_missing_user_id(monkeypatch):
 
 
 def test_third_party_still_redacted_when_registry_missing_user_id(monkeypatch):
-    """The fallback must be recipient-scoped, not a blanket bypass. Carol
-    (project member but not a party to Alice→Bob's DM) must still see the
-    redaction marker even when sess-B has no user_id."""
     _sessions_store[PROJECT_ID] = [
         {"session_id": "sess-A", "user_id": "uid-alice",
          "actor": {"email": "alice@example.com"}},
@@ -321,13 +266,8 @@ def test_third_party_still_redacted_when_registry_missing_user_id(monkeypatch):
 
 
 def test_recipient_without_email_stamp_still_redacted(monkeypatch):
-    """Boundary: if actor.email is also missing (= session never touched
-    an authenticated endpoint), the fallback has nothing to work with and
-    the visibility gate must remain closed. This preserves the
-    fail-closed guarantee for genuinely un-attributable sessions."""
     _sessions_store[PROJECT_ID] = [
         {"session_id": "sess-A", "user_id": "uid-alice"},
-        # No user_id AND no actor.email.
         {"session_id": "sess-B"},
     ]
     _post_dm("sess-A", "sess-B", "cannot verify recipient")

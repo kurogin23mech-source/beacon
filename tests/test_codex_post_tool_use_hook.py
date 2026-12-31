@@ -1,5 +1,3 @@
-"""Codex wrapper contract for the Beacon PostToolUse hook."""
-
 from __future__ import annotations
 
 import json
@@ -52,7 +50,6 @@ def test_codex_wrapper_ignores_unrelated_command(tmp_path):
 
 
 def test_wheel_layout_imports_beacon_cli_when_run_as_direct_script(tmp_path):
-    """System Python starts with _bundled_scripts, not its owning venv, on sys.path."""
     site = tmp_path / "site-packages"
     package = site / "beacon_cli"
     shutil.copytree(ROOT / "beacon_cli", package)

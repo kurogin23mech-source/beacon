@@ -1,5 +1,3 @@
-// e-7199 — 端末の種類の名乗り (harnessKindFromEnv) の分岐を全部通す。
-// Run: node --test channel/bus-harness-kind.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

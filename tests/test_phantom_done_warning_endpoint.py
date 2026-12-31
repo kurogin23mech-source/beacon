@@ -1,18 +1,3 @@
-"""Endpoint integration for the phantom-done warning gate (ms-95 / e-2726).
-
-Verifies that ``POST /api/projects/{p}/entries/{e}/done`` returns the
-expected ``phantom_done_warning`` payload when the just-done task has no
-matching commit in the recent window, and omits it when commit evidence
-exists. Also reproduces the two real phantom-done cases observed in the
-2026-06-28 dogfood (= e-710-style PE residue + e-2567-style AC drift).
-
-Note on storage backend: this file mirrors the firestore_client mocking
-pattern from ``tests/test_api.py`` (= ``BEACON_OPERATIONS_BACKEND=mock``
-+ in-memory ``_store``). ``operations.load_project_consistent`` reads
-through ``store_router`` which is also mocked, so the endpoint sees the
-same data that was just written by ``apply_operation``.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -24,10 +9,9 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-# Must be set BEFORE importing operations / app.
 os.environ["BEACON_OPERATIONS_BACKEND"] = "mock"
 
-import firestore_client  # type: ignore  # noqa: E402
+import firestore_client
 
 _store: dict[str, dict] = {}
 
@@ -56,12 +40,10 @@ firestore_client.save_project = _mock_save_project
 firestore_client.list_projects = _mock_list_projects
 firestore_client.list_documents = _mock_list_documents
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-import app as app_module  # noqa: E402
+import app as app_module
 
-# Mirror onto store_router (= db inside app.py) for the same reason
-# tests/test_api.py does — load_project_consistent reads via store_router.
 _store_router = app_module.db
 _store_router.get_project = _mock_get_project
 _store_router.save_project = _mock_save_project
@@ -112,7 +94,6 @@ def _commit(eid: str, message: str, *, created_at: str = "2026-07-01T12:00:00Z",
 
 @pytest.fixture(autouse=True)
 def _reset():
-    # Re-apply mocks each test in case sibling tests leaked.
     firestore_client.get_project = _mock_get_project
     firestore_client.save_project = _mock_save_project
     firestore_client.list_projects = _mock_list_projects
@@ -125,13 +106,7 @@ def _reset():
     _store.clear()
 
 
-# ---------------------------------------------------------------------------
-# Phantom done warning emission
-# ---------------------------------------------------------------------------
-
-
 def test_phantom_done_no_commits_emits_warning():
-    """Task done in a project with zero commit history flags as phantom."""
     _seed([
         {
             "id": "ms-1",
@@ -155,7 +130,6 @@ def test_phantom_done_no_commits_emits_warning():
 
 
 def test_e710_style_phantom_done_flagged():
-    """e-710 reproduction — task done with completely unrelated commits."""
     _seed([
         {
             "id": "ms-1",
@@ -183,7 +157,6 @@ def test_e710_style_phantom_done_flagged():
 
 
 def test_e2567_style_drift_flagged():
-    """e-2567 reproduction — AC mentions broad sweep, no matching commit."""
     _seed([
         {
             "id": "ms-1",
@@ -207,7 +180,6 @@ def test_e2567_style_drift_flagged():
 
 
 def test_id_referenced_commit_suppresses_warning():
-    """Commit message that names the task id → no warning."""
     _seed([
         {
             "id": "ms-1",
@@ -232,7 +204,6 @@ def test_id_referenced_commit_suppresses_warning():
 
 
 def test_keyword_overlap_commit_suppresses_warning():
-    """Commit message with high keyword overlap → no warning, even without id ref."""
     _seed([
         {
             "id": "ms-1",
@@ -258,7 +229,6 @@ def test_keyword_overlap_commit_suppresses_warning():
 
 
 def test_empty_description_does_not_warn():
-    """A task with no description / AC is unjudgeable — no false warning."""
     _seed([
         {
             "id": "ms-1",
@@ -277,18 +247,12 @@ def test_empty_description_does_not_warn():
 
 
 def test_warning_emitted_to_audit_logger():
-    """The phantom warning lands on the beacon.audit logger at WARNING level.
-
-    Note: ``beacon.audit`` has ``propagate=False`` so pytest's caplog
-    fixture cannot see it via the root handler. Attach a list-collecting
-    handler directly on the named logger.
-    """
     import logging
 
     captured: list[str] = []
 
     class _Collector(logging.Handler):
-        def emit(self, record):  # noqa: D401 — log handler protocol
+        def emit(self, record):
             try:
                 captured.append(self.format(record))
             except Exception:
@@ -327,7 +291,6 @@ def test_warning_emitted_to_audit_logger():
 
 
 def test_gate_env_disable():
-    """``BEACON_PHANTOM_DONE_GATE=0`` removes the warning emission entirely."""
     _seed([
         {
             "id": "ms-1",
@@ -354,7 +317,6 @@ def test_gate_env_disable():
 
 
 def test_done_still_succeeds_even_when_flagged():
-    """Flag, not filter — done succeeds and task status flips to 'done'."""
     _seed([
         {
             "id": "ms-1",
@@ -371,9 +333,7 @@ def test_done_still_succeeds_even_when_flagged():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "done"
-    # warning is present...
     assert "phantom_done_warning" in body
-    # ...but the underlying state was actually mutated.
     stored = _store[PROJECT_ID]
     task = stored["milestones"][0]["entries"][0]
     assert task["status"] == "done"

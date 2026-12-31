@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""Inversion harness for the ms-184 guards (e-7015 / e-7016).
-
-Why
-===
-A test that has never been watched failing proves nothing. This repo has
-shipped false-green guards three times — a substring check that matched a help
-string, an alias table that mapped every verb to itself, a "move" written as
-an "add" — each time looking exactly as reassuring as a real guard. So each
-ms-184 fix is RE-BROKEN here, in a throwaway copy of the tree, and the harness
-fails unless at least one named test goes red.
-
-Run it directly (``python3 scripts/invert-ms184-guards.py``) or let
-``tests/test_progress_window_ms184.py::test_inversion_harness_is_wired`` run
-it. Deliberately pytest-INDEPENDENT at the top level (it shells out), so it
-also works from a lint-only context with no pytest plugins loaded.
-
-Adding a fix to ms-184's surface means adding an INVERSION here. If a fix
-cannot be inverted into a form that turns a test red, it has no guard.
-"""
-
 from __future__ import annotations
 
 import os
@@ -28,22 +8,13 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-#: Every ms-184 test file the inversions select from. A fix guarded in one
-#: file must still be reachable when the harness runs, so the selection spans
-#: all of them rather than assuming one home.
 TEST_FILES = ("tests/test_progress_window_ms184.py",
               "tests/test_cmd_recap_ms184.py",
               "tests/test_recap_entrypath_ms184.py",
               "tests/test_recap_frontend_parity_ms184.py",
-              # ms-181 e-7101 brought `beacon retro` onto this same period
-              # surface (it had its own text comparisons and no validation at
-              # all). One surface, one harness — a second inversion script
-              # would drift from this one.
               "tests/test_retro_period_ms181.py")
-#: Runs the harness itself — excluded or the harness would recurse forever.
 SELF_TEST = "test_inversion_harness_is_wired"
 
-# (name, relative file, snippet to replace, replacement, tests that must go red)
 INVERSIONS = [
     (
         "absence folds back into a match (the original e-7016 bug)",
@@ -95,10 +66,10 @@ INVERSIONS = [
     (
         "progress is judged by the Target's own creation date again",
         "lib/progress_window.py",
-        '    # ---- evidence source 1: child records on the Target\'s declared arms --\n',
+        '    for tid, row in per_target.items():\n        for e in row["_entries"]:\n',
         '    for _tid, _row in per_target.items():\n'
         '        _add(_tid, "target-created", _tid, "2026-10-14T00:00:00Z", "created")\n'
-        '    # ---- evidence source 1: child records on the Target\'s declared arms --\n',
+        '    for tid, row in per_target.items():\n        for e in row["_entries"]:\n',
         ["test_derive_returns_the_target_that_moved_not_the_one_created",
          "test_derive_returns_nothing_for_an_unrelated_period"],
     ),
@@ -218,8 +189,6 @@ INVERSIONS = [
     (
         "the range-order rule is copied back into the CLI boundary",
         "lib/date_window.py",
-        # ms-181 e-7101 parametrised the flag names in this message; the
-        # snippet follows the code rather than the inversion being dropped.
         '    if lo and hi and lo > hi:\n'
         '        return f"{lower_flag} {lo} is after {upper_flag} {hi}."\n',
         '    return ""  # noqa\n    if False:\n        return ""\n',
@@ -277,7 +246,7 @@ INVERSIONS = [
     (
         'a deploy is folded onto only the first Target it names',
         'lib/progress_window.py',
-        '                for tid in dict.fromkeys(tids):   # de-dup, keep order\n',
+        '                for tid in dict.fromkeys(tids):\n',
         '                for tid in list(dict.fromkeys(tids))[:1]:\n',
         ['test_shipping_is_attributed_to_every_target_it_names'],
     ),
@@ -339,7 +308,6 @@ INVERSIONS = [
         "    return _d(base - datetime.timedelta(days=6)), _d(base)\n",
         ["test_parse_since_refuses_rather_than_substituting_a_window"],
     ),
-    # --- ms-181 e-7101: `beacon retro` joins this period surface -----------
     (
         "retro takes the period strings on trust again (the e-7101 bug)",
         "lib/cmd_retro.py",
@@ -416,7 +384,6 @@ INVERSIONS = [
         '{"command": "beacon retro", "flags": []',
         ["test_the_help_registry_documents_the_flags_and_their_period"],
     ),
-    # --- ms-181 e-7101, round 2: the PR #811 review findings ----------------
     (
         "`--until <N>d` is accepted again and silently means today",
         "lib/cmd_retro.py",
@@ -493,7 +460,7 @@ INVERSIONS = [
         "the python front's help vocabulary falls back to its own copy",
         "beacon_cli/dispatch.py",
         "        _ensure_lib_on_path()\n"
-        "        import date_window as _dw  # type: ignore[import-not-found]\n"
+        "        import date_window as _dw\n"
         "        return tuple(_dw.SINCE_FORMS)\n",
         "        raise ImportError('forced')\n",
         ["test_both_help_surfaces_list_the_same_period_vocabulary"],
@@ -502,18 +469,7 @@ INVERSIONS = [
 
 
 def _scratch_tree() -> str:
-    """Copy the source roots a test needs into a throwaway directory.
-
-    A copy (not an in-place patch) means an interrupted run can never leave
-    the real tree broken — which matters because an inversion here deliberately
-    reintroduces a data-corrupting bug.
-    """
     tmp = tempfile.mkdtemp(prefix="ms184-inversion-")
-    # ``shared`` / ``skills`` / ``plugins`` joined the copy set when a guard
-    # started reading the Skill's three synchronized copies: the scratch tree
-    # must hold everything the selected tests read, or the BASELINE fails and
-    # the harness cannot measure anything (which is how this gap announced
-    # itself — loudly, at the baseline check, rather than as a false green).
     for sub in ("lib", "scripts", "tests", "bin", "beacon_cli",
                 "shared", "skills", "plugins"):
         shutil.copytree(os.path.join(REPO, sub), os.path.join(tmp, sub),
@@ -522,18 +478,6 @@ def _scratch_tree() -> str:
 
 
 def _run(tree: str, tests, *, tag: str = "base") -> subprocess.CompletedProcess:
-    """Run the named tests against ``tree``, with the bytecode cache isolated.
-
-    ``-B`` / ``PYTHONDONTWRITEBYTECODE`` stop this process WRITING ``.pyc``
-    files; they do not stop it READING a cache written earlier. On macOS the
-    system Python keeps one under ``~/Library/Caches/com.apple.python`` keyed
-    by absolute source path, so a harness that mutates a file and puts it back
-    can be answered by the mutated version's bytecode — a false red, or (worse,
-    since it reads as safety) a false green when the inversion is the thing
-    cached. The scratch tree already lives at a fresh absolute path per run;
-    ``PYTHONPYCACHEPREFIX`` per inversion closes the remaining door between
-    one inversion and the next within a run.
-    """
     expr = " or ".join(tests)
     cache = os.path.join(tempfile.gettempdir(),
                          f"ms184-inv-pyc-{os.getpid()}-{tag}")
@@ -585,11 +529,6 @@ def main() -> int:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(original)
 
-        # Every inversion was put back — prove it. A restore that silently
-        # failed (or a stale bytecode cache answering for a mutated file)
-        # would otherwise leave the LAST inversion's red counted as a pass
-        # for the next run, which is the failure mode this harness exists to
-        # catch, turned on itself.
         after = _run(tree, all_tests, tag="final")
         if after.returncode != 0:
             failures.append(

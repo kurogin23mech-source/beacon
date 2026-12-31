@@ -1,27 +1,3 @@
-"""ms-173 / e-6582 — 残留した「確認待ち」宣言を一度だけ洗う。
-
-運用室で橙のまま何日も消えない行の正体は、producer 修正 (62766932) より前の beacon が
-書いた汚染マーカー (`declared_state=awaiting_human` なのに `state_detail` がアイドル通知の
-文言)。宣言を書き換えられるのはセッション自身だけなので、二度と hook が発火しない放置
-セッションでは永久に残る (2026-09-19 実測 3 行)。
-
-**なぜ恒久的な実行時ルールでなく修復なのか** (e-6717 をこの判断で閉じた): 汚染を作る
-経路は producer 側で閉じており汚染はもう増えない有限の集合。増えない集合のために
-「読む側で降格する」恒久ルールを足すと、修正前 beacon では汚染と『本物の待ちが上書き
-された行』が完全同形になるため、本物の確認待ちを隠す恐れを永久に抱え込む。
-
-固定する契約:
-
-  * 汚染の判定は producer と同じ 1 箇所 (lib/session_state_hook) から引く。別実装を
-    持つと drift する。
-  * ``state_detail`` を持たない ``awaiting_human`` は修復しない (message 無しの分類
-    不能な Notification を awaiting_human に倒す fail-safe を壊さない)。
-  * ``declared_at`` / ``state_since`` は書き換えない。now にすると死んだセッションが
-    「たった今宣言した」ように見え、derive_state の not-live 猶予窓をすり抜けて状態が
-    復活する。修復は「何を宣言していたか」を正すだけで「いつ」を偽らない。
-  * 既定は dry-run。書くのは ``--apply`` のときだけで、書く前に必ず退避を作る。
-"""
-
 from __future__ import annotations
 
 import json
@@ -51,8 +27,6 @@ def _contaminated():
     }
 
 
-# --- 純粋な判定 / 変換 --------------------------------------------------------
-
 class TestDetectAndRepair:
     def test_contaminated_is_detected(self):
         assert session_state_hook.is_contaminated_awaiting_human(_contaminated())
@@ -63,7 +37,6 @@ class TestDetectAndRepair:
         assert session_state_hook.repair_contaminated_marker(m) is None
 
     def test_detail_less_awaiting_human_is_left_alone(self):
-        """detail の不在を汚染の証拠にしない (fail-safe の向きを壊さない)。"""
         m = _contaminated()
         del m["state_detail"]
         assert not session_state_hook.is_contaminated_awaiting_human(m)
@@ -80,8 +53,6 @@ class TestDetectAndRepair:
         assert "state_detail" not in out
 
     def test_repair_preserves_the_timestamps(self):
-        """『いつ宣言したか』を偽らない。now にすると死んだセッションが
-        derive_state の not-live 猶予窓をすり抜けて状態が復活する。"""
         src = _contaminated()
         out = session_state_hook.repair_contaminated_marker(src)
         assert out["declared_at"] == src["declared_at"]
@@ -102,8 +73,6 @@ class TestDetectAndRepair:
         assert session_state_hook.is_contaminated_awaiting_human(junk) is False
         assert session_state_hook.repair_contaminated_marker(junk) is None
 
-
-# --- スクリプト経路 (探索と書き込み) -----------------------------------------
 
 def _seed(root: Path, marker: dict) -> Path:
     (root / ".beacon").mkdir(parents=True, exist_ok=True)
@@ -129,7 +98,6 @@ class TestScript:
         out = _run(tmp_path)
         assert out["applied"] is False
         assert [r["status"] for r in out["results"]] == ["contaminated"]
-        # ファイルは手付かず
         assert json.loads(p.read_text(encoding="utf-8"))["declared_state"] \
             == "awaiting_human"
 
@@ -141,7 +109,6 @@ class TestScript:
         after = json.loads(p.read_text(encoding="utf-8"))
         assert after["declared_state"] == "idle"
         assert "state_detail" not in after
-        # 退避が残っており、元の内容が戻せる (削除は一切しない)
         backup = Path(row["backup"])
         assert backup.is_file()
         assert json.loads(backup.read_text(encoding="utf-8"))["state_detail"] == IDLE_MSG
@@ -169,7 +136,6 @@ class TestScript:
         assert out["results"] == []
 
     def test_script_reuses_the_producer_predicate(self):
-        """判定を script 側に書き写していないこと — 書き写すと producer と drift する。"""
         src = SCRIPT.read_text(encoding="utf-8")
         assert "session_state_hook.repair_contaminated_marker(" in src
         assert "waiting for your input" not in src.split('"""', 2)[-1], (

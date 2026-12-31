@@ -1,12 +1,3 @@
-"""Tests for claim primitives (ms-55 e-1648).
-
-Layers covered:
-  - build / parse — schema round-trip + validation
-  - latest_claims_by_target — first-publisher-wins, response binding,
-    release removal, conflict surface
-  - local persistence — atomic write + filter by --mine / --target
-"""
-
 from __future__ import annotations
 
 import os
@@ -16,12 +7,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import claims  # noqa: E402
+import claims
 
-
-# ---------------------------------------------------------------------------
-# build_claim_payload
-# ---------------------------------------------------------------------------
 
 def test_build_claim_broadcast_no_recipient():
     p = claims.build_claim_payload(
@@ -71,8 +58,6 @@ def test_build_request_with_recipient():
 
 
 def test_build_claim_rejects_recipient():
-    """Plain claim is broadcast — letting it carry to_session_id makes
-    the wire format ambiguous (is it broadcast or targeted?)."""
     with pytest.raises(ValueError, match="must not set to_session_id"):
         claims.build_claim_payload(
             claim_kind="claim",
@@ -141,7 +126,7 @@ def test_build_metadata_must_be_dict():
             from_session_id="sv-1",
             target_kind="ms",
             target_id="ms-55",
-            metadata="not a dict",  # type: ignore[arg-type]
+            metadata="not a dict",
         )
 
 
@@ -151,12 +136,8 @@ def test_mint_claim_id_format():
     parts = cid.split("-")
     assert len(parts) == 3
     assert parts[1].isdigit()
-    assert len(parts[2]) == 6  # 3 hex bytes
+    assert len(parts[2]) == 6
 
-
-# ---------------------------------------------------------------------------
-# build_response / build_release
-# ---------------------------------------------------------------------------
 
 def test_build_response_accept():
     p = claims.build_response_payload(
@@ -215,10 +196,6 @@ def test_build_release_invalid_outcome():
             from_session_id="sv-A",
         )
 
-
-# ---------------------------------------------------------------------------
-# parse_*  (graceful on bad input)
-# ---------------------------------------------------------------------------
 
 def _wrap(payload, *, channel="claim-signal", event_id="e-1",
           created_at="2026-06-15T00:00:00Z"):
@@ -294,15 +271,11 @@ def test_parse_release_roundtrip():
 
 
 def test_parse_garbage_safe():
-    assert claims.parse_claim_event(None) is None  # type: ignore[arg-type]
+    assert claims.parse_claim_event(None) is None
     assert claims.parse_claim_event({}) is None
     assert claims.parse_response_event({}) is None
     assert claims.parse_release_event({}) is None
 
-
-# ---------------------------------------------------------------------------
-# latest_claims_by_target
-# ---------------------------------------------------------------------------
 
 def _claim_event(*, eid, ts, ckind, tkind, tid, sid, claim_id=None,
                   to_sid=""):
@@ -365,16 +338,13 @@ def test_latest_first_publisher_wins():
     ]
     state = claims.latest_claims_by_target(events)
     key = ("task", "e-1646")
-    assert state[key]["from_session_id"] == "sv-A"  # first wins
-    # Conflict surfaced.
+    assert state[key]["from_session_id"] == "sv-A"
     conflicts = state[key].get("_conflicts", [])
     assert len(conflicts) == 1
     assert conflicts[0]["from_session_id"] == "sv-B"
 
 
 def test_latest_request_not_bound_until_accepted():
-    """A pending request does not show up as an active claim — it's
-    just a proposal until the recipient responds."""
     events = [_claim_event(
         eid="e1", ts="2026-06-15T00:00:00Z",
         ckind="request", tkind="task", tid="e-1648", sid="sv-A",
@@ -400,8 +370,8 @@ def test_latest_request_accepted_binds_to_responder():
     key = ("task", "e-1648")
     assert key in state
     rec = state[key]
-    assert rec["from_session_id"] == "sv-B"   # responder is now owner
-    assert rec["issued_by_session_id"] == "sv-A"  # issuer preserved
+    assert rec["from_session_id"] == "sv-B"
+    assert rec["issued_by_session_id"] == "sv-A"
     assert rec["accepted_at"] == "2026-06-15T00:00:30Z"
 
 
@@ -450,18 +420,16 @@ def test_latest_release_other_id_doesnt_remove():
         ),
     ]
     state = claims.latest_claims_by_target(events)
-    assert ("ms", "ms-55") in state  # unaffected
+    assert ("ms", "ms-55") in state
 
 
 def test_latest_handoff_accepted_transfers_owner():
     events = [
-        # Initial claim by sv-A
         _claim_event(
             eid="e1", ts="2026-06-15T00:00:00Z",
             ckind="claim", tkind="task", tid="e-1648", sid="sv-A",
             claim_id="cl-base",
         ),
-        # Handoff from sv-A to sv-B
         _claim_event(
             eid="e2", ts="2026-06-15T00:01:00Z",
             ckind="handoff", tkind="task", tid="e-1648", sid="sv-A",
@@ -475,21 +443,13 @@ def test_latest_handoff_accepted_transfers_owner():
     state = claims.latest_claims_by_target(events)
     key = ("task", "e-1648")
     rec = state[key]
-    # After handoff accept, the conflict surface records 2 owners (the
-    # earlier sv-A claim is still in state, and the accepted handoff
-    # joined as a conflict). The "first-publisher-wins" rule means
-    # sv-A remains canonical; the handoff is recorded but the original
-    # owner needs to release before sv-B is canonical.
     assert rec["from_session_id"] == "sv-A"
-    # And the handoff acceptance surfaced.
     assert any(
         c["from_session_id"] == "sv-B" for c in rec.get("_conflicts", [])
     )
 
 
 def test_latest_handoff_with_release_clean_transfer():
-    """Realistic handoff flow: release the original claim first, then
-    the handoff can bind sv-B without conflict."""
     events = [
         _claim_event(
             eid="e1", ts="2026-06-15T00:00:00Z",
@@ -515,10 +475,6 @@ def test_latest_handoff_with_release_clean_transfer():
     assert rec["from_session_id"] == "sv-B"
     assert "_conflicts" not in rec
 
-
-# ---------------------------------------------------------------------------
-# Local persistence
-# ---------------------------------------------------------------------------
 
 def test_local_record_and_read(tmp_path, monkeypatch):
     monkeypatch.setenv("BEACON_DIR", str(tmp_path))
@@ -615,14 +571,10 @@ def test_local_record_idempotent_overwrites(tmp_path):
 
 
 def test_local_read_missing_file_returns_empty(tmp_path):
-    """Pristine .beacon/ with no active_claims.json → empty list."""
     assert claims.list_local_claims(beacon_dir=str(tmp_path)) == []
 
 
 def test_local_corrupt_file_returns_empty(tmp_path):
-    """Malformed JSON in active_claims.json must not crash list_local_claims
-    — the consumer should still be able to render an empty list and
-    log a separate diagnostic somewhere."""
     path = os.path.join(str(tmp_path), "active_claims.json")
     with open(path, "w") as f:
         f.write("{not json")

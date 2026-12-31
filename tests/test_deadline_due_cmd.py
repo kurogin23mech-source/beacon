@@ -1,17 +1,3 @@
-"""CLI-layer tests for ``beacon deadline due`` (ms-142 e-5010).
-
-``commands.cmd_deadline_due`` is the single occupation-agnostic deadline-review
-verb: it consumes ``occupation.iter_deadline_candidates`` (the same enumeration
-the server reminder walks) and applies the L2 temporal rule. These tests pin,
-against a temp project (BEACON_PROJECT_FILE + BEACON_JSON):
-
-  * dev: an overdue milestone (target_date) and its overdue task surface; a
-    future task and a done task do not.
-  * a work item under a terminal (done) Target is dropped — the session-start
-    display parity the script used to enforce itself (ms-139 finding#4).
-  * sales: an overdue activity surfaces with no profession branch.
-  * rows are oldest-deadline first.
-"""
 from __future__ import annotations
 
 import json
@@ -21,7 +7,7 @@ from pathlib import Path
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import commands  # noqa: E402
+import commands
 
 
 def _project(tmp_path, monkeypatch, data: dict):
@@ -40,7 +26,7 @@ def _run(capsys) -> list:
     return json.loads(capsys.readouterr().out)["items"]
 
 
-TODAY_ENV = "2026-08-09"  # deadline compares plain YYYY-MM-DD strings
+TODAY_ENV = "2026-08-09"
 
 
 def _dev_data():
@@ -66,7 +52,6 @@ def test_dev_milestone_and_task(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(commands, "_today_iso", lambda: TODAY_ENV)
     _project(tmp_path, monkeypatch, _dev_data())
     items = _run(capsys)
-    # oldest first: ms-1(08-05) then e-1(08-06); future/done task + commit excluded.
     assert [(r["kind"], r["label"]) for r in items] == [
         ("milestone", "遅れてるMS"), ("task", "期限切れ")]
 
@@ -74,21 +59,17 @@ def test_dev_milestone_and_task(tmp_path, monkeypatch, capsys):
 def test_task_under_done_milestone_excluded(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(commands, "_today_iso", lambda: TODAY_ENV)
     data = _dev_data()
-    data["milestones"][0]["status"] = "done"   # terminal parent Target
+    data["milestones"][0]["status"] = "done"
     _project(tmp_path, monkeypatch, data)
     items = _run(capsys)
-    # A done milestone is itself excluded (temporal rule) AND its still-todo
-    # overdue task is dropped (target_status terminal) — nothing surfaces.
     assert items == []
 
 
 def test_task_under_observing_milestone_still_surfaces(tmp_path, monkeypatch, capsys):
-    # observing/todo/waiting are NOT terminal — their overdue tasks still show
-    # (ms-139 finding#4: the net stays wide, only done/cancelled are dropped).
     monkeypatch.setattr(commands, "_today_iso", lambda: TODAY_ENV)
     data = _dev_data()
     data["milestones"][0]["status"] = "observing"
-    data["milestones"][0]["target_date"] = ""   # no target-level deadline
+    data["milestones"][0]["target_date"] = ""
     _project(tmp_path, monkeypatch, data)
     items = _run(capsys)
     assert [(r["kind"], r["label"]) for r in items] == [("task", "期限切れ")]

@@ -1,20 +1,8 @@
-# shellcheck shell=bash
-# beacon CLI — sales family (1 function)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: ensure_project _guard_positional _guard_extra_positional
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_sales_target() {
     ensure_project
-    # `beacon sales target list [--json]` vs `beacon sales target <user> <amount>`
     if [ "${1:-}" = "list" ]; then
         shift
         local json_flag=""
@@ -38,28 +26,6 @@ cmd_sales_target() {
     BEACON_TARGET_MEMBER="$member" BEACON_TARGET_AMOUNT="$amount" \
         python3 "$COMMANDS_PY" sales_target
 }
-
-# ms-160 e-5981 — 送信 identity (= 自分の送信元メールアカウント) の CLI 化。
-#
-# これらは commands.py にしか無く、営業の手順書 (Skill) が
-# `python3 commands.py sales_account_add` 等を環境変数ベタ書きで直叩きしていた。
-# CORE doc architecture-tool-skill-separation §2 の「Skill → CLI → local/API」を
-# 飛ばす経路で、実際に sales_account_remove / sales_identity_show の 2 つは
-# 手順書からも呼ばれず到達不能になっていた。
-#
-# 動詞は `beacon sales identity` に集約する。当初は `send-account` としたが、
-# 既存の `beacon account` が顧客 (Account) なので「account」が相手と自分の両方を
-# 指してしまい、読み手が取り違える (独立 AX レビュー A-3、user 判断で rename)。
-# 既に出荷済の `sales identity check` と同じ「送信 identity」概念なので、別の語に
-# 逃がさず そこへ寄せる。内部 verb 名 (sales_account_*) は据え置き。
-#
-# 議事録取得元 (transcript-source) はここに置かない: 中身は data["accounts"] =
-# **顧客** の設定で、送信元台帳 (data["send_accounts"]) とは別物。最初の配線で
-# 送信元の配下に置いていたのは誤りで、`beacon account transcript-source` へ移した。
-#
-# 値の受け渡しは「そのまま透過」を守る: 署名や議事録取得元の clear と値の共存拒否は
-# python 側 (lib/sales_entities.py) が唯一の判定点なので、bash 側で先回りして
-# 弾いたり空文字に潰したりしない。
 
 cmd_sales_identity() {
     ensure_project
@@ -147,7 +113,6 @@ cmd_sales_identity() {
                 python3 "$COMMANDS_PY" sales_account_resolve
             ;;
         signature)
-            # clear と値の共存拒否は python 側が唯一の判定点。ここでは透過させる。
             local label="" signature="" clear=""
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -231,7 +196,6 @@ cmd_sales_gmail_permalink() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --from)  from_val="${2:-}"; shift 2 ;;
-            # rfc822 の Message-ID を期待する (Gmail の thread-id / API id ではない)。
             --msgid|--rfc822-msgid) msgid="${2:-}"; shift 2 ;;
             -?*) _guard_flag "$1" ;;
             *)   shift ;;

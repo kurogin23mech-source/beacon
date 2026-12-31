@@ -1,22 +1,3 @@
-"""Tests for the bus auto-execute allowlist (ms-54 / e-1145).
-
-The allowlist is the receiver-side, channel-level opt-in for delivery=auto-execute.
-Without it, the inbox hook can already downgrade unsafe events to propose-to-ai
-as a fallback, but there's no project-level way to say "yes, I really do want
-this channel to auto-execute". These tests lock in the three pieces:
-
-  * CLI: `bus auto-execute add/remove/list` round-trips through project.json
-    with idempotent semantics and structural defaults (empty list).
-
-  * Inbox hook: `auto-execute` events are downgraded to `propose-to-ai` when
-    the channel is NOT in the allowlist, and pass through unchanged when it
-    IS. Both behaviors hit identical events except for the channel allowlist
-    state — that's the structural guarantee.
-
-  * Safety: a missing or corrupted project.json field is treated as "no
-    channels armed" (fail-closed), matching the bus_budget gate posture.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -35,18 +16,12 @@ HOOK_PATH = REPO_ROOT / "bin" / "beacon-bus-inbox-hook.py"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 os.environ.setdefault("BEACON_OPERATIONS_BACKEND", "mock")
 
-import commands  # noqa: E402
-import cmd_bus  # noqa: E402  (ms-127 e-4803: bus handlers live here)
+import commands
+import cmd_bus
 
-
-# ---------------------------------------------------------------------------
-# CLI fixtures
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def project_dir(tmp_path, monkeypatch):
-    """A bare beacon project so allowlist add/remove/list have somewhere to
-    persist. Same shape as test_bus_budget.py's fixture."""
     beacon_dir = tmp_path / ".beacon"
     beacon_dir.mkdir(parents=True)
     (beacon_dir / "project.json").write_text(
@@ -64,14 +39,8 @@ def _clear_ae_env(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
-# ---------------------------------------------------------------------------
-# CLI tests
-# ---------------------------------------------------------------------------
-
 def test_list_when_empty_explains_secure_default(project_dir, monkeypatch,
                                                    capsys):
-    """A missing field MUST print the safe-default explanation, not silently
-    show nothing. Silence in a security feature is a confusion vector."""
     _clear_ae_env(monkeypatch)
     cmd_bus.cmd_bus_auto_execute_list()
     out = capsys.readouterr().out
@@ -90,9 +59,6 @@ def test_add_persists_channel_to_project_json(project_dir, monkeypatch,
 
 
 def test_add_is_idempotent(project_dir, monkeypatch, capsys):
-    """Adding a channel twice MUST NOT duplicate it. Idempotency is the
-    contract for safety-critical config: re-running the same CLI from a
-    deploy script never explodes the list."""
     _clear_ae_env(monkeypatch)
     monkeypatch.setenv("BEACON_BUS_AUTO_EXEC_CHANNEL", "ops")
     cmd_bus.cmd_bus_auto_execute_add()
@@ -115,7 +81,7 @@ def test_remove_drops_channel(project_dir, monkeypatch, capsys):
 def test_remove_nonexistent_is_idempotent(project_dir, monkeypatch, capsys):
     _clear_ae_env(monkeypatch)
     monkeypatch.setenv("BEACON_BUS_AUTO_EXEC_CHANNEL", "ops")
-    cmd_bus.cmd_bus_auto_execute_remove()  # must not crash; end state matches
+    cmd_bus.cmd_bus_auto_execute_remove()
     data = json.loads(
         (project_dir / ".beacon" / "project.json").read_text())
     assert data.get("bus_auto_execute_channels", []) == []
@@ -140,9 +106,6 @@ def test_list_json_mode(project_dir, monkeypatch, capsys):
 
 
 def test_corrupt_field_treated_as_empty(project_dir, monkeypatch, capsys):
-    """If `bus_auto_execute_channels` is hand-edited to a non-list (string,
-    object, etc.) the reader must coerce to []. We don't want a stray
-    project.json edit to silently let auto-execute through."""
     _clear_ae_env(monkeypatch)
     data = json.loads(
         (project_dir / ".beacon" / "project.json").read_text())
@@ -153,20 +116,7 @@ def test_corrupt_field_treated_as_empty(project_dir, monkeypatch, capsys):
     assert "empty" in out
 
 
-# ---------------------------------------------------------------------------
-# e-1395: cloud-mode local mirror. In cloud mode `save_project` is a
-# cloud-only PUT, so the inbox hook's local-file read would see a stale
-# allowlist forever (= every opted-in `operation-trigger` event silently
-# downgraded to propose-to-ai, autonomous loop broken). The CLI's add /
-# remove handlers explicitly write the field back to local project.json
-# to close the gap. Pin both branches.
-# ---------------------------------------------------------------------------
-
 def test_add_writes_through_to_local_project_json(project_dir, monkeypatch):
-    """After `bus auto-execute add`, the local project.json must reflect the
-    new allowlist — that's how the inbox hook (which reads local only) sees
-    the opt-in. Without this mirror, the autonomous loop is silently broken
-    in cloud mode even though the CLI shows the channel as allowed."""
     _clear_ae_env(monkeypatch)
     monkeypatch.setenv("BEACON_BUS_AUTO_EXEC_CHANNEL", "operation-trigger")
     cmd_bus.cmd_bus_auto_execute_add()
@@ -176,12 +126,9 @@ def test_add_writes_through_to_local_project_json(project_dir, monkeypatch):
 
 
 def test_remove_writes_through_to_local_project_json(project_dir, monkeypatch):
-    """Symmetric: removing a channel must clear it from local too."""
     _clear_ae_env(monkeypatch)
-    # Seed via add so the cloud-side state matches.
     monkeypatch.setenv("BEACON_BUS_AUTO_EXEC_CHANNEL", "operation-trigger")
     cmd_bus.cmd_bus_auto_execute_add()
-    # Now remove and verify local was updated.
     cmd_bus.cmd_bus_auto_execute_remove()
     local = json.loads(
         (project_dir / ".beacon" / "project.json").read_text())
@@ -189,15 +136,6 @@ def test_remove_writes_through_to_local_project_json(project_dir, monkeypatch):
 
 
 def test_local_mirror_write_failure_does_not_raise(tmp_path):
-    """ミラーが書けなくても例外にしない (= 本体の書き込みは成立している)。
-
-    ms-166 e-6937: ここは以前 ``_mirror_auto_execute_channels_to_local`` という
-    **2 つ目のミラー書き込み口** を測っていた。その口は撤去され (存在理由だった
-    「save はミラーしない」が e-746 で失効していた)、ミラーを書くのは
-    :func:`local_writer.write_mirror_if_changed` の 1 つだけになった。best-effort の
-    契約はそちらで測る —— 書けない状況でも例外を投げず、``MIRROR_FAILED`` を返して
-    呼び出し側に「述べるかどうか」を委ねる (黙って消えない)。
-    """
     import local_writer
 
     unwritable = tmp_path / "not-a-dir" / "project.json"
@@ -209,10 +147,6 @@ def test_local_mirror_write_failure_does_not_raise(tmp_path):
 
     assert outcome == local_writer.MIRROR_FAILED
 
-
-# ---------------------------------------------------------------------------
-# Inbox hook tests — the safety net
-# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def hook_module():
@@ -226,13 +160,8 @@ def hook_module():
 
 @pytest.fixture
 def fake_project(tmp_path, monkeypatch):
-    """Beacon project with `bus_auto_execute_channels` configurable via the
-    helper below. Each test sets the allowlist before invoking the hook."""
     root = tmp_path / "proj"
     (root / ".beacon").mkdir(parents=True)
-    # The hook reads the project file directly (no validation), so we keep
-    # the schema minimal but always include name+milestones so a future
-    # validate call would still succeed.
     (root / ".beacon" / "project.json").write_text(json.dumps(
         {"name": "test", "milestones": []}))
     (root / ".beacon" / "session.json").write_text(
@@ -265,10 +194,6 @@ def _make_event(eid: str, *, channel="ops", delivery="auto-execute",
         "payload": payload or {},
         "created_at": created_at or "2026-06-07T01:30:00.000000Z",
     }
-    # ms-97 P2: provenance-channel events must carry a server-minted T1-system
-    # envelope to keep auto-execute (else the inbox hook downgrades them). Only
-    # attach when a caller opts in, so the non-provenance "ops" cases are
-    # unchanged.
     if envelope is not None:
         ev["envelope"] = envelope
     return ev
@@ -301,33 +226,20 @@ def _run_hook(hook_module, fake_project, events, monkeypatch, capsys,
 
 def test_hook_downgrades_auto_execute_when_channel_not_in_allowlist(
         hook_module, fake_project, monkeypatch, capsys):
-    """The structural promise of the allowlist: an event sent with
-    delivery=auto-execute on a channel that the receiver hasn't armed gets
-    forced to propose-to-ai, with an audit-visible marker in the inject."""
-    _set_allowlist(fake_project.root, [])  # nothing armed
+    _set_allowlist(fake_project.root, [])
     events = [_make_event("ev-1", channel="ops", delivery="auto-execute")]
     out = _run_hook(hook_module, fake_project, events, monkeypatch, capsys)
     assert out.out.strip()
     payload = json.loads(out.out)
     ctx = payload["hookSpecificOutput"]["additionalContext"]
     assert "ev-1" in ctx
-    # The downgrade marker is visible inline.
     assert "auto-execute downgraded" in ctx
-    # delivery in the inject is the post-downgrade value.
     assert "delivery=propose-to-ai" in ctx
-    # The summary count is also surfaced separately so a human scanning the
-    # top of the inject sees "1 件 downgraded".
     assert "降格" in ctx
 
 
 def test_hook_passes_through_auto_execute_when_channel_in_allowlist(
         hook_module, fake_project, monkeypatch, capsys):
-    """Mirror image of the previous test — same event, same shape, but the
-    channel IS armed. delivery stays auto-execute and no per-event downgrade
-    marker appears. This is what makes the allowlist meaningful: opt-in
-    flips the structural answer. We isolate to the event block (after the
-    `[ev-1]` marker, before the static guide section) so the word "downgrade"
-    in the unrelated usage docs doesn't spuriously fail the test."""
     _set_allowlist(fake_project.root, ["ops"])
     events = [_make_event("ev-1", channel="ops", delivery="auto-execute")]
     out = _run_hook(hook_module, fake_project, events, monkeypatch, capsys)
@@ -335,29 +247,13 @@ def test_hook_passes_through_auto_execute_when_channel_in_allowlist(
     ctx = payload["hookSpecificOutput"]["additionalContext"]
     assert "ev-1" in ctx
     assert "delivery=auto-execute" in ctx
-    # Per-event downgrade marker (added inline by _format_event when the
-    # downgrade fires) must NOT appear here. The static guide section
-    # explaining what downgrade means stays out of scope of this assertion.
     event_block = ctx.split("ev-1", 1)[1].split("--- 取り扱いガイド ---")[0]
     assert "auto-execute downgraded" not in event_block
-    # 降格が 0 件なら集計行そのものが出ないこと。
-    #
-    # **測り方を直した (ms-185 e-7395 / PR#844 独立保守性レビュー, high)**: 以前は
-    # 旧文面の中間断片 `"件 — channel が"` の不在を見ていた。集計行の文面が変わった
-    # 瞬間にこの断片は構造的に現れなくなり、**この assert は空振りになった** —
-    # judge が `if auto_execute_downgraded_count:` を `if True:` に変異させて
-    # (= 0 件でも集計行が常に出るバグ) 両方 PASS することを実測した。
-    # いまは集計行の見出しトークンで測る。文面の言い換えでは消えず、集計行が
-    # 出るかどうかだけに反応する。
     assert "安全側降格" not in ctx
 
 
 def test_hook_records_downgrade_in_inbox_log(hook_module, fake_project,
                                                 monkeypatch, capsys):
-    """Audit trail: a downgrade is appended to .beacon/bus-inbox.log with the
-    original event so a human can review what was forced into propose-to-ai
-    after the fact. The AI sees the inline marker; the log has the durable
-    record."""
     _set_allowlist(fake_project.root, [])
     events = [_make_event("ev-audit", channel="ops",
                            delivery="auto-execute",
@@ -372,9 +268,6 @@ def test_hook_records_downgrade_in_inbox_log(hook_module, fake_project,
 
 def test_hook_downgrade_mixed_with_pass_through(hook_module, fake_project,
                                                   monkeypatch, capsys):
-    """Two events on different channels, one armed one not. Only the not-armed
-    event gets the downgrade marker — the armed one is untouched. Each event
-    is evaluated against the allowlist independently."""
     _set_allowlist(fake_project.root, ["ops"])
     events = [
         _make_event("ev-armed", channel="ops", delivery="auto-execute"),
@@ -383,11 +276,8 @@ def test_hook_downgrade_mixed_with_pass_through(hook_module, fake_project,
     ]
     out = _run_hook(hook_module, fake_project, events, monkeypatch, capsys)
     ctx = json.loads(out.out)["hookSpecificOutput"]["additionalContext"]
-    # Both events appear in inject (auto-execute is never sent to log, only
-    # downgraded or passed through).
     assert "ev-armed" in ctx
     assert "ev-unarmed" in ctx
-    # Find each event's block and check delivery.
     armed_block = ctx.split("ev-armed", 1)[1].split("ev-unarmed")[0]
     unarmed_block = ctx.split("ev-unarmed", 1)[1]
     assert "delivery=auto-execute" in armed_block
@@ -400,8 +290,6 @@ def test_hook_with_corrupt_allowlist_field_treats_as_empty(hook_module,
                                                               fake_project,
                                                               monkeypatch,
                                                               capsys):
-    """A hand-edited project.json with the wrong shape MUST be treated as
-    "no channels armed" (fail-closed). The downgrade still fires."""
     pj = fake_project.root / ".beacon" / "project.json"
     data = json.loads(pj.read_text())
     data["bus_auto_execute_channels"] = "not-a-list"
@@ -417,25 +305,17 @@ def test_hook_propose_to_ai_events_untouched_by_allowlist(hook_module,
                                                             fake_project,
                                                             monkeypatch,
                                                             capsys):
-    """The allowlist is auto-execute-specific. propose-to-ai events must not
-    be reshaped or annotated by it — that would be scope creep and break
-    `test_bus_inbox_hook.test_main_injects_propose_to_ai_events`."""
     _set_allowlist(fake_project.root, [])
     events = [_make_event("ev-p", channel="ops", delivery="propose-to-ai")]
     out = _run_hook(hook_module, fake_project, events, monkeypatch, capsys)
     ctx = json.loads(out.out)["hookSpecificOutput"]["additionalContext"]
     assert "ev-p" in ctx
-    # The per-event downgrade marker must not appear in the event block
-    # (the static guide section can still discuss downgrades in general).
     event_block = ctx.split("ev-p", 1)[1].split("--- 取り扱いガイド ---")[0]
     assert "downgraded" not in event_block
-    # 集計行そのものが出ないこと (測り方の経緯は上の同種 assert のコメント参照)。
     assert "安全側降格" not in ctx
 
 
 def test_render_context_surfaces_downgraded_count(hook_module):
-    """Direct test of the render layer — the summary count must surface so
-    a quick glance at the inject reveals "the safety net fired 2 times"."""
     ev = {"event_id": "x", "channel": "c", "delivery": "propose-to-ai",
            "sender_session_id": "s", "payload": {}, "created_at": "ts",
            "_downgraded_from": "auto-execute"}
@@ -447,32 +327,7 @@ def test_render_context_surfaces_downgraded_count(hook_module):
     assert "降格" in out
 
 
-# ---------------------------------------------------------------------------
-# ms-95 / e-2710 — client / server source-of-truth alignment.
-#
-# Two readers consult the auto-execute allowlist on every event:
-#
-#   * CLI / lib (= sender side decisions, auto-arm output, doctor checks)
-#     reads via ``cmd_bus._bus_auto_execute_channels(project_data)``.
-#   * Inbox hook (= receiver side downgrade gate) reads via
-#     ``bin/beacon-bus-inbox-hook.py:_read_auto_execute_channels(root)``.
-#
-# When the two readers diverge (e.g. one looks at a different JSON key, one
-# coerces types differently, one walks up a different path), the symptom is
-# the 2026-06-29 dogfood pattern: the CLI side reports "already covers trek
-# channels" while every trek event lands with `[auto-execute downgraded ...]`.
-# Pin both readers against the same project.json so future refactors of either
-# side cannot drift silently.
-# ---------------------------------------------------------------------------
-
 def test_client_and_server_read_same_project_json_key(hook_module, tmp_path):
-    """`cmd_bus._bus_auto_execute_channels(data)` and the hook's
-    `_read_auto_execute_channels(root)` must return identical results when
-    pointed at the same project.json. The shape is asymmetric (dict vs path)
-    but the **value** must agree, because the two readers are the two ends
-    of the same downgrade gate."""
-    # Trek auto-arm post-state shape — 4 channels, all required to ride
-    # autonomous loop without downgrade.
     allowlist = [
         "trek-progress-check", "trek-trigger",
         "trek-task-review", "trek-leader-digest",
@@ -483,10 +338,8 @@ def test_client_and_server_read_same_project_json_key(hook_module, tmp_path):
         json.dumps({"name": "t", "milestones": [],
                     "bus_auto_execute_channels": allowlist}))
 
-    # Server side (= inbox hook) read.
     server_view = hook_module._read_auto_execute_channels(root)
 
-    # Client side (= CLI / lib helper) read of the same file.
     data = json.loads(
         (root / ".beacon" / "project.json").read_text())
     client_view = cmd_bus._bus_auto_execute_channels(data)
@@ -501,9 +354,6 @@ def test_client_and_server_read_same_project_json_key(hook_module, tmp_path):
 
 
 def test_client_and_server_agree_on_empty_default(hook_module, tmp_path):
-    """A project.json missing the key MUST be read as [] by both sides
-    (= fail-closed). If one side returned None or raised, the other would
-    silently disagree on default state."""
     root = tmp_path / "proj"
     (root / ".beacon").mkdir(parents=True)
     (root / ".beacon" / "project.json").write_text(
@@ -518,11 +368,6 @@ def test_client_and_server_agree_on_empty_default(hook_module, tmp_path):
 
 
 def test_client_and_server_agree_on_corrupt_field(hook_module, tmp_path):
-    """A hand-edited bus_auto_execute_channels = "not-a-list" MUST be
-    treated as [] by both readers (= same coercion rule). If the coercions
-    drift, a future refactor could let the CLI think a string allowlist is
-    valid while the hook fails closed, producing the "client says armed,
-    server says downgrade" symptom."""
     root = tmp_path / "proj"
     (root / ".beacon").mkdir(parents=True)
     (root / ".beacon" / "project.json").write_text(json.dumps(
@@ -537,9 +382,3 @@ def test_client_and_server_agree_on_corrupt_field(hook_module, tmp_path):
     assert server_view == [] == client_view
 
 
-# ms-185 e-7070: three tests that drove the allowlist through Trek's auto-arm
-# (``cmd_trek.TREK_AUTO_ARM_CHANNELS`` / ``cmd_trek._arm_for_trek``) are gone with
-# the Trek body. What they actually protected — that the CLI writer and the inbox
-# hook reader agree on the same ``project.json`` key — is covered without Trek by
-# ``test_client_and_server_read_same_project_json_key`` and its empty / corrupt
-# siblings above, which exercise the same two readers through ``bus auto-execute``.

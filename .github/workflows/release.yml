@@ -73,6 +73,9 @@ jobs:
       # SHIP gate: a release with bash↔Python CLI drift (Windows `invalid choice`)
       # never leaves the building. Same script lint-docs.yml uses, so the two
       # gates can't diverge.
+      - name: Install parsers for the comment check
+        run: python3 -m pip install -r requirements-comment-check.txt
+
       - name: Strict drift guards (release gate)
         run: bash scripts/ci-strict-drift-guards.sh
 

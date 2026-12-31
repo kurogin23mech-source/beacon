@@ -1,18 +1,9 @@
-"""Unit tests for occupation.record_target_entry — the class-abstraction (L2)
-side-effect recording seam (ms-134 e-4720, hardened per maintainability review
-2026-08-02 Maint#2/#4a).
-
-Pure-function tests (no I/O, no CLI): they hand ``record_target_entry`` a plain
-dict and assert the dispatch + no-op behaviour directly, so a future edit to the
-dispatch logic gets fast feedback without spinning up a subprocess CLI.
-"""
-
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import occupation  # noqa: E402
+import occupation
 
 
 def _dev(active=True):
@@ -20,8 +11,6 @@ def _dev(active=True):
           "label": "MVP", "entries": []}
     return {"profession": "dev", "milestones": [ms]}
 
-
-# --- development: unchanged behaviour ---------------------------------------
 
 def test_empty_target_records_onto_active_milestone():
     data = _dev()
@@ -52,8 +41,6 @@ def test_operation_records_onto_operation_entries():
     assert len(data["operations"][0]["entries"]) == 1
 
 
-# --- the milestone-less-project no-op (the e-4710 fix) ----------------------
-
 def test_empty_target_no_milestone_is_noop_not_error():
     data = {"profession": "sales", "milestones": [], "opportunities": []}
     rec = occupation.record_target_entry(data, "", description="doc add: x",
@@ -71,18 +58,13 @@ def test_sales_target_is_noop():
     assert rec["reason"] == "opportunity-no-changelog"
 
 
-# --- unknown / descriptor prefix must NOT fall through to a milestone -------
-
 def test_unknown_prefix_target_never_records_onto_active_milestone():
-    """A doc linked to a descriptor-defined / unrecognised target (e.g. ``ct-9``)
-    must NO-OP even in a project that HAS an active milestone — it must never
-    silently record onto a *different* target (Maint#2)."""
-    data = _dev()  # has an active milestone
+    data = _dev()
     rec = occupation.record_target_entry(data, "ct-9", description="x",
                                          source="auto", date="2026-08-02")
     assert rec["recorded"] is False
     assert rec["reason"] == "unknown-no-changelog"
-    assert data["milestones"][0]["entries"] == []  # milestone untouched
+    assert data["milestones"][0]["entries"] == []
 
 
 def test_trek_target_is_noop():
@@ -93,8 +75,6 @@ def test_trek_target_is_noop():
     assert data["milestones"][0]["entries"] == []
 
 
-# --- real user errors still surface (not swallowed) ------------------------
-
 def test_bad_explicit_milestone_id_raises():
     data = _dev()
     import pytest
@@ -103,19 +83,15 @@ def test_bad_explicit_milestone_id_raises():
                                        source="auto", date="2026-08-02")
 
 
-# --- is_valid_link_target: profession-agnostic link validation (philosophy #1) --
-
 def test_is_valid_link_target_hard_validates_sales_and_is_lenient_for_dev():
     data = {"profession": "sales",
             "accounts": [{"id": "acc-1"}],
             "opportunities": [{"id": "opp-1"}],
             "acquisitions": [{"id": "acq-1"}]}
-    # hard-validated sales classes: existence checked
     assert occupation.is_valid_link_target(data, "acc-1") is True
     assert occupation.is_valid_link_target(data, "acc-9") is False
     assert occupation.is_valid_link_target(data, "opp-1") is True
     assert occupation.is_valid_link_target(data, "acq-9") is False
-    # dev / trek / unknown / empty → lenient (True), it is a "safe to link" check
     assert occupation.is_valid_link_target(data, "ms-5") is True
     assert occupation.is_valid_link_target(data, "tk-abc") is True
     assert occupation.is_valid_link_target(data, "ct-9") is True
@@ -123,11 +99,6 @@ def test_is_valid_link_target_hard_validates_sales_and_is_lenient_for_dev():
 
 
 def test_hard_validated_collection_keys_are_known_target_kinds():
-    """Parity guard (maintainability review 2026-08-02 #1): every kind in
-    occupation._HARD_VALIDATED_COLLECTION must be a recognised target kind in
-    work_model's prefix map — so a typo / stale entry (or a kind removed from
-    work_model) is caught by CI rather than silently giving a target lenient
-    treatment it should not get."""
     import work_model
     known_kinds = set(work_model._TARGET_PREFIX_KIND.values())
     for kind in occupation._HARD_VALIDATED_COLLECTION:

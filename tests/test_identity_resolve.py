@@ -1,10 +1,3 @@
-"""Tests for stable-recipient-identity resolve (ms-93 / e-2520).
-
-Pins the core promise: a sender addressing "the codex in /path on this
-machine" reaches the CURRENT live sid even after the daemon re-mints its sid,
-and never leaks to a different agent_kind or cwd.
-"""
-
 from __future__ import annotations
 
 import os
@@ -12,10 +5,10 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "beacon_cli"))
 
-import io  # noqa: E402
-import json  # noqa: E402
+import io
+import json
 
-from skills_helpers.identity_resolve import (  # noqa: E402
+from skills_helpers.identity_resolve import (
     agent_kind_of,
     current_sid,
     describe_candidate,
@@ -44,29 +37,21 @@ def _sess(sid, *, machine="mac1", cwd="/work", agent_kind=None,
     return row
 
 
-# -- agent_kind_of ----------------------------------------------------------
-
 def test_agent_kind_prefers_agent_block():
     assert agent_kind_of(_sess("sv-1", agent_kind="codex")) == "codex"
 
 
 def test_agent_kind_falls_back_to_sid_prefix():
-    # No agent block — classify from the sid prefix.
     assert agent_kind_of({"session_id": "codex-123"}) == "codex"
     assert agent_kind_of({"session_id": "sv-123"}) == "claude-code"
 
 
 def test_agent_kind_ignores_actor_agent_machine_label():
-    # actor.agent is a machine label, not the structural kind — must not leak.
     row = {"session_id": "codex-9", "actor": {"agent": "CFGW5D79LL"}}
     assert agent_kind_of(row) == "codex"
 
 
-# -- resolve_stable_identity ------------------------------------------------
-
 def test_resolve_picks_latest_live_across_sid_remint():
-    """The daemon re-minted its sid; the coarse key still finds it and the
-    freshest poll wins."""
     rows = [
         _sess("codex-OLD", agent_kind="codex", cwd="/work",
               last_poll_at="2026-07-07T00:00:01Z"),
@@ -115,16 +100,11 @@ def test_current_sid_empty_when_no_match():
     assert current_sid(rows, cwd="/nonexistent", agent_kind="codex") == ""
 
 
-# -- stable_identity_key ----------------------------------------------------
-
 def test_stable_identity_key_is_sid_independent():
     old = _sess("codex-OLD", agent_kind="codex", cwd="/work", parent_pid=1)
     new = _sess("codex-NEW", agent_kind="codex", cwd="/work", parent_pid=2)
-    # Same logical identity (machine+cwd+kind+project) despite different sid.
     assert stable_identity_key(old) == stable_identity_key(new)
 
-
-# -- describe_candidate -----------------------------------------------------
 
 def test_describe_candidate_surfaces_disambiguators():
     row = _sess("codex-1", machine="mc-abc", agent_kind="codex",
@@ -137,23 +117,19 @@ def test_describe_candidate_surfaces_disambiguators():
     assert "23353" in label
 
 
-# -- label_rows (picker annotation) -----------------------------------------
-
 def test_label_rows_keeps_sid_and_adds_label_and_key():
     rows = [_sess("sv-1", machine="mc-a", agent_kind="claude-code",
                   cwd="/w", last_poll_at="2026-07-07T10:00:00Z")]
     out = label_rows(rows)
     assert len(out) == 1
     r = out[0]
-    assert r["session_id"] == "sv-1"          # route token preserved
-    assert "claude-code" in r["label"]        # human-first label
+    assert r["session_id"] == "sv-1"
+    assert "claude-code" in r["label"]
     assert r["machine"] == "mc-a"
     assert r["cwd"] == "/w"
     assert r["agent_kind"] == "claude-code"
     assert r["last_poll_at"] == "2026-07-07T10:00:00Z"
 
-
-# -- main() CLI (Skill entrypoint) ------------------------------------------
 
 def _run_main(argv, rows, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin",
@@ -172,8 +148,6 @@ def test_main_label_mode_emits_annotated_rows(monkeypatch, capsys):
 
 
 def test_main_resolve_mode_picks_freshest_sid(monkeypatch, capsys):
-    """The send-time re-resolve: a churned identity routes to the current
-    live sid, not the stale one the picker first listed."""
     rows = [
         _sess("sv-OLD", machine="mc-a", agent_kind="claude-code", cwd="/w",
               last_poll_at="2026-07-07T10:00:00Z", project_id="p1"),
@@ -193,7 +167,7 @@ def test_main_resolve_mode_empty_when_no_match(monkeypatch, capsys):
     rows = [_sess("sv-1", machine="mc-a", agent_kind="codex", cwd="/w")]
     rc, data = _run_main(
         ["resolve", "--machine", "mc-a", "--cwd", "/w",
-         "--agent-kind", "claude-code"],  # kind mismatch
+         "--agent-kind", "claude-code"],
         rows, monkeypatch, capsys)
     assert rc == 0
     assert data["current_sid"] == ""
@@ -207,15 +181,13 @@ def test_main_label_mode_handles_empty_stdin(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out) == []
 
 
-# -- liveness / staleness gate (= ms-93 / e-2519 AC 5, §8-G FINDING #3) ------
-
-from skills_helpers.identity_resolve import (  # noqa: E402
+from skills_helpers.identity_resolve import (
     current_live_sid,
     is_fresh,
     poll_age_seconds,
 )
 
-_NOW = "2026-07-07T00:01:00Z"  # reference "now" for the tests below
+_NOW = "2026-07-07T00:01:00Z"
 
 
 def test_poll_age_seconds_computes_gap():
@@ -228,7 +200,7 @@ def test_poll_age_seconds_none_when_no_poll():
 
 
 def test_poll_age_seconds_clamps_future_skew_to_zero():
-    row = _sess("codex-1", last_poll_at="2026-07-07T00:02:00Z")  # 60s in future
+    row = _sess("codex-1", last_poll_at="2026-07-07T00:02:00Z")
     assert poll_age_seconds(row, now_iso=_NOW) == 0.0
 
 
@@ -237,18 +209,16 @@ def test_is_fresh_within_threshold():
 
 
 def test_is_fresh_false_beyond_threshold():
-    # 45s old > 30s default → stale.
     assert not is_fresh(_sess("c", last_poll_at="2026-07-07T00:00:15Z"), now_iso=_NOW)
 
 
 def test_is_fresh_unknown_age_is_not_fresh():
-    # Absence of proof of life is proof of stale for send-gating.
     assert not is_fresh(_sess("c", last_poll_at=""), now_iso=_NOW)
 
 
 def test_current_live_sid_fresh_target_not_stale():
     rows = [_sess("codex-live", agent_kind="codex", cwd="/work",
-                  last_poll_at="2026-07-07T00:00:50Z")]  # 10s old
+                  last_poll_at="2026-07-07T00:00:50Z")]
     sid, stale = current_live_sid(rows, now_iso=_NOW, machine="mac1",
                                   cwd="/work", agent_kind="codex")
     assert sid == "codex-live"
@@ -256,13 +226,11 @@ def test_current_live_sid_fresh_target_not_stale():
 
 
 def test_current_live_sid_flags_stale_when_best_match_is_dead():
-    """The sid resolves but it last polled 45s ago → the send path must NOT
-    blindly fire (§8-G FINDING #3: stale-sid DMs vanished silently)."""
     rows = [_sess("codex-dying", agent_kind="codex", cwd="/work",
-                  last_poll_at="2026-07-07T00:00:15Z")]  # 45s old
+                  last_poll_at="2026-07-07T00:00:15Z")]
     sid, stale = current_live_sid(rows, now_iso=_NOW, machine="mac1",
                                   cwd="/work", agent_kind="codex")
-    assert sid == "codex-dying"  # still resolved (so the caller can warn about it)
+    assert sid == "codex-dying"
     assert stale is True
 
 
@@ -275,8 +243,7 @@ def test_current_live_sid_empty_identity_is_stale():
 
 def test_current_live_sid_custom_threshold():
     rows = [_sess("codex-1", agent_kind="codex", cwd="/work",
-                  last_poll_at="2026-07-07T00:00:15Z")]  # 45s old
-    # With a 60s threshold, 45s old is still fresh.
+                  last_poll_at="2026-07-07T00:00:15Z")]
     _sid, stale = current_live_sid(rows, now_iso=_NOW, stale_threshold_s=60,
                                    machine="mac1", cwd="/work", agent_kind="codex")
     assert stale is False
@@ -285,9 +252,9 @@ def test_current_live_sid_custom_threshold():
 def test_label_rows_annotate_staleness_when_now_supplied():
     rows = [
         _sess("codex-fresh", agent_kind="codex", cwd="/work",
-              last_poll_at="2026-07-07T00:00:50Z"),  # 10s
+              last_poll_at="2026-07-07T00:00:50Z"),
         _sess("codex-stale", agent_kind="codex", cwd="/work",
-              last_poll_at="2026-07-07T00:00:10Z"),  # 50s
+              last_poll_at="2026-07-07T00:00:10Z"),
     ]
     labelled = label_rows(rows, now_iso=_NOW)
     by_sid = {r["session_id"]: r for r in labelled}
@@ -297,7 +264,6 @@ def test_label_rows_annotate_staleness_when_now_supplied():
 
 
 def test_label_rows_omit_staleness_without_now():
-    # Backward compat: no now_iso → no stale/poll_age keys (existing callers).
     labelled = label_rows([_sess("c", last_poll_at="2026-07-07T00:00:50Z")])
     assert "stale" not in labelled[0]
     assert "poll_age_s" not in labelled[0]
@@ -305,7 +271,7 @@ def test_label_rows_omit_staleness_without_now():
 
 def test_main_resolve_emits_stale_flag(monkeypatch, capsys):
     rows = [_sess("codex-dying", machine="mac1", agent_kind="codex", cwd="/work",
-                  last_poll_at="2026-07-07T00:00:15Z")]  # 45s before _NOW
+                  last_poll_at="2026-07-07T00:00:15Z")]
     rc, data = _run_main(
         ["resolve", "--machine", "mac1", "--cwd", "/work",
          "--agent-kind", "codex", "--now", _NOW],

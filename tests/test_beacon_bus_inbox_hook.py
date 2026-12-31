@@ -1,28 +1,3 @@
-"""Tests for the bus-inbox hook's AUTONOMOUS ACTION dispatch (ms-60 / e-1340
-Phase B = e-1384).
-
-Where ``test_bus_inbox_hook.py`` covers the generic propose-to-ai /
-notify-user-only / downgrade contract, this module locks in the
-**structured dispatch** the inbox hook performs when an opted-in
-operation-trigger event arrives:
-
-  * opt-in path: ``delivery=auto-execute`` + ``channel=operation-trigger``
-    + channel IS in ``bus_auto_execute_channels`` → an extra
-    ``## AUTONOMOUS ACTION — operation autonomy active`` block is emitted
-    ABOVE the generic event list, carrying ``op_id`` / ``spec_doc_id`` /
-    ``trigger_name`` so the Skill picks them up without re-reading the raw
-    event.
-
-  * opt-out path: same event but channel NOT in the allowlist → the event
-    is downgraded to ``propose-to-ai`` with the ``_downgraded_from`` marker
-    (existing safety net), AND no AUTONOMOUS ACTION block is emitted (=
-    confirms opt-out fully restores the half-auto fallback).
-
-The opt-in / opt-out symmetry is the structural guarantee — if either path
-regresses, the autonomous loop becomes either invisible to the AI
-(false-negative) or unstoppable (false-positive).
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -40,8 +15,6 @@ HOOK_PATH = REPO_ROOT / "bin" / "beacon-bus-inbox-hook.py"
 
 @pytest.fixture(scope="module")
 def hook_module():
-    """Import the hook script as a module (same pattern as
-    test_bus_inbox_hook.py)."""
     spec = importlib.util.spec_from_file_location(
         "bus_inbox_hook_e1384", HOOK_PATH)
     assert spec and spec.loader
@@ -52,9 +25,6 @@ def hook_module():
 
 
 def _write_project(root: Path, *, allowlist: list[str]) -> None:
-    """Materialize the receiver-side project state with a specific
-    ``bus_auto_execute_channels`` value. An explicit allowlist (even empty)
-    is required — the hook's read path fail-closes on missing key."""
     (root / ".beacon").mkdir(parents=True, exist_ok=True)
     (root / ".beacon" / "project.json").write_text(
         json.dumps({"bus_auto_execute_channels": allowlist}))
@@ -66,7 +36,6 @@ def _write_project(root: Path, *, allowlist: list[str]) -> None:
 
 @pytest.fixture
 def fake_project_opted_in(tmp_path):
-    """``operation-trigger`` IS in the allowlist — autonomous block expected."""
     root = tmp_path / "proj-in"
     _write_project(root, allowlist=["operation-trigger"])
     return SimpleNamespace(root=root)
@@ -74,8 +43,6 @@ def fake_project_opted_in(tmp_path):
 
 @pytest.fixture
 def fake_project_opted_out(tmp_path):
-    """``operation-trigger`` is NOT in the allowlist — downgrade expected,
-    no autonomous block."""
     root = tmp_path / "proj-out"
     _write_project(root, allowlist=[])
     return SimpleNamespace(root=root)
@@ -85,33 +52,10 @@ _SENTINEL = object()
 
 
 def _t1_system_envelope(scope: str = "trek:tk-abc12345") -> dict:
-    """Minimal server-minted T1-system envelope, as persisted on the event.
-
-    ms-97 P2: the inbox-hook required this provenance before routing a ``trek-*``
-    auto-execute event into a Level 3 imperative block, so those on-wire fixtures
-    carried it.
-
-    ms-185 e-7078: **nothing can produce this shape any more.** The tier, its mint
-    endpoint and ``issue_t1_system_envelope`` are all deleted (a correctly signed
-    envelope of this shape now degrades to T5 at verify). It survives here only as
-    a synthetic "not the required proof" value for gates that never call verify —
-    see the measurement note below.
-
-    ms-185 e-7078 — this docstring used to say "production cadence events always
-    do", and the ``operation-trigger`` fixture below defaulted to this shape on
-    that basis. Measured and false for Operations: ``_fire_operation`` attaches the
-    T2 envelope the human approved, never a T1-system one (whose issuer refuses to
-    mint without a ``trek_id``). Every real operation trigger was being downgraded
-    while these tests were green. Use ``_operation_envelope`` for that channel."""
     return {"tier": "T1-system", "issuer": "beacon-system", "scope": scope}
 
 
 def _operation_envelope(op_id: str) -> dict:
-    """The envelope ``_fire_operation`` actually attaches to an operation trigger.
-
-    Minted at ``beacon operation approve`` (``tier=T2``, ``issuer=`` the approving
-    user, ``scope=`` the op_id). The scope must name the Operation being fired, or
-    an approval for one Operation would authorize autonomy on another."""
     return {"tier": "T2", "issuer": "someone@example.com", "scope": op_id}
 
 
@@ -119,9 +63,6 @@ def _operation_trigger_event(eid: str = "ev-op-1", *, op_id="op-42",
                               spec_doc_id="doc-spec-99",
                               trigger_name="operation_check_op-42",
                               envelope=_SENTINEL) -> dict:
-    """The on-wire shape posted by ``_push_operation_trigger_to_bus`` in
-    lib/commands.py (Phase A, commit 9dba838). Keeping the shape in sync is
-    the regression net — if commands.py drops a field this test catches it."""
     ev = {
         "event_id": eid,
         "channel": "operation-trigger",
@@ -137,8 +78,6 @@ def _operation_trigger_event(eid: str = "ev-op-1", *, op_id="op-42",
         },
         "created_at": "2026-06-09T01:00:00.000000Z",
     }
-    # ms-185 e-7078: an operation trigger's proof is its own approved
-    # envelope, scoped to the op_id being fired.
     envelope = (_operation_envelope(op_id)
                 if envelope is _SENTINEL else envelope)
     if envelope is not None:
@@ -148,7 +87,6 @@ def _operation_trigger_event(eid: str = "ev-op-1", *, op_id="op-42",
 
 def _run_main(hook_module, project_root: Path, events: list[dict],
               monkeypatch, capsys, hook_event_name: str = "UserPromptSubmit"):
-    """Drive main() with mocked network + supplied stdin."""
     monkeypatch.setattr(hook_module, "_load_id_token", lambda: "fake-token")
     monkeypatch.setattr(hook_module, "_list_unread",
                         lambda *a, **kw: list(events))
@@ -163,17 +101,9 @@ def _run_main(hook_module, project_root: Path, events: list[dict],
     return capsys.readouterr()
 
 
-# ---------------------------------------------------------------------------
-# Opt-in path: AUTONOMOUS ACTION block must appear
-# ---------------------------------------------------------------------------
-
 def test_opt_in_emits_autonomous_action_block(hook_module,
                                                 fake_project_opted_in,
                                                 monkeypatch, capsys):
-    """When ``bus_auto_execute_channels`` includes ``operation-trigger`` and a
-    matching event arrives, the hook emits the AUTONOMOUS ACTION block with
-    op_id / spec_doc_id / trigger_name lifted into the structured surface.
-    This is the e-1384 acceptance criterion #1 happy path."""
     captured = _run_main(
         hook_module, fake_project_opted_in.root,
         [_operation_trigger_event()],
@@ -184,20 +114,15 @@ def test_opt_in_emits_autonomous_action_block(hook_module,
     payload = json.loads(captured.out)
     ctx = payload["hookSpecificOutput"]["additionalContext"]
 
-    # The distinct header — separate from the generic propose-to-ai list.
     assert "AUTONOMOUS ACTION" in ctx
     assert "operation autonomy active" in ctx
 
-    # Structured fields hoisted from payload so the Skill doesn't re-parse.
     assert "op-42" in ctx
     assert "doc-spec-99" in ctx
     assert "operation_check_op-42" in ctx
 
-    # The explicit "run without asking" sentence — guards against a cautious
-    # AI defaulting to "ask the user first" on autonomous channels.
     assert "without asking the user first" in ctx
 
-    # The Skill launch hint includes the op_id so it's a copy-paste command.
     assert "/beacon-operation-execute op-42" in ctx
 
 
@@ -205,11 +130,6 @@ def test_opt_in_autonomous_block_appears_above_event_list(hook_module,
                                                             fake_project_opted_in,
                                                             monkeypatch,
                                                             capsys):
-    """Layout invariant: the AUTONOMOUS ACTION block must come BEFORE the
-    generic 'AI コンテキスト inject 対象' event list so the AI sees the
-    instruction before the noise. If a future refactor reorders the parts
-    list, the autonomous instruction could end up buried below noisy event
-    payloads — this test pins the order."""
     captured = _run_main(
         hook_module, fake_project_opted_in.root,
         [_operation_trigger_event()],
@@ -225,21 +145,9 @@ def test_opt_in_autonomous_block_appears_above_event_list(hook_module,
     )
 
 
-# ---------------------------------------------------------------------------
-# Opt-out path: downgrade marker present, autonomous block absent
-# ---------------------------------------------------------------------------
-
 def test_opt_out_downgrades_and_omits_autonomous_block(hook_module,
                                                         fake_project_opted_out,
                                                         monkeypatch, capsys):
-    """When ``operation-trigger`` is NOT in the allowlist, the same event must:
-      (a) be downgraded to propose-to-ai (existing _downgraded_from marker)
-      (b) NOT trigger an AUTONOMOUS ACTION block (= opt-out fully restores
-          the half-auto fallback path; the AI sees a generic propose-to-ai
-          event and the user reviews manually)
-
-    Together these confirm the opt-in / opt-out symmetry is structural —
-    the allowlist is the single switch that toggles autonomous behavior."""
     captured = _run_main(
         hook_module, fake_project_opted_out.root,
         [_operation_trigger_event()],
@@ -252,13 +160,10 @@ def test_opt_out_downgrades_and_omits_autonomous_block(hook_module,
     payload = json.loads(captured.out)
     ctx = payload["hookSpecificOutput"]["additionalContext"]
 
-    # (a) downgrade marker surfaced by _format_event
     assert "auto-execute downgraded from" in ctx
-    assert "auto-execute" in ctx  # the original delivery name is named
-    # The summary line that calls out the downgrade count must also fire.
+    assert "auto-execute" in ctx
     assert "安全側降格" in ctx
 
-    # (b) no autonomous block — the structural opt-out guarantee
     assert "AUTONOMOUS ACTION" not in ctx, (
         "AUTONOMOUS ACTION block leaked despite channel not being in "
         "bus_auto_execute_channels — opt-out is broken, autonomous "
@@ -270,9 +175,6 @@ def test_opt_out_with_unrelated_allowlist_still_omits_block(hook_module,
                                                               tmp_path,
                                                               monkeypatch,
                                                               capsys):
-    """A non-empty allowlist that doesn't include ``operation-trigger`` must
-    behave the same as an empty allowlist for operation-trigger events. This
-    catches a "any allowlist entry enables everything" regression class."""
     root = tmp_path / "proj-other"
     _write_project(root, allowlist=["session-dm", "release"])
     captured = _run_main(
@@ -285,20 +187,11 @@ def test_opt_out_with_unrelated_allowlist_still_omits_block(hook_module,
     assert "auto-execute downgraded from" in ctx
 
 
-# ---------------------------------------------------------------------------
-# _format_autonomous_action_block (unit)
-# ---------------------------------------------------------------------------
-
 def test_format_autonomous_action_block_empty_input_returns_empty(hook_module):
-    """No autonomous events → no block. _render_context relies on the empty
-    return to skip appending stale whitespace."""
     assert hook_module._format_autonomous_action_block([]) == ""
 
 
 def test_format_autonomous_action_block_multiple_events(hook_module):
-    """Each autonomous event gets its own launch line. The hook must surface
-    every op_id (not just the first) so a burst of triggers doesn't collapse
-    into a single launchable command."""
     block = hook_module._format_autonomous_action_block([
         _operation_trigger_event("ev-a", op_id="op-1",
                                   spec_doc_id="doc-a",
@@ -313,16 +206,9 @@ def test_format_autonomous_action_block_multiple_events(hook_module):
     assert "/beacon-operation-execute op-2" in block
 
 
-# ---------------------------------------------------------------------------
-# ms-97 / e-2711 — Level 3 imperative dispatch blocks for periodic trek DMs
-# (trek-progress-check / trek-task-review / trek-leader-digest)
-# ---------------------------------------------------------------------------
-
-
 def _trek_progress_check_event(eid: str = "ev-pc-1",
                                 *, trek_id: str = "tk-abc12345",
                                 envelope=_SENTINEL) -> dict:
-    """On-wire shape posted by build_progress_check_payload + server fanout."""
     ev = {
         "event_id": eid,
         "channel": "trek-progress-check",
@@ -347,7 +233,6 @@ def _trek_task_review_event(eid: str = "ev-tr-1",
                              *, trek_id: str = "tk-abc12345",
                              task_id: str = "e-xyz",
                              envelope=_SENTINEL) -> dict:
-    """On-wire shape posted when executor flips a task to a terminal state."""
     ev = {
         "event_id": eid,
         "channel": "trek-task-review",
@@ -374,7 +259,6 @@ def _trek_leader_digest_event(eid: str = "ev-ld-1",
                                leader_review_queue_count: int | None = None,
                                envelope=_SENTINEL
                                ) -> dict:
-    """On-wire shape posted by build_leader_digest_payload (with e-2707 fields)."""
     if leader_review_queue is None:
         leader_review_queue = []
     if leader_review_queue_count is None:
@@ -416,15 +300,8 @@ def _trek_leader_digest_event(eid: str = "ev-ld-1",
     return ev
 
 
-# ----------- trek-progress-check Level 3 imperative -----------
-
-
-
-
 def test_progress_check_opt_out_omits_block(hook_module, tmp_path,
                                              monkeypatch, capsys):
-    """Without the channel in allowlist, the event downgrades and no Level 3
-    block fires (= same opt-in / opt-out symmetry as AUTONOMOUS ACTION)."""
     root = tmp_path / "proj-pc-out"
     _write_project(root, allowlist=[])
     captured = _run_main(
@@ -435,11 +312,6 @@ def test_progress_check_opt_out_omits_block(hook_module, tmp_path,
     ctx = payload["hookSpecificOutput"]["additionalContext"]
     assert "TREK PROGRESS CHECK" not in ctx
     assert "auto-execute downgraded from" in ctx
-
-
-# ----------- trek-task-review Level 3 imperative -----------
-
-
 
 
 def test_task_review_opt_out_omits_block(hook_module, tmp_path,
@@ -455,13 +327,6 @@ def test_task_review_opt_out_omits_block(hook_module, tmp_path,
     assert "TREK TASK REVIEW" not in ctx
 
 
-# ----------- trek-leader-digest Level 3 imperative (× e-2707 payload) -----------
-
-
-
-
-
-
 def test_leader_digest_opt_out_omits_block(hook_module, tmp_path,
                                             monkeypatch, capsys):
     root = tmp_path / "proj-ld-out"
@@ -475,39 +340,11 @@ def test_leader_digest_opt_out_omits_block(hook_module, tmp_path,
     assert "TREK LEADER DIGEST" not in ctx
 
 
-# ----------- Layout invariant: Level 3 blocks appear above event list -----------
-
-
-
-
-# ----------- Unit-level guards on each formatter -----------
-
-
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
-# ms-97 P2 (review finding H2): T1-system provenance gate + id sanitize
-# ---------------------------------------------------------------------------
-
 def test_progress_check_without_system_envelope_is_downgraded(
         hook_module, tmp_path, monkeypatch, capsys):
-    """An auto-execute trek-progress-check event whose envelope is NOT a
-    server-minted T1-system one (= what a project editor could forge) must be
-    downgraded to propose-to-ai and MUST NOT emit the Level 3 imperative. This
-    is the structural close of the injection surface: without provenance, no
-    forced `/beacon-trek-execute` invoke is injected."""
     root = tmp_path / "proj-pc-forged"
     _write_project(root, allowlist=["trek-progress-check"])
     forged = _trek_progress_check_event(
-        # A plausible attacker envelope: claims a normal tier, not T1-system.
         envelope={"tier": "T1", "issuer": "some-user@example.com"},
     )
     captured = _run_main(hook_module, root, [forged], monkeypatch, capsys)
@@ -515,14 +352,11 @@ def test_progress_check_without_system_envelope_is_downgraded(
     ctx = payload["hookSpecificOutput"]["additionalContext"]
     assert "TREK PROGRESS CHECK" not in ctx
     assert "You MUST immediately invoke" not in ctx
-    # It still surfaces (downgraded), so the human isn't left unaware.
     assert "auto-execute" in ctx
 
 
 def test_progress_check_with_no_envelope_is_downgraded(
         hook_module, tmp_path, monkeypatch, capsys):
-    """Legacy / envelope-less auto-execute events on a provenance channel are
-    treated as non-system → downgraded, never imperatived."""
     root = tmp_path / "proj-pc-noenv"
     _write_project(root, allowlist=["trek-progress-check"])
     ev = _trek_progress_check_event(envelope=None)
@@ -533,7 +367,6 @@ def test_progress_check_with_no_envelope_is_downgraded(
 
 def test_task_review_without_system_envelope_is_downgraded(
         hook_module, tmp_path, monkeypatch, capsys):
-    """Same provenance gate on the leader-review channel."""
     root = tmp_path / "proj-tr-forged"
     _write_project(root, allowlist=["trek-task-review"])
     forged = _trek_task_review_event(
@@ -546,8 +379,6 @@ def test_task_review_without_system_envelope_is_downgraded(
 
 def test_operation_trigger_without_system_envelope_is_downgraded(
         hook_module, tmp_path, monkeypatch, capsys):
-    """operation-trigger is a provenance channel too — a forged one must not
-    emit the AUTONOMOUS ACTION block."""
     root = tmp_path / "proj-op-forged"
     _write_project(root, allowlist=["operation-trigger"])
     forged = _operation_trigger_event(envelope={"tier": "T1"})
@@ -557,23 +388,8 @@ def test_operation_trigger_without_system_envelope_is_downgraded(
     assert "without asking the user first" not in ctx
 
 
-# NOTE (ms-185 / PR#842 4 周目): ここに在った
-# ``test_sanitize_id_strips_injection_metacharacters`` は、製品コードから一度も
-# 呼ばれていないラッパ ``hook_module._sanitize_id`` を measuring していた。検査内容
-# (偽の命令行を仕立てる文字をすべて落とすこと) は価値があるので、実際に効いている
-# 共有層の試験 ``tests/test_bus_delivery.py`` へ移した。ラッパは撤去済み。
-
-
-
-
-# ---------------------------------------------------------------------------
-# ms-160 e-5799: notify-user-only-alone must surface a pointer, not be swallowed
-# ---------------------------------------------------------------------------
-
 def _notify_user_only_event(eid: str = "ev-n1",
                             body: str = "SECRET_USER_BODY") -> dict:
-    """A plain notify-user-only DM (delivery routes it to bus-inbox.log,
-    never into AI context)."""
     return {
         "event_id": eid,
         "channel": "dm",
@@ -587,8 +403,6 @@ def _notify_user_only_event(eid: str = "ev-n1",
 
 def test_notify_only_alone_surfaces_pointer(hook_module, tmp_path,
                                             monkeypatch, capsys):
-    """A round with ONLY notify-user-only events must emit a count + pointer
-    block, not return silently (the pre-fix swallow)."""
     root = tmp_path / "proj-notify-alone"
     _write_project(root, allowlist=[])
     captured = _run_main(hook_module, root,
@@ -604,8 +418,6 @@ def test_notify_only_alone_surfaces_pointer(hook_module, tmp_path,
 
 def test_notify_only_alone_never_dumps_payload(hook_module, tmp_path,
                                                monkeypatch, capsys):
-    """The pointer is metadata only — the notify-user-only payload body must
-    NOT be injected into AI context (invariant preserved)."""
     root = tmp_path / "proj-notify-nodump"
     _write_project(root, allowlist=[])
     captured = _run_main(hook_module, root,
@@ -613,28 +425,14 @@ def test_notify_only_alone_never_dumps_payload(hook_module, tmp_path,
                          monkeypatch, capsys)
     ctx = json.loads(captured.out)["hookSpecificOutput"]["additionalContext"]
     assert "SECRET_USER_BODY" not in ctx
-    # ... and it must also have been filed to the local inbox log for review.
     inbox = (root / ".beacon" / "bus-inbox.log").read_text(encoding="utf-8")
     assert "SECRET_USER_BODY" in inbox
 
 
 def test_empty_round_stays_silent(hook_module, tmp_path, monkeypatch, capsys):
-    """No events at all → the hook must emit nothing (no spurious pointer)."""
     root = tmp_path / "proj-empty"
     _write_project(root, allowlist=[])
     captured = _run_main(hook_module, root, [], monkeypatch, capsys)
     assert captured.out.strip() == "", captured.out
-# ms-185 / PR#840: ここに在った 5 つの試験 (`_format_trek_retired_block` の開示
-# ブロックを固定するもの) は、そのブロックごと落とした。
-#
-# 独立 AX レビューが、ブロックを満たす分岐が **到達不能** であることを実測した:
-# `classify_auto_execute` は退役 channel を `auto-execute` 判定の前に
-# `propose-to-ai` へ降格するので、`elif delivery == "auto-execute":` の内側に在る
-# あの分岐には一度も入らない。つまりこの 5 つは「誰にも見えない文面」を固定して
-# いた —— ms-185 がまさに畳もうとしていた『産出者ゼロの判定』の形。
-#
-# 退役 channel の event が黙って消えないことは、いま
-# tests/test_inbox_hook_trek_filter_removed_e7248.py が **実際に通る経路**
-# (降格 + 降格理由) で測っている。文字列一致ではなく挙動で測る形に移した。
 
 

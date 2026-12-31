@@ -1,12 +1,3 @@
-"""ms-164 e-5945: push record attributes to the worked Target(s) generically.
-
-The old auto-pick walked ``data['milestones']`` for an ``in_progress`` one — blind
-to non-milestone target classes and single-valued. Now it routes through the shared
-``resolve_worked_target_ids`` rule (fork Target in a fork worktree, else the active
-Target(s)) and stamps ``target_ids`` on the push record, keeping ``ms_id`` as the
-first for back-compat. An explicit ``--ms`` still wins.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,9 +10,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_push  # noqa: E402
-import git_read_port  # noqa: E402
+import commands
+import cmd_push
+import git_read_port
 
 
 @pytest.fixture
@@ -32,7 +23,6 @@ def project_dir(monkeypatch):
         (beacon_dir / "project.json").write_text(
             json.dumps({"name": "t", "milestones": []}), encoding="utf-8")
         monkeypatch.chdir(tmp)
-        # Feed branch / HEAD via env so no real git is invoked; stub the rest.
         monkeypatch.setenv("BEACON_BRANCH", "feature-x")
         monkeypatch.setenv("BEACON_TO", "deadbee")
         monkeypatch.setenv("BEACON_DESCRIPTION", "pushed")
@@ -67,7 +57,7 @@ def test_push_attributes_to_active_target(project_dir):
     commands.cmd_push_record()
     entry = _last_push(project_dir)
     assert entry["target_ids"] == ["ms-2"]
-    assert entry["ms_id"] == "ms-2"  # back-compat first-of-set
+    assert entry["ms_id"] == "ms-2"
 
 
 def test_push_explicit_ms_wins(project_dir, monkeypatch):
@@ -97,8 +87,6 @@ def test_push_no_target_when_none_active(project_dir):
 
 
 def test_push_generic_over_opportunity_target(project_dir):
-    """The fix removes the milestone hardcode: a sales project's active
-    Opportunity is now a visible worked-target (was invisible before)."""
     (project_dir / ".beacon" / "project.json").write_text(
         json.dumps({"name": "t", "opportunities": [
             {"id": "opp-1", "status": "in_progress"}]}), encoding="utf-8")

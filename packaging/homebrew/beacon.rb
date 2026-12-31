@@ -1,9 +1,9 @@
 class Beacon < Formula
   desc "AI-driven milestone tracker for Claude Code sessions"
   homepage "https://github.com/kurogin23mech-source/beacon"
-  url "https://github.com/kurogin23mech-source/beacon/archive/refs/tags/v0.65.0.tar.gz"
-  sha256 "653563ec963700ade8e7ed97d3e394d6a19b1a58606f5c8069c5daca8e22b57c"
-  version "0.65.0"
+  url "https://github.com/kurogin23mech-source/beacon/archive/refs/tags/v0.67.0.tar.gz"
+  sha256 "0319bb53659b0a6d13880753beac005c24aa72e350ab9fd74b5d2eeb6683ad2e"
+  version "0.67.0"
   license "MIT"
 
   # Python 3.11 is recommended; 3.9+ is supported

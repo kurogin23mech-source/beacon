@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""DynamoDB Local 用テーブル作成スクリプト (e-1987)。
-
-amazon/dynamodb-local は -sharedDb -dbPath でデータをディスクに永続化するが、
-テーブル自体は新規ボリュームに対して一度作成する必要がある。本スクリプトは
-``dynamodb_client.py`` の真値源 (TABLES + TABLE_KEY_SCHEMA) を読み、未作成の
-テーブルだけを作る。
-
-冪等 (= 既存テーブルは触らない) なので ``docker compose up`` のたびに走っても
-安全。docker-compose の dynamodb-init サービスが起動時に 1 回実行する。
-
-接続先は環境変数:
-  - BEACON_DYNAMODB_ENDPOINT : 例 http://dynamodb-local:8000
-  - AWS_REGION               : 例 ap-northeast-1 (既定)
-  - AWS_ACCESS_KEY_ID /      : DynamoDB Local は任意値で可 (compose がダミーを渡す)
-    AWS_SECRET_ACCESS_KEY
-"""
 from __future__ import annotations
 
 import os
@@ -23,10 +7,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import boto3  # noqa: E402
-from botocore.exceptions import ClientError, EndpointConnectionError  # noqa: E402
+import boto3
+from botocore.exceptions import ClientError, EndpointConnectionError
 
-from dynamodb_client import TABLES, TABLE_KEY_SCHEMA  # noqa: E402
+from dynamodb_client import TABLES, TABLE_KEY_SCHEMA
 
 
 def _client():
@@ -36,13 +20,12 @@ def _client():
 
 
 def _wait_for_dynamodb(client, *, attempts: int = 30, delay: float = 2.0) -> None:
-    """DynamoDB Local が listen し始めるまで待つ (起動順の取りこぼし防止)。"""
     last_err: Exception | None = None
     for i in range(attempts):
         try:
             client.list_tables()
             return
-        except (EndpointConnectionError, ClientError, Exception) as exc:  # noqa: BLE001
+        except (EndpointConnectionError, ClientError, Exception) as exc:
             last_err = exc
             print(f"[create_local_tables] waiting for DynamoDB Local "
                   f"({i + 1}/{attempts})...", flush=True)
@@ -65,7 +48,6 @@ def _list_existing(client) -> set[str]:
 
 
 def main() -> int:
-    # 不変条件: 全 TABLES エントリに key schema が定義されていること。
     missing = set(TABLES) - set(TABLE_KEY_SCHEMA)
     if missing:
         raise SystemExit(

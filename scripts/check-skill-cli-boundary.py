@@ -1,35 +1,4 @@
 #!/usr/bin/env python3
-"""Skill → CLI boundary guard (ms-160 e-5981).
-
-CORE doc ``architecture-tool-skill-separation`` §2 makes the CLI the single
-abstraction boundary: **Skill → CLI → (local | API)**. A Skill that instead
-writes ``python3 "$(beacon _lib-path)/commands.py" <verb>`` with hand-written
-environment variables jumps that boundary, and the jump is not cosmetic:
-
-1. the capability never appears in ``beacon --help`` — neither a human nor an
-   AI can discover it (two verbs, ``sales_account_remove`` and
-   ``sales_identity_show``, had gone fully unreachable this way);
-2. Windows/pipx users go through ``beacon_cli/dispatch.py`` and cannot reach
-   it at all;
-3. the environment variable NAMES get duplicated into Skill prose, so renaming
-   them in ``lib/commands.py`` breaks the Skill silently; and
-4. it escapes ``scripts/check-cli-help-drift.py`` entirely.
-
-This guard fails when a Skill invokes ``commands.py`` directly. The intended
-repair is to add the verb to the CLI (bash ``bin/lib/cmd_*.sh`` + Windows
-``beacon_cli/dispatch.py`` + the ``_help_registry()`` in ``lib/commands.py`` +
-the README table) and call *that* from the Skill.
-
-Scope: the 3 Skill copies, plus the runtime guidance that lib/, bin/lib/ and
-scripts/ print — an error message saying "run `python3 commands.py …`" teaches the
-same bypass, at the moment the reader is most likely to follow it.
-
-``ALLOWED`` is deliberately EMPTY. The whole debt was paid off in e-5981; a
-non-empty allowlist would let the next one in quietly. If a verb genuinely has
-no place on the CLI, say so here in prose with the reason — an entry without a
-reason is the failure mode this guard exists to prevent.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -39,62 +8,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The 3 synchronized Skill copies (repo source, shared bundle, plugin bundle).
 SKILL_GLOBS = (
     "skills/*.md",
     "shared/skills/*/SKILL.md",
     "plugins/beacon/skills/*/SKILL.md",
 )
 
-# Runtime guidance is a Skill surface too (ms-160 e-5981, 独立 AX レビュー A-1).
-# An error message that tells the reader to run `python3 commands.py <verb>` teaches
-# the boundary jump just as effectively as Skill prose does — and it teaches it at
-# the exact moment the AI is stuck, so it is MORE likely to be obeyed. Two such
-# strings in lib/sales_entities.py went stale the moment this CLI verb landed and
-# kept instructing readers to bypass it; scanning only skills/*.md could not see
-# them. Any file that can print guidance to a human or an AI is in scope.
 GUIDANCE_GLOBS = (
     "lib/*.py",
     "bin/lib/*.sh",
     "scripts/*.py",
 )
 
-# Structural extraction, not a loose substring: match an actual invocation —
-# `commands.py` (optionally closing a quote) followed by a verb token. Prose
-# that merely NAMES the anti-pattern uses the literal placeholder `<cmd>`,
-# which cannot match a verb token, so documentation does not self-trip.
 _INVOKE = re.compile(r'commands\.py["\']?\s+([a-z][a-z0-9_]*)\b')
 
-# Verbs exempt from the boundary, each with the reason it cannot be a CLI verb.
-# Empty on purpose — see the module docstring.
 ALLOWED: dict[str, str] = {}
 
 
-# A guidance file legitimately mentions `commands.py` when it IS the dispatcher, or
-# when a COMMENT names the anti-pattern (this guard's own repair instructions do
-# exactly that). What must not exist is guidance *addressed to a reader* — an error
-# message or usage line telling them to run it. So the two file kinds are read
-# structurally rather than by line:
-#
-#   * Python  — parse with ast and inspect only string CONSTANTS (what can be
-#               printed). Comments are not in the AST, so prose naming the
-#               anti-pattern cannot false-positive, and a docstring that does is
-#               caught deliberately (a docstring IS guidance to the next reader).
-#   * Shell   — skip comment lines (`# …`); what remains is echo/usage text.
-#
-# A line-based regex cannot make this distinction: the first draft of this guard
-# flagged its own explanatory comments, which would have made it unusable.
 _RUNS_IT = re.compile(r'python3?[^\n]{0,80}commands\.py')
 
 
 def _python_guidance_strings(path: Path):
-    """Yield (lineno, text) for every string constant in a Python file.
-
-    If the file does not parse, fall back to scanning its lines. Returning nothing
-    would make an unparseable file a silent blind spot — the guard would go green
-    precisely where it can see least, which is the failure mode this whole module
-    exists to prevent.
-    """
     source = path.read_text()
     try:
         tree = ast.parse(source, filename=str(path))
@@ -109,7 +43,6 @@ def _python_guidance_strings(path: Path):
 
 
 def _shell_guidance_lines(path: Path):
-    """Yield (lineno, text) for every non-comment line in a shell file."""
     for lineno, line in enumerate(path.read_text().splitlines(), 1):
         if line.lstrip().startswith("#"):
             continue
@@ -117,14 +50,6 @@ def _shell_guidance_lines(path: Path):
 
 
 def find_violations(root: Path = ROOT):
-    """Yield (relative path, line number, verb) for every boundary jump.
-
-    Skill prose is checked line by line. Guidance files are checked only where the
-    text is something a reader could be shown (a Python string constant, or a
-    non-comment shell line) AND spells out a `python3 … commands.py <verb>`
-    invocation — so a module that merely references commands.py in a comment does
-    not trip.
-    """
     out = []
     for glob in SKILL_GLOBS:
         for path in sorted(root.glob(glob)):

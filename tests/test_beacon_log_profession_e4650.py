@@ -1,13 +1,3 @@
-"""beacon-log tolerates milestone-less (non-dev) projects (ms-133 e-4650).
-
-The post-commit hook fires /beacon-log on EVERY commit, and its prepare/finalize
-CLIs used to hard-error "No active milestone". In a sales / backoffice project
-(which drives work through opportunities, not milestones, so milestones[] is
-empty by construction) that failed the hook on any commit. These pin that the
-three log entry points degrade gracefully for a non-dev project while dev is
-unchanged.
-"""
-
 from __future__ import annotations
 
 import json
@@ -82,7 +72,6 @@ def test_bare_log_is_graceful_on_sales(sales_project):
 
 
 def test_dev_prepare_still_binds_milestone(dev_project):
-    """dev is unchanged: a single active milestone is resolved normally."""
     r = _run("log_prepare", dev_project)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
@@ -91,9 +80,6 @@ def test_dev_prepare_still_binds_milestone(dev_project):
 
 
 def test_dev_with_no_active_milestone_still_errors(tmp_path):
-    """A DEV project with no active milestone must STILL error (unchanged) —
-    the graceful path is only for occupations that have no milestones by design,
-    not a dev project that simply hasn't started one."""
     pf = tmp_path / ".beacon" / "project.json"
     pf.parent.mkdir(parents=True)
     pf.write_text(json.dumps({

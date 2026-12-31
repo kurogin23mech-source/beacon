@@ -1,22 +1,11 @@
-"""ms-119 / e-3987 — AX full-surface audit: a surface-snapshot collector.
-
-AX 原典 wants to audit the whole command surface (help / representative error /
-exit code), not only a PR diff — a diff misses defects in code that didn't change
-this PR. Before this, `beacon review context --mode full-surface` was rejected as
-a follow-up. Now it probes each command group with an unknown subcommand and
-records the usage/error/exit surface (a silent no-op = exit 0 with no guidance is
-exactly the AX defect the snapshot exposes).
-"""
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
-import review_spine  # noqa: E402
-import commands  # noqa: E402
+import review_spine
+import commands
 
-
-# --- pure artifact shaping ---
 
 def test_surface_snapshot_artifact_shape():
     probes = [{"cmd": "task", "exit_code": 0, "silent_no_op": True}]
@@ -34,7 +23,7 @@ def test_assemble_uses_surface_artifact_in_full_surface_mode():
         known_judge_types={"ax"}, artifact=a,
     )
     assert b["mode"] == "full-surface"
-    assert b["artifact"]["kind"] == "surface-snapshot"  # not "diff"
+    assert b["artifact"]["kind"] == "surface-snapshot"
 
 
 def test_diff_mode_still_defaults_to_diff_artifact():
@@ -47,15 +36,12 @@ def test_diff_mode_still_defaults_to_diff_artifact():
     assert b["artifact"]["content"] == "+z"
 
 
-# --- the real collector (bounded to one command group so it's fast) ---
-
 def test_collector_probes_command_surface_and_flags_silent_no_op():
     probes = commands._collect_surface_snapshot(commands_list=["target"])
     assert len(probes) == 1
     p = probes[0]
     assert p["cmd"] == "target"
     assert p["probe_argv"].endswith("__ax_surface_probe__")
-    # a real probe records exit code + whether it was a silent no-op
     assert "exit_code" in p
     assert "silent_no_op" in p
 
@@ -64,7 +50,6 @@ def test_collector_empty_list_is_empty():
     assert commands._collect_surface_snapshot(commands_list=[]) == []
 
 
-# --- CLI: full-surface is accepted and yields a surface-snapshot bundle ---
 import subprocess
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,13 +57,6 @@ COMMANDS = os.path.join(REPO, "lib", "commands.py")
 
 
 def test_cli_full_surface_no_longer_rejected(tmp_path):
-    # ms-166 e-6621: the probe runs the real CLI with cwd=REPO (it inspects the
-    # actual command surface, so the cwd has to be the repo) and the CLI
-    # materialises its SQLite store on the way — which created .beacon/project.db
-    # in the repository. Invisible where that file already exists; in a clean
-    # checkout, which is what CI gets, the test CREATES it. The surface being
-    # inspected does not depend on whose project sits at the cwd, so pointing the
-    # store elsewhere changes nothing about what is measured.
     store = tmp_path / ".beacon"
     store.mkdir()
     (store / "project.json").write_text(

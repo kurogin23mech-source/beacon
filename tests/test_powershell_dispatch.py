@@ -1,31 +1,3 @@
-"""PowerShell-native dispatch coverage (ms-44 e-695 / e-799 / e-800).
-
-This module verifies that ``beacon_cli/dispatch.py`` correctly translates
-argv into the same ``BEACON_*`` env-var contract that ``bin/beacon``
-already uses to call ``lib/commands.py``. The goal is structural: a
-Windows user who installs Beacon via ``pipx install beacon`` (no bash,
-no ``bin/beacon``) should be able to run the Day-1 commands and have
-``commands.py`` see the exact same payload it would receive from the
-bash path.
-
-Strategy
---------
-
-We don't actually shell out to ``python3 lib/commands.py`` here — that
-would conflate dispatch correctness with commands.py behavior, and the
-existing test suite already covers commands.py. Instead we patch
-``beacon_cli.dispatch.subprocess.call`` and capture:
-
-* the ``cmd`` argv that would be passed to ``python3 commands.py``,
-* the ``env`` dict that would be exported,
-
-then assert the expected env keys are present with the expected values.
-
-We also simulate the bash-less environment by patching ``_find_bash`` to
-``None`` so we exercise the same code path a Windows PowerShell shell
-would hit.
-"""
-
 from __future__ import annotations
 
 import os
@@ -36,25 +8,14 @@ from unittest import mock
 
 import pytest
 
-# Source tree access
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from beacon_cli import dispatch, main as main_mod  # noqa: E402  (sys.path mutated)
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+from beacon_cli import dispatch, main as main_mod
 
 
 @pytest.fixture
 def captured_call(monkeypatch):
-    """Patch ``subprocess.call`` inside dispatch and return the capture box.
-
-    The returned dict has keys ``cmd`` (list[str]) and ``env`` (dict[str,
-    str]). Tests inspect what dispatch *would have* invoked.
-    """
     box: Dict[str, Any] = {"cmd": None, "env": None, "calls": []}
 
     def fake_call(cmd, env=None, **kwargs):
@@ -69,38 +30,26 @@ def captured_call(monkeypatch):
 
 @pytest.fixture
 def project_dir(tmp_path, monkeypatch):
-    """Create a fake project dir with ``.beacon/project.json`` and chdir.
-
-    Most Phase-1 commands run ``_ensure_project`` which checks for the
-    file existence. We need a real file on disk for those.
-    """
     (tmp_path / ".beacon").mkdir()
     (tmp_path / ".beacon" / "project.json").write_text(
         '{"name": "test", "milestones": []}'
     )
     monkeypatch.chdir(tmp_path)
-    # Make BEACON_PROJECT_FILE explicit so tests don't rely on global env.
     monkeypatch.setenv("BEACON_PROJECT_FILE", ".beacon/project.json")
     yield tmp_path
 
 
 @pytest.fixture
 def no_bash(monkeypatch):
-    """Simulate a Windows PowerShell environment (no bash, no bin/beacon)."""
     monkeypatch.setattr(main_mod, "_find_bash", lambda: None)
     monkeypatch.setattr(main_mod, "_find_bin_beacon", lambda root: None)
-
-
-# ---------------------------------------------------------------------------
-# Top-level fast paths (work without bash AND without project)
-# ---------------------------------------------------------------------------
 
 
 def test_version_works_without_bash(capsys, no_bash):
     rc = main_mod.main(["--version"])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "beacon " in out  # "beacon 0.5.0"
+    assert "beacon " in out
 
 
 def test_help_works_without_bash(capsys, no_bash):
@@ -113,7 +62,6 @@ def test_help_works_without_bash(capsys, no_bash):
 
 
 def test_bare_invocation_shows_help_without_bash(capsys, no_bash):
-    """Bash users get tmux; PowerShell users get help (no tmux available)."""
     rc = main_mod.main([])
     assert rc == 0
     out = capsys.readouterr().out
@@ -122,13 +70,7 @@ def test_bare_invocation_shows_help_without_bash(capsys, no_bash):
 
 def test_unknown_command_returns_nonzero(capsys, no_bash):
     rc = main_mod.main(["this-is-not-a-command"])
-    # argparse errors exit with code 2.
     assert rc != 0
-
-
-# ---------------------------------------------------------------------------
-# ensure_project guard — fires before dispatch when project missing
-# ---------------------------------------------------------------------------
 
 
 def test_status_without_project_fails(capsys, tmp_path, monkeypatch, no_bash, captured_call):
@@ -141,11 +83,6 @@ def test_status_without_project_fails(capsys, tmp_path, monkeypatch, no_bash, ca
     assert captured_call["cmd"] is None, "should not have called commands.py"
 
 
-# ---------------------------------------------------------------------------
-# status
-# ---------------------------------------------------------------------------
-
-
 def test_status_json(project_dir, no_bash, captured_call):
     rc = main_mod.main(["status", "--json"])
     assert rc == 0
@@ -154,7 +91,6 @@ def test_status_json(project_dir, no_bash, captured_call):
     assert env["BEACON_JSON"] == "1"
     assert env["BEACON_ALL"] == ""
     assert env["BEACON_MS_FILTER"] == ""
-    # commands.py subcommand should be milestone_list (matches bin/beacon)
     assert captured_call["cmd"][-1] == "milestone_list"
 
 
@@ -172,22 +108,12 @@ def test_status_all_flag(project_dir, no_bash, captured_call):
     assert env["BEACON_ALL"] == "1"
 
 
-# ---------------------------------------------------------------------------
-# summary
-# ---------------------------------------------------------------------------
-
-
 def test_summary_text(project_dir, no_bash, captured_call):
     rc = main_mod.main(["summary", "new", "direction"])
     assert rc == 0
     env = captured_call["env"]
     assert env["BEACON_SUMMARY_TEXT"] == "new direction"
     assert captured_call["cmd"][-1] == "summary"
-
-
-# ---------------------------------------------------------------------------
-# milestone subcommands
-# ---------------------------------------------------------------------------
 
 
 def test_milestone_list(project_dir, no_bash, captured_call):
@@ -251,7 +177,6 @@ def test_milestone_done(project_dir, no_bash, captured_call):
 
 
 def test_milestone_done_without_reason_omits_env_var(project_dir, no_bash, captured_call):
-    """e-976: dispatcher must NOT inject BEACON_REASON without --reason."""
     rc = main_mod.main(["milestone", "done", "ms-7"])
     assert rc == 0
     env = captured_call["env"]
@@ -260,28 +185,16 @@ def test_milestone_done_without_reason_omits_env_var(project_dir, no_bash, captu
 
 
 def test_milestone_observe_routes_to_dedicated_handler(project_dir, no_bash, captured_call):
-    """e-976: ``milestone observe`` now dispatches to ``milestone_observe``
-    (a python handler with the --reason gate), not the generic
-    ``milestone_update`` route. The handler still calls
-    ``core.milestone_update`` internally with status='observing', so on-disk
-    behavior other than the gate is unchanged. The env no longer carries
-    BEACON_STATUS because the handler sets it.
-    """
     rc = main_mod.main(["milestone", "observe", "ms-7", "-r", "watching"])
     assert rc == 0
     env = captured_call["env"]
     assert env["BEACON_MS_ID"] == "ms-7"
     assert env["BEACON_REASON"] == "watching"
-    # Old contract pushed BEACON_STATUS=observing; the new handler hardcodes it.
     assert "BEACON_STATUS" not in env
     assert captured_call["cmd"][-1] == "milestone_observe"
 
 
 def test_milestone_observe_without_reason_omits_env_var(project_dir, no_bash, captured_call):
-    """e-976: without --reason, the dispatcher must NOT inject BEACON_REASON
-    (so the python gate can refuse). Pins parser default=None against
-    accidental regression to ``or ""``.
-    """
     rc = main_mod.main(["milestone", "observe", "ms-7"])
     assert rc == 0
     env = captured_call["env"]
@@ -313,11 +226,6 @@ def test_milestone_update_progress(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "milestone_update"
 
 
-# ---------------------------------------------------------------------------
-# task subcommands
-# ---------------------------------------------------------------------------
-
-
 def test_task_add_minimal(project_dir, no_bash, captured_call):
     rc = main_mod.main(["task", "add", "do the thing", "-m", "ms-7"])
     assert rc == 0
@@ -325,7 +233,6 @@ def test_task_add_minimal(project_dir, no_bash, captured_call):
     assert env["BEACON_DESCRIPTION"] == "do the thing"
     assert env["BEACON_MS_ID"] == "ms-7"
     assert env["BEACON_TYPE"] == "task"
-    # BEACON_DATE should be ISO YYYY-MM-DD.
     assert len(env["BEACON_DATE"].split("-")) == 3
     assert captured_call["cmd"][-1] == "task_add"
 
@@ -348,29 +255,15 @@ def test_task_add_with_priority_motivation_ac(project_dir, no_bash, captured_cal
 def test_task_add_omitted_flag_does_not_override_env_var(
     project_dir, no_bash, captured_call, monkeypatch,
 ):
-    """e-1192: when --motivation / --priority etc are not passed, the
-    dispatcher must NOT inject empty-string overrides into the spawn env.
-
-    Pre-e-1192 behavior was ``BEACON_MOTIVATION = args.motivation or ""``
-    which silently zeroed any value the user had seeded via
-    ``set BEACON_MOTIVATION=foo`` on Windows (where flag-based passing is
-    often unreliable). The fix: arg defaults flip to ``None`` and the
-    handler only injects the env var when the user explicitly supplied it.
-    """
     monkeypatch.setenv("BEACON_DESCRIPTION", "seeded desc")
     monkeypatch.setenv("BEACON_PRIORITY", "seeded prio")
     monkeypatch.setenv("BEACON_MOTIVATION", "seeded mot")
     monkeypatch.setenv("BEACON_ACCEPTANCE_CRITERIA", "seeded ac")
 
-    # User-typed: just `beacon task add -m ms-7` — no positional, no flags.
     rc = main_mod.main(["task", "add", "-m", "ms-7"])
     assert rc == 0
     env = captured_call["env"]
-    # MS comes from the flag (always supplied).
     assert env["BEACON_MS_ID"] == "ms-7"
-    # The seeded env vars must survive into the spawn (preserved by
-    # os.environ.copy() inside _run_commands_py because the handler did
-    # not inject an override).
     assert env["BEACON_DESCRIPTION"] == "seeded desc"
     assert env["BEACON_PRIORITY"] == "seeded prio"
     assert env["BEACON_MOTIVATION"] == "seeded mot"
@@ -387,9 +280,6 @@ def test_task_done(project_dir, no_bash, captured_call):
 
 
 def test_task_done_without_reason_omits_env_var(project_dir, no_bash, captured_call):
-    """e-976: without --reason, dispatcher must NOT inject BEACON_REASON.
-    Pins parser default=None against regression to ``or ""``.
-    """
     rc = main_mod.main(["task", "done", "e-123"])
     assert rc == 0
     env = captured_call["env"]
@@ -398,9 +288,6 @@ def test_task_done_without_reason_omits_env_var(project_dir, no_bash, captured_c
 
 
 def test_task_done_explicit_empty_reason_forwarded(project_dir, no_bash, captured_call):
-    """e-976: ``--reason ""`` must reach the env as empty string (operator's
-    explicit waiver; commands.py gate accepts present-but-empty).
-    """
     rc = main_mod.main(["task", "done", "e-123", "--reason", ""])
     assert rc == 0
     env = captured_call["env"]
@@ -476,11 +363,6 @@ def test_task_detail(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "task_detail"
 
 
-# ---------------------------------------------------------------------------
-# doc subcommands
-# ---------------------------------------------------------------------------
-
-
 def test_doc_add(project_dir, no_bash, captured_call):
     rc = main_mod.main([
         "doc", "add", "My Doc",
@@ -540,11 +422,6 @@ def test_doc_delete(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "doc_delete"
 
 
-# ---------------------------------------------------------------------------
-# note subcommands
-# ---------------------------------------------------------------------------
-
-
 def test_note_add(project_dir, no_bash, captured_call):
     rc = main_mod.main(["note", "remember this thing", "--context", "session"])
     assert rc == 0
@@ -566,11 +443,6 @@ def test_note_clear(project_dir, no_bash, captured_call):
     rc = main_mod.main(["note", "clear"])
     assert rc == 0
     assert captured_call["cmd"][-1] == "note_clear"
-
-
-# ---------------------------------------------------------------------------
-# trigger subcommands
-# ---------------------------------------------------------------------------
 
 
 def test_trigger_fire(project_dir, no_bash, captured_call):
@@ -596,11 +468,6 @@ def test_trigger_clear(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "trigger_clear"
 
 
-# ---------------------------------------------------------------------------
-# search
-# ---------------------------------------------------------------------------
-
-
 def test_search_basic(project_dir, no_bash, captured_call):
     rc = main_mod.main([
         "search", "windows install",
@@ -617,11 +484,6 @@ def test_search_basic(project_dir, no_bash, captured_call):
     assert env["BEACON_LIMIT"] == "20"
     assert env["BEACON_JSON"] == "1"
     assert captured_call["cmd"][-1] == "search"
-
-
-# ---------------------------------------------------------------------------
-# cycle / push / deploy
-# ---------------------------------------------------------------------------
 
 
 def test_cycle_status(project_dir, no_bash, captured_call):
@@ -685,11 +547,6 @@ def test_deploy_list(project_dir, no_bash, captured_call):
     assert captured_call["cmd"][-1] == "deploy_list"
 
 
-# ---------------------------------------------------------------------------
-# entry move / project / doctor
-# ---------------------------------------------------------------------------
-
-
 def test_entry_move(project_dir, no_bash, captured_call):
     rc = main_mod.main(["entry", "move", "e-1", "-m", "ms-9"])
     assert rc == 0
@@ -706,7 +563,6 @@ def test_project_archive(project_dir, no_bash, captured_call):
 
 
 def test_doctor(no_bash, captured_call, tmp_path, monkeypatch):
-    # doctor does NOT require a project file (bin/beacon proves it).
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("BEACON_PROJECT_FILE", ".beacon/project.json")
     rc = main_mod.main(["doctor"])
@@ -714,23 +570,17 @@ def test_doctor(no_bash, captured_call, tmp_path, monkeypatch):
     assert captured_call["cmd"][-1] == "doctor"
 
 
-# ---------------------------------------------------------------------------
-# init (Python fallback)
-# ---------------------------------------------------------------------------
-
-
 def test_init_requires_name_and_objective_non_interactive(
     no_bash, captured_call, tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("BEACON_PROJECT_FILE", ".beacon/project.json")
-    # Force non-TTY so we don't try to prompt.
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     rc = main_mod.main(["init"])
     assert rc == 2
     err = capsys.readouterr().err
     assert "--name" in err and "--objective" in err
-    assert captured_call["cmd"] is None  # never reached commands.py
+    assert captured_call["cmd"] is None
 
 
 def test_init_with_flags(no_bash, captured_call, tmp_path, monkeypatch):
@@ -751,41 +601,16 @@ def test_init_with_flags(no_bash, captured_call, tmp_path, monkeypatch):
 
 
 def test_init_in_home_dir_refused(no_bash, captured_call, tmp_path, monkeypatch, capsys):
-    """Mirror bash guard: refuse to init in $HOME without explicit flags."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("BEACON_PROJECT_FILE", ".beacon/project.json")
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     rc = main_mod.main(["init"])
-    # No flags supplied → refused with explanatory error.
     assert rc != 0
     captured_call["cmd"] is None
 
 
-# ---------------------------------------------------------------------------
-# log — uses git, so we patch subprocess.check_output too
-# ---------------------------------------------------------------------------
-
-
 def _strip_git_C_prefix(args):
-    """Strip the ``git -C <cwd>`` prefix added by e-1227 (ms-17) so the
-    test's mock can key on the semantic subcommand only.
-
-    ``_handle_log`` runs git via ``git -C <invocation_cwd> <subcmd>...``
-    to resolve HEAD from the user's original cwd (the worktree, not the
-    post-relocate parent repo). This helper turns
-    ``["git", "-C", "/tmp/xyz", "rev-parse", "--short", "HEAD"]`` back
-    into ``("git", "rev-parse", "--short", "HEAD")`` so test fixtures
-    stay focused on the git operation, not on the cwd plumbing.
-
-    ``-c <key>=<value>`` is stripped for the same reason (ms-160 e-7406 added
-    ``-c core.quotepath=false`` so non-ASCII paths are not octal-escaped). Both
-    are global options that configure the invocation rather than naming the
-    operation, so keying fixtures on them would make every future global option
-    break unrelated tests. The flags themselves are pinned where they matter —
-    tests/test_log_gate_beacon_churn_e7406.py asserts the predicate-feeding git
-    calls disable path quoting in both frontends.
-    """
     rest = list(args)
     if not rest or rest[0] != "git":
         return tuple(args)
@@ -801,7 +626,6 @@ def _strip_git_C_prefix(args):
 
 
 def test_log_normal(project_dir, no_bash, captured_call, monkeypatch):
-    """log should read HEAD via git and pass commit metadata as env vars."""
     git_responses = {
         ("git", "rev-parse", "--is-inside-work-tree"): b"true\n",
         ("git", "rev-parse", "--short", "HEAD"): "abc1234",
@@ -817,7 +641,6 @@ def test_log_normal(project_dir, no_bash, captured_call, monkeypatch):
         if key not in git_responses:
             raise KeyError(f"unmocked git call: {args}")
         resp = git_responses[key]
-        # Honor text=True like real subprocess
         if isinstance(resp, bytes) and kwargs.get("text"):
             return resp.decode()
         if isinstance(resp, str) and not kwargs.get("text"):
@@ -837,7 +660,6 @@ def test_log_normal(project_dir, no_bash, captured_call, monkeypatch):
 
 
 def test_log_skips_beacon_only_commits(project_dir, no_bash, captured_call, monkeypatch, capsys):
-    """The infinite-loop guard from bash must be preserved in Python."""
     git_responses = {
         ("git", "rev-parse", "--is-inside-work-tree"): b"true\n",
         ("git", "rev-parse", "--short", "HEAD"): "deadbee",
@@ -860,19 +682,9 @@ def test_log_skips_beacon_only_commits(project_dir, no_bash, captured_call, monk
     assert rc == 0
     out = capsys.readouterr().out
     assert "Skipped" in out
-    assert captured_call["cmd"] is None  # never reached commands.py
+    assert captured_call["cmd"] is None
 
 
-# ---------------------------------------------------------------------------
-# Env var contract — equivalence to bash for spot-checked commands
-# ---------------------------------------------------------------------------
-
-
-# This is the canonical mapping from CLI flags to BEACON_* env vars that
-# bin/beacon establishes. The Python dispatch must remain bit-compatible
-# with this so commands.py keeps working unchanged.
-#
-# Each entry: (argv_excluding_top_level, expected_subcmd_name, expected_env)
 _EQUIVALENCE_CASES: List[Tuple[List[str], str, Dict[str, str]]] = [
     (
         ["status", "--json", "--ms", "ms-1", "--ms", "ms-2"],
@@ -895,10 +707,6 @@ _EQUIVALENCE_CASES: List[Tuple[List[str], str, Dict[str, str]]] = [
         {"BEACON_ENTRY_ID": "e-9", "BEACON_REASON": "shipped"},
     ),
     (
-        # e-976: milestone observe routes to its dedicated handler
-        # ("milestone_observe") with the --reason gate. The handler hardcodes
-        # status='observing' internally, so the env no longer carries
-        # BEACON_STATUS.
         ["milestone", "observe", "ms-1", "-r", "watching"],
         "milestone_observe",
         {"BEACON_MS_ID": "ms-1", "BEACON_REASON": "watching"},
@@ -952,13 +760,7 @@ def test_env_var_contract_matches_bash(
         )
 
 
-# ---------------------------------------------------------------------------
-# PYTHONPATH and BEACON_DIR plumbing
-# ---------------------------------------------------------------------------
-
-
 def test_dispatch_sets_beacon_dir(project_dir, no_bash, captured_call):
-    """BEACON_DIR must be set so commands.py can find its sibling modules."""
     rc = main_mod.main(["status"])
     assert rc == 0
     env = captured_call["env"]
@@ -967,7 +769,6 @@ def test_dispatch_sets_beacon_dir(project_dir, no_bash, captured_call):
 
 
 def test_dispatch_sets_pythonpath(project_dir, no_bash, captured_call):
-    """PYTHONPATH must point at the lib/ dir so `from store import ...` works."""
     rc = main_mod.main(["status"])
     assert rc == 0
     env = captured_call["env"]
@@ -981,19 +782,9 @@ def test_dispatch_sets_pythonpath(project_dir, no_bash, captured_call):
 def test_dispatch_invokes_python_executable(project_dir, no_bash, captured_call):
     rc = main_mod.main(["status"])
     assert rc == 0
-    # cmd[0] is the python executable, cmd[1] is commands.py, cmd[2] is the subcmd
     assert captured_call["cmd"][0] == sys.executable
     assert captured_call["cmd"][1].endswith("commands.py")
     assert captured_call["cmd"][2] == "milestone_list"
-
-
-# ---------------------------------------------------------------------------
-# milestone graph / workspace / workspace-cleanup (e-842)
-#
-# These power /beacon-dispatch. They exist in commands.py and the legacy
-# dispatch table but were missing from the PowerShell-native dispatcher, so
-# /beacon-dispatch was unusable on Windows/OSS. Verify they now route.
-# ---------------------------------------------------------------------------
 
 
 def test_milestone_graph_json(project_dir, no_bash, captured_call):
@@ -1036,7 +827,7 @@ def test_milestone_workspace_dir_and_no_git(project_dir, no_bash, captured_call)
 def test_milestone_workspace_requires_ms_id(project_dir, no_bash, captured_call):
     rc = main_mod.main(["milestone", "workspace"])
     assert rc == 1
-    assert captured_call["cmd"] is None  # never reached commands.py
+    assert captured_call["cmd"] is None
 
 
 def test_milestone_workspace_cleanup_routes(project_dir, no_bash, captured_call):
@@ -1050,13 +841,7 @@ def test_milestone_workspace_cleanup_routes(project_dir, no_bash, captured_call)
     assert env["BEACON_MERGE_TO"] == "main"
 
 
-# ---------------------------------------------------------------------------
-# bus subcommand (ms-54 e-1151)
-# ---------------------------------------------------------------------------
-
-
 def test_bus_directory_routes_to_commands_py(project_dir, no_bash, captured_call):
-    """`beacon bus directory --json` dispatches to bus_directory."""
     rc = main_mod.main(["bus", "directory", "--json"])
     assert rc == 0
     assert captured_call["cmd"][-1] == "bus_directory"
@@ -1067,9 +852,6 @@ def test_bus_directory_routes_to_commands_py(project_dir, no_bash, captured_call
 def test_bus_directory_with_project_flag_sets_env(
     project_dir, no_bash, captured_call,
 ):
-    """e-1151: --project <id> propagates as BEACON_BUS_PROJECT_ID so
-    commands.py:_resolve_bus_project_id can override the cwd cloud.json.
-    """
     rc = main_mod.main([
         "bus", "directory",
         "--project", "trailnode-cd652b",
@@ -1086,9 +868,6 @@ def test_bus_directory_with_project_flag_sets_env(
 def test_bus_directory_without_project_flag_omits_env(
     project_dir, no_bash, captured_call,
 ):
-    """Bare `beacon bus directory` must NOT inject BEACON_BUS_PROJECT_ID so
-    commands.py falls back to the cwd's config["project_id"].
-    """
     rc = main_mod.main(["bus", "directory"])
     assert rc == 0
     env = captured_call["env"]
@@ -1113,7 +892,6 @@ def test_bus_send_routes_with_in_reply_to(project_dir, no_bash, captured_call):
 
 
 def test_bus_send_with_project_flag(project_dir, no_bash, captured_call):
-    """Cross-project send: --project <id> + --in-reply-to."""
     rc = main_mod.main([
         "bus", "send",
         "--channel", "dm",
@@ -1158,20 +936,10 @@ def test_bus_budget_show_routes(project_dir, no_bash, captured_call):
 
 
 def test_bus_help_shows_project_flag(project_dir, no_bash, captured_call, capsys):
-    """`beacon bus` (no subcommand) prints usage that includes --project."""
     rc = main_mod.main(["bus"])
-    # bare bus prints usage and returns 2 (no subcommand selected)
     assert rc == 2
     out = capsys.readouterr().out
-    # The usage block must mention --project as a flag for cross-project ops.
     assert "--project" in out
-
-
-# ---------------------------------------------------------------------------
-# ms-109 e-3562: sales sub-verb argparse parity (verbs the bash path had but
-# the Windows/pipx path lacked). Each asserts the exact BEACON_* contract and
-# the commands.py subcommand match bin/beacon so the two paths stay swappable.
-# ---------------------------------------------------------------------------
 
 
 def test_account_rename(project_dir, no_bash, captured_call):
@@ -1250,7 +1018,7 @@ def test_opportunity_transition_date_clear(project_dir, no_bash, captured_call):
     assert rc == 0
     env = captured_call["env"]
     assert env["BEACON_OPP_ID"] == "opp-2"
-    assert env["BEACON_TRANSITION_DATE"] == ""  # --clear → empty date
+    assert env["BEACON_TRANSITION_DATE"] == ""
     assert captured_call["cmd"][-1] == "opportunity_transition_date"
 
 
@@ -1279,8 +1047,6 @@ def test_communication_cancel(project_dir, no_bash, captured_call):
     assert rc == 0
     env = captured_call["env"]
     assert env["BEACON_COMM_ID"] == "comm-3"
-    # ms-166 e-6894: 理由の env 名を正準 1 名 (BEACON_REASON) に寄せた。verb ごとの
-    # 別名 (BEACON_COMM_REASON 等) は移行用 fallback に降格し、フロントは正準名で渡す。
     assert env["BEACON_REASON"] == "dup"
     assert captured_call["cmd"][-1] == "communication_cancel"
 

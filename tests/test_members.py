@@ -1,10 +1,3 @@
-"""Unit tests for member management (e-624, e-625).
-
-These tests exercise the pure `core` functions only — no I/O, no fcntl,
-no apply_operation. Concurrency is already covered by lib/operations.py's
-own test suite; here we just verify the data transformation is correct.
-"""
-
 from __future__ import annotations
 
 import os
@@ -14,20 +7,12 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import core  # noqa: E402
+import core
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def empty_project():
     return {"name": "t", "milestones": [], "summary": ""}
 
-
-# ---------------------------------------------------------------------------
-# members_list
-# ---------------------------------------------------------------------------
 
 def test_members_list_empty_project_returns_empty_list():
     data = empty_project()
@@ -42,16 +27,10 @@ def test_members_list_returns_existing_members():
 
 
 def test_members_list_heals_corrupt_field():
-    """If someone hand-edited project.json and put a non-list in `members`,
-    we must return [] rather than crash."""
     data = empty_project()
-    data["members"] = "garbage"  # malformed
+    data["members"] = "garbage"
     assert core.members_list(data) == []
 
-
-# ---------------------------------------------------------------------------
-# member_add
-# ---------------------------------------------------------------------------
 
 def test_member_add_creates_member_with_required_fields():
     data = empty_project()
@@ -62,7 +41,6 @@ def test_member_add_creates_member_with_required_fields():
     assert m["role"] == "maintainer"
     assert "added_at" in m
     assert "added_by" in m
-    # Project dict is mutated
     assert data["members"] == [m]
 
 
@@ -70,7 +48,7 @@ def test_member_add_defaults_role_to_contributor():
     data = empty_project()
     m = core.member_add(data, "bob")
     assert m["role"] == "contributor"
-    assert m["name"] == "bob"  # name defaults to id
+    assert m["name"] == "bob"
 
 
 def test_member_add_rejects_invalid_role():
@@ -96,10 +74,6 @@ def test_member_add_rejects_empty_id():
         core.member_add(data, "   ")
 
 
-# ---------------------------------------------------------------------------
-# member_remove
-# ---------------------------------------------------------------------------
-
 def test_member_remove_removes_existing_member():
     data = empty_project()
     core.member_add(data, "alice", role="contributor")
@@ -118,20 +92,14 @@ def test_member_remove_raises_when_not_found():
 
 
 def test_member_remove_refuses_to_remove_owner():
-    """Last-owner protection — must escalate someone else first."""
     data = empty_project()
     core.member_add(data, "alice", role="owner")
     core.member_add(data, "bob", role="maintainer")
     with pytest.raises(ValueError) as exc:
         core.member_remove(data, "alice", reason="x")
     assert "Cannot remove owner" in str(exc.value)
-    # Project state unchanged
     assert len(data["members"]) == 2
 
-
-# ---------------------------------------------------------------------------
-# member_set_role
-# ---------------------------------------------------------------------------
 
 def test_member_set_role_changes_role():
     data = empty_project()
@@ -161,10 +129,6 @@ def test_member_set_role_raises_when_not_found():
         core.member_set_role(data, "ghost", "viewer")
 
 
-# ---------------------------------------------------------------------------
-# milestone owner / assignee (e-625)
-# ---------------------------------------------------------------------------
-
 def test_milestone_add_accepts_owner_and_assignee():
     data = empty_project()
     ms_id = core.milestone_add(data, "test", owner="alice", assignee="bob", allow_untriaged=True)
@@ -175,7 +139,6 @@ def test_milestone_add_accepts_owner_and_assignee():
 
 
 def test_milestone_add_omits_fields_when_unset():
-    """Don't pollute the doc with empty owner/assignee fields."""
     data = empty_project()
     core.milestone_add(data, "test", allow_untriaged=True)
     ms = data["milestones"][0]
@@ -193,7 +156,6 @@ def test_milestone_update_sets_owner_assignee():
 
 
 def test_milestone_update_clears_owner_with_dash():
-    """`--owner -` is the convention for clearing the field."""
     data = empty_project()
     core.milestone_add(data, "test", owner="alice", allow_untriaged=True)
     ms_id = data["milestones"][0]["id"]
@@ -206,5 +168,5 @@ def test_milestone_update_leaves_owner_unchanged_when_omitted():
     core.milestone_add(data, "test", owner="alice", allow_untriaged=True)
     ms_id = data["milestones"][0]["id"]
     ms = core.milestone_update(data, ms_id, title="new title")
-    assert ms["owner"] == "alice"  # untouched
+    assert ms["owner"] == "alice"
     assert ms["title"] == "new title"

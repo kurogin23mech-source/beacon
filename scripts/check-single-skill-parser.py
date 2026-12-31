@@ -1,39 +1,4 @@
 #!/usr/bin/env python3
-"""Only one place may read which Skill a tool call names (ms-180 follow-up).
-
-The harness names a Skill call ``Skill`` and carries the skill itself in
-``tool_input``. Reading it out of that payload is the step that decides WHICH
-道具 the ledger, the debt list, the turn fold and the approval gate are all
-talking about. If a second place reads it, the two can disagree about the same
-payload — and the interrupts would then gate one tool and record another.
-
-So the parse lives in exactly one function (``tool_effect._skill_name``, reached
-through ``tool_effect.ledger_name``) and this guard holds that to one.
-
-Why a script and not a substring assertion in a test: the first version of this
-check compared source text against ``'get("skill")'``. An independent
-maintainability review planted ``tool_input.get('skill')`` — the same read with
-single quotes — and the check stayed green. A guard whose green is read as
-safety must not be defeated by a quote style, so this one reads the syntax tree:
-``x.get("skill")``, ``x.get('skill')``, ``x["skill"]`` and ``x['skill']`` are
-all the same node shape once parsed, and all are caught.
-
-Scanned: production Python under ``lib/``, ``bin/`` and ``beacon_cli/``. Tests
-are not scanned — they BUILD such payloads on purpose, and flagging that would
-leave switching the guard off as the only way to get it green.
-
-Known limit, stated rather than left implicit: only the key ``skill`` is
-flagged. ``name`` and ``command`` are also read by the one parser as fallbacks,
-but those two spellings are ordinary dictionary keys all over this codebase, so
-flagging them would produce false positives — and a guard that cries wolf gets
-switched off, which protects nothing.
-
-Exit 0 = one parser. Exit 1 = a second place reads the key.
-
-Deliberately NOT a pytest test: the CI drift guards also run from jobs that have
-no pytest installed (see scripts/ci-strict-drift-guards.sh).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,20 +6,14 @@ import ast
 import pathlib
 import sys
 
-#: The unambiguous key. See "Known limit" above for why it is the only one.
+USAGE = "Only one place may read which Skill a tool call names."
+
 SKILL_KEYS = frozenset({"skill"})
 
-#: The one function allowed to read it, and the file it lives in.
 OWNER_RELPATH = "lib/tool_effect.py"
 
 
 def _key_of(node: ast.AST) -> str:
-    """The string key this node reads, or "" if it reads none.
-
-    Covers both spellings of the same read — ``x.get("k")`` and ``x["k"]`` —
-    because they are the same act, and a guard that knew only one of them would
-    be defeated by choosing the other.
-    """
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         if node.func.attr == "get" and node.args:
             first = node.args[0]
@@ -68,7 +27,6 @@ def _key_of(node: ast.AST) -> str:
 
 
 def audit_file(path: pathlib.Path) -> list:
-    """``[(line, source_excerpt)]`` for every read of a Skill key."""
     source = path.read_text(encoding="utf-8")
     try:
         tree = ast.parse(source)
@@ -84,7 +42,6 @@ def audit_file(path: pathlib.Path) -> list:
 
 
 def census(repo: pathlib.Path) -> list:
-    """Production Python files to scan, in a stable order."""
     paths = []
     for pattern in ("lib/*.py", "bin/*.py", "beacon_cli/**/*.py"):
         paths.extend(sorted(repo.glob(pattern)))
@@ -93,7 +50,7 @@ def census(repo: pathlib.Path) -> list:
 
 def main() -> int:
     repo = pathlib.Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--repo", default=str(repo))
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
@@ -127,9 +84,6 @@ def main() -> int:
         return 1
 
     if owner_reads == 0:
-        # "Nobody reads it" is not success: the owner must still be there, or
-        # this guard is passing by finding nothing (the failure mode it is meant
-        # to make impossible).
         print(f"FAIL: {OWNER_RELPATH} does not read the Skill key at all, so "
               f"this guard has lost its anchor and would pass on an empty "
               f"census. Check that tool_effect._skill_name still exists.",

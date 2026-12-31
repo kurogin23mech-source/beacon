@@ -1,16 +1,3 @@
-"""Semantic-equivalence tests for the cross-platform PostToolUse hook
-(``beacon_cli.hooks.post_commit``).
-
-Each test mirrors the existing ``tests/test_post_commit_hook.py`` (which
-shells out to the bash version) so we can prove the Python rewrite reads
-identically. The bash tests document the *contract*; this file enforces
-that the contract holds without bash on the runner.
-
-We invoke the entry-point via ``python -m beacon_cli.hooks.post_commit``
-so the test simulates the exact way Claude Code on Windows will spawn
-it (via the pipx-installed console-script wrapping the same module).
-"""
-
 from __future__ import annotations
 
 import json
@@ -59,10 +46,6 @@ def _run(cwd: Path, command: str) -> subprocess.CompletedProcess:
     )
 
 
-# ---------------------------------------------------------------------------
-# Positive matches
-# ---------------------------------------------------------------------------
-
 def test_plain_commit_triggers_log(beacon_project_dir):
     result = _run(beacon_project_dir, "git commit -m 'fix: bug'")
     assert result.returncode == 0
@@ -92,10 +75,6 @@ def test_kubectl_apply_triggers_deploy(beacon_project_dir):
     result = _run(beacon_project_dir, "kubectl apply -f deployment.yaml")
     assert "Deploy detected" in result.stdout
 
-
-# ---------------------------------------------------------------------------
-# Heredoc body suppression (e-613)
-# ---------------------------------------------------------------------------
 
 def test_heredoc_commit_with_git_push_body_is_commit_not_push(beacon_project_dir):
     cmd = (
@@ -191,10 +170,6 @@ def test_actual_push_still_detected(beacon_project_dir):
     assert "Push detected" in result.stdout
 
 
-# ---------------------------------------------------------------------------
-# Safety: silent when no beacon project
-# ---------------------------------------------------------------------------
-
 def test_silent_when_no_beacon(tmp_path):
     result = _run(tmp_path, "git commit -m foo")
     assert result.returncode == 0
@@ -208,7 +183,6 @@ def test_unrelated_command_no_emit(beacon_project_dir):
 
 
 def test_empty_payload_no_crash(beacon_project_dir):
-    """Malformed / empty stdin must result in silent fail-safe exit."""
     result = subprocess.run(
         [sys.executable, "-m", "beacon_cli.hooks.post_commit"],
         input="",
@@ -223,9 +197,6 @@ def test_empty_payload_no_crash(beacon_project_dir):
 
 
 def test_tilde_cwd_expanded(beacon_project_dir, monkeypatch):
-    """``tool_input.cwd`` may start with ``~``; the hook must expand it
-    so it can locate ``.beacon/project.json`` for users whose Bash tool
-    sends a tilde-prefixed cwd."""
     import os
     monkeypatch.setenv("HOME", str(beacon_project_dir))
     payload = {
@@ -234,8 +205,6 @@ def test_tilde_cwd_expanded(beacon_project_dir, monkeypatch):
             "cwd": "~",
         }
     }
-    # Run from a directory that DOESN'T have .beacon so the hook is
-    # forced to use the tilde-resolved cwd.
     env = _env_with_path()
     env["HOME"] = str(beacon_project_dir)
     result = subprocess.run(
@@ -251,19 +220,7 @@ def test_tilde_cwd_expanded(beacon_project_dir, monkeypatch):
     assert "Commit detected" in result.stdout
 
 
-# ---------------------------------------------------------------------------
-# Observability: BEACON_HOOK_DEBUG (e-940)
-#
-# The fail-safe contract collapses no-match / malformed / matched into the
-# same silent exit-0. BEACON_HOOK_DEBUG=1 makes them inspectable in
-# ~/.beacon/hook-debug.log WITHOUT changing the default (off) behavior.
-# ---------------------------------------------------------------------------
-
-
 def _run_debug(cwd, command, home: Path, debug: bool):
-    """Run the hook with HOME redirected to a tmp dir so the debug log lands
-    in an isolated location. ``command=None`` sends malformed (non-JSON) stdin.
-    """
     env = _env_with_path()
     env["HOME"] = str(home)
     if debug:
@@ -290,15 +247,15 @@ def test_debug_off_writes_no_log(beacon_project_dir, tmp_path):
     home.mkdir()
     result, log = _run_debug(beacon_project_dir, "git commit -m x", home, debug=False)
     assert result.returncode == 0
-    assert "Commit detected" in result.stdout  # behavior unchanged
-    assert not log.exists()  # default: no file, ever
+    assert "Commit detected" in result.stdout
+    assert not log.exists()
 
 
 def test_debug_on_logs_matched_and_keeps_stdout(beacon_project_dir, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     result, log = _run_debug(beacon_project_dir, "git commit -m x", home, debug=True)
-    assert "Commit detected" in result.stdout  # stdout contract preserved
+    assert "Commit detected" in result.stdout
     assert log.exists()
     assert "matched:/beacon-log" in log.read_text(encoding="utf-8")
 
@@ -307,7 +264,7 @@ def test_debug_on_logs_no_match_still_silent_stdout(beacon_project_dir, tmp_path
     home = tmp_path / "home"
     home.mkdir()
     result, log = _run_debug(beacon_project_dir, "ls -la", home, debug=True)
-    assert result.stdout.strip() == ""  # still silent on stdout
+    assert result.stdout.strip() == ""
     assert "no-match" in log.read_text(encoding="utf-8")
 
 

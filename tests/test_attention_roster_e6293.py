@@ -1,11 +1,3 @@
-"""ms-159 / e-6293 — the ops面 roster: all sessions grouped by root target.
-
-The C+A attention面 (e-6246) showed only 要対応 sessions. The D slice widens it
-to a roster (default) grouped by root target with 作業 target / 状態 / activity /
-待機, demoting 要対応 to `--attention-only`. We pin the pure roster helpers
-(scope / root grouping / sort) and the CLI's default-roster vs --attention-only
-rendering + dispatch parity for the new flags.
-"""
 from __future__ import annotations
 
 import datetime
@@ -18,8 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 
-import attention  # noqa: E402
-import bus_liveness  # noqa: E402
+import attention
+import bus_liveness
 
 
 def _iso(dt):
@@ -44,10 +36,6 @@ def _row(sid, state, since, *, root=None, target=None, activity="", user="", ema
     return r
 
 
-# ---------------------------------------------------------------------------
-# pure helpers
-# ---------------------------------------------------------------------------
-
 class TestScopeMatches:
     def test_matches_user_id(self):
         assert attention.scope_matches({"user_id": "u1"}, "u1")
@@ -64,15 +52,6 @@ class TestScopeMatches:
 
 class TestRosterInvariants:
     def test_state_order_covers_all_session_states(self):
-        # #739 review (maintainability): _ROSTER_STATE_ORDER must rank every
-        # canonical session state, else a newly-added state silently falls to the
-        # bottom (dict.get default) with no test failure. Pin exhaustiveness.
-        # ms-177: the canonical set is ``ALL_STATES``, NOT
-        # ``DECLARABLE_STATES | {unknown}``. The old spelling re-derived the canon
-        # from the declarable set, so a newly added SERVER-RAISED state (exactly
-        # the kind a consumer forgets — ``interrupted``) was outside what this
-        # guard compared against and it stayed green while the rank was missing.
-        # Read the canon from one place so the guard fails on real drift.
         ranked = set(attention._ROSTER_STATE_ORDER)
         canonical = set(bus_liveness.ALL_STATES)
         missing = canonical - ranked
@@ -148,16 +127,10 @@ class TestGroupByRoot:
         ]
         groups = attention.group_by_root(rows)
         labels = [g[0] for g in groups]
-        # P1 has the awaiting_human → floats above P2 (which is only running).
         assert labels == ["P1", "P2"]
-        # within P1, the awaiting_human sorts before the idle.
         p1_rows = groups[0][1]
         assert [r["session_id"] for r in p1_rows] == ["s-wait", "s-idle"]
 
-
-# ---------------------------------------------------------------------------
-# CLI — roster default vs --attention-only
-# ---------------------------------------------------------------------------
 
 class TestCmdAttentionRoster:
     @pytest.fixture
@@ -198,10 +171,8 @@ class TestCmdAttentionRoster:
         monkeypatch.setenv("BEACON_JSON", "")
         wired.cmd_attention()
         out = capsys.readouterr().out
-        # scope=self (default) → my two sessions shown, teammate's hidden.
         assert "sv-run" in out and "sv-wait" in out
         assert "sv-team" not in out
-        # grouped under the root label, and activity + target rendered.
         assert "Beacon" in out
         assert "ms-159" in out and "D スライス実装中" in out
 
@@ -224,12 +195,8 @@ class TestCmdAttentionRoster:
         wired.cmd_attention()
         out = capsys.readouterr().out
         assert "sv-wait" in out
-        assert "sv-run" not in out  # running folded in 要対応 view
+        assert "sv-run" not in out
 
-
-# ---------------------------------------------------------------------------
-# dispatch (Windows parity) — new flags
-# ---------------------------------------------------------------------------
 
 class TestDispatchParity:
     @pytest.fixture
@@ -268,19 +235,13 @@ class TestDispatchParity:
         assert captured["cmd"][-1] == "attention"
 
     def test_invalid_scope_rejected_at_parse(self, captured, project_dir, no_bash):
-        # #739 AX high: argparse choices rejects `--scope all` (would else
-        # silently escalate to team). main() returns non-zero and never dispatches.
         from beacon_cli import main as main_mod
         rc = main_mod.main(["attention", "--scope", "all"])
         assert rc != 0
-        assert captured.get("cmd") is None  # never reached commands.py
+        assert captured.get("cmd") is None
 
 
 class TestScopeValidation:
-    """#739 AX high: an out-of-vocab --scope must be rejected, not silently
-    treated as team (over-share). Pinned at the commands.py layer (the backstop
-    behind both frontends)."""
-
     @pytest.fixture
     def wired(self, monkeypatch):
         import cmd_attention
@@ -299,7 +260,6 @@ class TestScopeValidation:
         return cmd_attention
 
     def test_invalid_scope_exits(self, wired, monkeypatch):
-        # (SELF/TEAM are normalized via .lower() → valid; those aren't "invalid".)
         for bad in ("all", "everyone", "mine", "you"):
             monkeypatch.setenv("BEACON_ATTENTION_SCOPE", bad)
             monkeypatch.setenv("BEACON_ATTENTION_ALL_PROJECTS", "")
@@ -317,4 +277,4 @@ class TestScopeValidation:
             monkeypatch.setenv("BEACON_ATTENTION_ATTENTION_ONLY", "")
             monkeypatch.setenv("BEACON_ATTENTION_ROOT", "")
             monkeypatch.setenv("BEACON_JSON", "")
-            wired.cmd_attention()  # no raise
+            wired.cmd_attention()

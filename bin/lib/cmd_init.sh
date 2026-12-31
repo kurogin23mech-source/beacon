@@ -1,16 +1,5 @@
-# shellcheck shell=bash
-# beacon CLI — init family (1 functions)
-# ms-127 e-4867: sourced by bin/beacon (noun-family god-module split).
-#
-# SOURCE-ONLY — do NOT execute directly; bin/beacon `source`s this file.
-# No shebang on purpose: this is an include, not a standalone program.
-# Pure function definitions only — no top-level execution.
-#
 # requires-fn: 
 # requires-var: COMMANDS_PY
-#   Defined in bin/beacon (the dispatcher) before this file is sourced;
-#   bash resolves them at call time (late binding). Verified by
-#   scripts/check-cli-help-drift.py (collect_requires_drift).
 
 cmd_init() {
     if [ -f "$BEACON_PROJECT_FILE" ]; then
@@ -18,7 +7,6 @@ cmd_init() {
         exit 1
     fi
 
-    # Guard: warn if initializing in home directory
     if [ "$(pwd)" = "$HOME" ]; then
         echo "Warning: You are about to initialize beacon in your home directory."
         echo "This will create ~/.beacon/ and modify ~/CLAUDE.md."
@@ -35,20 +23,11 @@ cmd_init() {
     local objective="${BEACON_INIT_OBJECTIVE:-}"
     local retro_day="${BEACON_INIT_RETRO_DAY:-}"
     local storage="${BEACON_INIT_STORAGE:-local}"
-    # ms-63 / e-1441: default-high sensitivity unless caller opts in to low.
     local sensitivity="${BEACON_INIT_SENSITIVITY:-high}"
-    # ms-133 e-4648: chosen occupation. The `--profession` flag sets
-    # BEACON_INIT_PROFESSION; when absent we FALL BACK to any inherited
-    # BEACON_PROFESSION env (the pre-e-4648 way callers/tests select the
-    # occupation). Without this fallback, passing BEACON_PROFESSION=sales but no
-    # flag was clobbered to "" below (BEACON_PROFESSION="$profession"), silently
-    # creating a dev project — the regression CI caught. Blank still → cmd_init
-    # defaults to dev, so a plain `beacon init` keeps the dev schema unchanged.
     local profession="${BEACON_INIT_PROFESSION:-${BEACON_PROFESSION:-}}"
     local storage_choice="1"
     [[ "$storage" == "cloud" ]] && storage_choice="2"
 
-    # Interactive mode: ask for missing fields
     if [ -z "$name" ] || [ -z "$objective" ]; then
         echo "Beacon - Project Initialization"
         echo "================================"
@@ -105,12 +84,8 @@ cmd_init() {
         BEACON_PROFESSION="$profession" \
         python3 "$COMMANDS_PY" init
 
-    # Cloud setup if selected
     if [ "${storage_choice}" = "2" ]; then
         python3 "$COMMANDS_PY" cloud_push
-        # e-1861 (ms-61): cloud.json existence is sole source of truth.
-        # cmd_cloud_push above already created .beacon/cloud.json — no need
-        # to write the legacy `{"mode": "cloud"}` marker into config.json.
         echo "Cloud mode enabled."
     fi
 }

@@ -1,16 +1,3 @@
-"""Parity pin for ms-143: find_target_milestone's dev-specific RESOLUTION is
-unchanged after its milestone-record access was routed through
-occupation.target_records (concrete-literal removed, leader 握り).
-
-find_target_milestone は shared helper (task_add / task_list / log_finalize が
-resolve に使う)。ms-143 は『milestone レコード集合の取得』だけを
-occupation.target_records 経由に付け替え、dev 固有解決 —
-  (i) ms_id 指定 → その MS
-  (ii) ms_id 空 → 単一 active MS 自動選択 (0 個 / 複数はエラー)
-  (iii) duplicate id → --index 要求、範囲外はエラー
-— は温存する。この harness がその不変を固定する (乖離 = 抽象化が resolution を
-壊した、で報告対象)。
-"""
 from __future__ import annotations
 
 import sys
@@ -21,7 +8,7 @@ import pytest
 LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import core  # noqa: E402
+import core
 
 
 def _proj(milestones):
@@ -78,12 +65,7 @@ def test_duplicate_id_index_out_of_range_raises():
         core.find_target_milestone(data, "ms-1", index=5)
 
 
-# --- resolve_target (L2 generic) resolves the SAME record as find_target_milestone
-# (dev L1) — the parity leader pinned when task_add/task_list/sync/log_finalize were
-# rerouted off the dev-concrete resolver. Messages are generic; the RESOLVED RECORD
-# and the raise/allow decisions match. ---
-
-import occupation  # noqa: E402
+import occupation
 
 
 def test_resolve_target_by_id_matches_ftm():
@@ -108,7 +90,6 @@ def test_resolve_target_duplicate_index_matches_ftm():
 
 
 def test_resolve_target_raises_parity():
-    # not found / none active / multiple active / ambiguous — same raise decisions
     with pytest.raises(ValueError):
         occupation.resolve_target(_proj([{"id": "ms-1", "status": "todo"}]), "ms-9")
     with pytest.raises(ValueError):

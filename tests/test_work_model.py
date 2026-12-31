@@ -1,7 +1,3 @@
-"""Unit tests for work_model.py — the occupation-agnostic canonical shape for
-Target / WorkItem / Evidence shared by development (core.py) and sales
-(sales_entities.py). ms-109 e-3559 (expand step of the field unification)."""
-
 import os
 import sys
 
@@ -12,35 +8,26 @@ import work_base
 import work_model
 
 
-# ---------------------------------------------------------------------------
-# Target label — canonical `label` with tolerant fallback to `title` / `name`
-# ---------------------------------------------------------------------------
-
 class TestTargetLabel:
     def test_reads_canonical_label(self):
         assert work_model.target_label({"label": "Q3 商談"}) == "Q3 商談"
 
     def test_falls_back_to_title(self):
-        # milestone / opportunity legacy key
         assert work_model.target_label({"title": "MVP"}) == "MVP"
 
     def test_falls_back_to_name(self):
-        # account legacy key
         assert work_model.target_label({"name": "Acme 社"}) == "Acme 社"
 
     def test_canonical_wins_over_legacy(self):
-        # During dual-write both may be present; canonical is authoritative.
         assert work_model.target_label({"label": "new", "title": "old"}) == "new"
 
     def test_title_preferred_over_name_when_both_legacy(self):
-        # _LEGACY_LABEL_KEYS order is (title, name).
         assert work_model.target_label({"title": "T", "name": "N"}) == "T"
 
     def test_empty_when_no_label_key(self):
         assert work_model.target_label({"id": "ms-1"}) == ""
 
     def test_empty_string_label_falls_through(self):
-        # An empty canonical value should not shadow a real legacy value.
         assert work_model.target_label({"label": "", "title": "real"}) == "real"
 
     def test_non_dict_returns_empty(self):
@@ -67,24 +54,22 @@ class TestPresentLegacyLabelKey:
 
 class TestSetTargetLabel:
     def test_dual_write_by_default(self):
-        # ms-109 e-3697 (fable A-5): the default is now the SAFE dual-write
-        # during the skew window, so a forgotten flag can't strand old clients.
         t = {"title": "old"}
         work_model.set_target_label(t, "new")
         assert t["label"] == "new"
-        assert t["title"] == "new"  # legacy mirrored by default (safe side)
+        assert t["title"] == "new"
 
     def test_canonical_only_when_opted_out(self):
         t = {"title": "old"}
         work_model.set_target_label(t, "new", dual_write=False)
         assert t["label"] == "new"
-        assert t["title"] == "old"  # explicit opt-out leaves legacy untouched
+        assert t["title"] == "old"
 
     def test_dual_write_mirrors_present_legacy_key(self):
-        t = {"name": "old"}  # account
+        t = {"name": "old"}
         work_model.set_target_label(t, "new", dual_write=True)
         assert t["label"] == "new"
-        assert t["name"] == "new"  # mirrored to the present legacy key
+        assert t["name"] == "new"
 
     def test_dual_write_explicit_legacy_key(self):
         t = {}
@@ -102,10 +87,6 @@ class TestSetTargetLabel:
         t = {}
         assert work_model.set_target_label(t, "x") is t
 
-
-# ---------------------------------------------------------------------------
-# WorkItem lifecycle
-# ---------------------------------------------------------------------------
 
 class TestWorkItemStatus:
     def test_status_read(self):
@@ -142,7 +123,6 @@ class TestMarkDone:
     def test_done_at_defaults_to_now(self):
         item = {"status": "todo"}
         work_model.mark_done(item, reason="r")
-        # now_iso format: ...Z
         assert item["done_at"].endswith("Z")
         assert item["status"] == "done"
 
@@ -153,14 +133,6 @@ class TestMarkDone:
         assert item["meta"]["done_reason"] == "PR merged"
 
     def test_refuses_without_an_audit_entry(self):
-        """ms-166 e-6893: the audit gate lives HERE, not in the CLI handlers.
-
-        Before e-6893 this call wrote ``status="done"`` with no ``meta`` at all,
-        which is how the production ``POST .../done`` route, ``task update
-        --status done`` and 4 cancel verbs reached a terminal state with an empty
-        ``why`` while "terminal transitions require a reason" was documented as a
-        universal rule.
-        """
         import terminal_gate
         item = {"status": "todo"}
         with pytest.raises(terminal_gate.TerminalAuditRequired):
@@ -178,25 +150,16 @@ class TestMarkDone:
         assert work_model.mark_done(item, reason="r") is item
 
 
-# ---------------------------------------------------------------------------
-# Evidence
-# ---------------------------------------------------------------------------
-
 class TestEvidenceLinkedId:
     def test_reads_linked_id(self):
         assert work_model.evidence_linked_id({"linked_id": "act-3"}) == "act-3"
 
     def test_absent_is_empty(self):
-        # development commit expresses close by nesting, not a field yet (e-3560)
         assert work_model.evidence_linked_id({"id": "commit-1"}) == ""
 
     def test_non_dict(self):
         assert work_model.evidence_linked_id(None) == ""
 
-
-# ---------------------------------------------------------------------------
-# Skeleton constructors
-# ---------------------------------------------------------------------------
 
 class TestNewTarget:
     def test_generic_skeleton(self):
@@ -218,7 +181,7 @@ class TestNewTarget:
     def test_defaults_fill_from_work_base(self):
         t = work_model.new_target("ms-2", "x")
         assert t["created_at"].endswith("Z")
-        assert t["created_by"]  # non-empty (actor)
+        assert t["created_by"]
 
 
 class TestNewWorkItem:
@@ -250,10 +213,6 @@ class TestNewEvidence:
         assert e["direction"] == "outbound"
         assert e["channel"] == "email"
 
-
-# ---------------------------------------------------------------------------
-# Generic collection helpers
-# ---------------------------------------------------------------------------
 
 class TestFindById:
     def test_finds(self):
@@ -287,16 +246,12 @@ class TestCollectIds:
         assert work_model.collect_ids(None) == []
 
 
-# ---------------------------------------------------------------------------
-# ensure_target_label — idempotent backfill (migrate step, e-3625)
-# ---------------------------------------------------------------------------
-
 class TestEnsureTargetLabel:
     def test_backfills_from_title(self):
         t = {"id": "ms-1", "title": "Ship it"}
         assert work_model.ensure_target_label(t) is True
         assert t["label"] == "Ship it"
-        assert t["title"] == "Ship it"  # legacy key untouched (additive)
+        assert t["title"] == "Ship it"
 
     def test_backfills_from_name(self):
         t = {"id": "a-1", "name": "Acme"}
@@ -312,7 +267,7 @@ class TestEnsureTargetLabel:
     def test_idempotent(self):
         t = {"id": "ms-1", "title": "Ship it"}
         assert work_model.ensure_target_label(t) is True
-        assert work_model.ensure_target_label(t) is False  # second run writes nothing
+        assert work_model.ensure_target_label(t) is False
 
     def test_noop_when_no_label_anywhere(self):
         t = {"id": "ms-1"}
@@ -329,11 +284,6 @@ class TestEnsureTargetLabel:
         assert "label" not in t
 
 
-# ---------------------------------------------------------------------------
-# backfill execution trail — the gate between migrate (e-3695) and contract
-# (e-3626). stamp_target_labels_backfill / target_labels_backfilled
-# ---------------------------------------------------------------------------
-
 class TestBackfillMarker:
     def test_not_backfilled_by_default(self):
         assert work_model.target_labels_backfilled({}) is False
@@ -349,7 +299,7 @@ class TestBackfillMarker:
         assert m["dev_count"] == 3
         assert m["sales_count"] == 1
         assert m["version"] == "0.59.2"
-        assert m["at"]  # timestamp stamped
+        assert m["at"]
 
     def test_stamp_returns_data_and_uses_explicit_at(self):
         data = {}
@@ -363,16 +313,11 @@ class TestBackfillMarker:
         assert work_model.target_labels_backfilled("x") is False
 
     def test_gate_false_when_marker_malformed(self):
-        # a marker without a timestamp is not proof of a completed sweep
         assert work_model.target_labels_backfilled(
             {work_model.BACKFILL_MARKER: {}}) is False
         assert work_model.target_labels_backfilled(
             {work_model.BACKFILL_MARKER: "yes"}) is False
 
-
-# ---------------------------------------------------------------------------
-# evidence-close — link_evidence / close_work_item_with_evidence (e-3560)
-# ---------------------------------------------------------------------------
 
 class TestEvidenceClose:
     def test_link_evidence_stamps_canonical_key(self):
@@ -384,11 +329,11 @@ class TestEvidenceClose:
     def test_link_evidence_noop_on_empty_id(self):
         ev = {"id": "commit-1"}
         work_model.link_evidence(ev, "")
-        assert "linked_id" not in ev  # closes nothing → no stamp
+        assert "linked_id" not in ev
 
     def test_dev_and_sales_read_through_same_accessor(self):
-        commit = work_model.link_evidence({"id": "c1"}, "e-10")   # dev
-        comm = {"id": "comm-1", "linked_id": "act-3"}             # sales
+        commit = work_model.link_evidence({"id": "c1"}, "e-10")
+        comm = {"id": "comm-1", "linked_id": "act-3"}
         assert work_model.evidence_linked_id(commit) == "e-10"
         assert work_model.evidence_linked_id(comm) == "act-3"
 
@@ -404,29 +349,18 @@ class TestEvidenceClose:
         assert rwi["meta"]["done_by"] == "claude"
 
 
-# ms-109 e-3697 (fable review A-5) — set_target_label defaults to the SAFE
-# dual-write during the skew window, so a caller forgetting the flag can't
-# write a label old clients cannot read.
-
 def test_set_target_label_default_dual_writes():
     import work_model as wm
-    t = wm.set_target_label({}, "Deal X")           # no dual_write passed
+    t = wm.set_target_label({}, "Deal X")
     assert t[wm.LABEL] == "Deal X"
-    assert t.get("title") == "Deal X"               # legacy mirror by default
-    # explicit opt-out writes canonical only (post-contract behaviour)
+    assert t.get("title") == "Deal X"
     t2 = wm.set_target_label({}, "Y", dual_write=False)
     assert t2[wm.LABEL] == "Y"
     assert "title" not in t2
 
 
-# ms-124 e-4089 (maintainability review): the ball vocabulary lives canonically
-# in work_model; sales_entities keeps a historical copy (behavior-preserving).
-# This parity test machine-guards the implicit "keep them in sync" contract so a
-# future edit to one side that forgets the other fails loudly instead of silently
-# splitting how "whose turn is it" is interpreted across occupations.
 def test_ball_vocabulary_parity_with_sales_entities():
     import sales_entities as se
     assert work_model.BALL_SELF == se.BALL_SELF
     assert work_model.BALL_COUNTERPART == se.BALL_COUNTERPART
-    # sales' recognised set must be a subset of work_model's (which adds NONE)
     assert set(se.VALID_BALL) <= set(work_model.VALID_BALL)

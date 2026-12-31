@@ -1,30 +1,14 @@
-"""ms-146 e-5344: a data-defined target-class can declare the fields its CHILD
-arms carry — WorkItems (業務) and Evidence (証跡) — and the engine enforces that
-declaration on write.
-
-WHY this exists: ``occupation.add_work_item`` (the entry point a dev task / sales
-activity rides) accepts ``**extra``, so a code-defined profession can put a
-priority / deadline on its work items. The descriptor path could not: it took a
-description and nothing else. That asymmetry made "業務ごとの時間予算" and
-"証跡ごとの 効いたか" impossible to express as data — precisely the kind of thing
-descriptors exist to express. These tests pin the new symmetry AND pin that a
-class declaring no child fields behaves exactly as before (the compat contract).
-"""
-
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import pytest  # noqa: E402
+import pytest
 
-import target_descriptor as td  # noqa: E402
-import target_engine as te  # noqa: E402
+import target_descriptor as td
+import target_engine as te
 
 
-# A class whose child arms carry declarations — the executive "やること" shape
-# (ms-146): a work item holds its time budget, an evidence holds whether the work
-# actually moved the objective.
 UNDERTAKING = {
     "kind": "undertaking",
     "label": "やること",
@@ -51,8 +35,6 @@ UNDERTAKING = {
     ],
 }
 
-# A class with NO child declarations — the pre-e-5344 shape every existing
-# descriptor (backoffice 契約 / 評価) has. Its behaviour must be untouched.
 CONTRACT = {
     "kind": "contract",
     "label": "契約",
@@ -72,10 +54,6 @@ def _with_target(desc, **fields):
     return data, rec["id"]
 
 
-# ---------------------------------------------------------------------------
-# Descriptor accessors + validation.
-# ---------------------------------------------------------------------------
-
 def test_accessors_read_declared_child_fields():
     assert [f["key"] for f in td.work_item_fields(UNDERTAKING)] \
         == ["budget_h", "note"]
@@ -84,8 +62,6 @@ def test_accessors_read_declared_child_fields():
 
 
 def test_accessors_are_tolerant_on_a_class_that_declares_none():
-    """A descriptor written before e-5344 reads as "no child fields" — the
-    additive-only / tolerant-read compat contract, so nothing needs migrating."""
     assert td.work_item_fields(CONTRACT) == []
     assert td.evidence_fields(CONTRACT) == []
     assert td.work_item_fields({}) == []
@@ -111,8 +87,6 @@ def test_a_well_formed_child_declaration_validates_clean():
 
 
 def test_build_descriptor_omits_the_keys_when_nothing_is_declared():
-    """Byte-identical to the pre-e-5344 output, so every project.json that never
-    declares child fields is unchanged."""
     desc = td.build_descriptor(kind="k", label="l", profession="dev",
                                dtype="single-shot", id_prefix="k-",
                                collection="ks")
@@ -132,17 +106,12 @@ def test_build_descriptor_emits_declared_child_fields():
                                             "label": "効いたか"}]
 
 
-# ---------------------------------------------------------------------------
-# WorkItem — the write path.
-# ---------------------------------------------------------------------------
-
 def test_work_item_stores_declared_field_values():
     data, tid = _with_target(UNDERTAKING, purpose="成約3件")
     item = te.add_work_item(data, UNDERTAKING, tid, "原稿を考える",
                             fields={"budget_h": "2", "note": "事例3本"})
     assert item["budget_h"] == "2"
     assert item["note"] == "事例3本"
-    # and it is really on the record, not just the returned dict
     stored = te.list_work_items(te.find_target(data, UNDERTAKING, tid))
     assert stored[0]["budget_h"] == "2"
 
@@ -162,7 +131,6 @@ def test_work_item_requires_a_declared_required_field():
 
 
 def test_a_rejected_work_item_leaves_no_partial_record():
-    """Validate-before-mutate: the target must not gain a half-written child."""
     data, tid = _with_target(UNDERTAKING, purpose="成約3件")
     with pytest.raises(te.TargetEngineError):
         te.add_work_item(data, UNDERTAKING, tid, "原稿", fields={"note": "x"})
@@ -170,16 +138,11 @@ def test_a_rejected_work_item_leaves_no_partial_record():
 
 
 def test_zero_satisfies_a_required_numeric_field():
-    """A 0-hour budget is a real answer, not a missing one."""
     data, tid = _with_target(UNDERTAKING, purpose="成約3件")
     item = te.add_work_item(data, UNDERTAKING, tid, "原稿",
                             fields={"budget_h": 0})
     assert item["budget_h"] == 0
 
-
-# ---------------------------------------------------------------------------
-# Evidence — the write path.
-# ---------------------------------------------------------------------------
 
 def test_evidence_stores_declared_field_values():
     data, tid = _with_target(UNDERTAKING, purpose="成約3件")
@@ -215,10 +178,6 @@ def test_evidence_still_links_to_a_work_item_with_fields():
     assert ev["moved"] == "効いた"
 
 
-# ---------------------------------------------------------------------------
-# Back-compat — a class that declares no child fields is untouched.
-# ---------------------------------------------------------------------------
-
 def test_class_without_child_declarations_still_adds_work_items():
     data, tid = _with_target(CONTRACT, counterparty="A社")
     item = te.add_work_item(data, CONTRACT, tid, "条項を確認する")
@@ -233,30 +192,14 @@ def test_class_without_child_declarations_still_adds_evidence():
 
 
 def test_passing_a_field_to_an_undeclaring_class_says_why():
-    """Not a silent drop: the caller is told the arm carries no declaration."""
     data, tid = _with_target(CONTRACT, counterparty="A社")
     with pytest.raises(te.TargetEngineError) as e:
         te.add_work_item(data, CONTRACT, tid, "確認", fields={"budget_h": "2"})
     assert "宣言していません" in str(e.value)
 
 
-# ---------------------------------------------------------------------------
-# Non-bypass pin — there must be exactly ONE write path for a descriptor class's
-# work items, so the declaration this MS adds cannot be routed around.
-# ---------------------------------------------------------------------------
-
 def test_the_generic_work_item_path_cannot_reach_a_descriptor_class():
-    """``occupation.add_work_item`` is the OTHER work-item writer (a dev task /
-    sales activity rides it) and it does NOT enforce ``work_item_fields`` — it
-    takes ``**extra`` verbatim. That is safe only while it cannot resolve a
-    descriptor class at all: its kind resolver maps built-in id prefixes, not
-    author-declared ones like ``ut-``.
-
-    This test pins that boundary. If someone generalises the resolver so custom
-    prefixes resolve, this test fails — which is the point: the required-field
-    gate would then be bypassable through the generic path, and the validation
-    has to move down to the shared primitive before that lands."""
-    import occupation  # local import: only this pin needs it
+    import occupation
 
     data = {"name": "t", "milestones": [], "target_classes": [UNDERTAKING],
             "undertakings": [{"id": "ut-1", "label": "x",
@@ -267,15 +210,7 @@ def test_the_generic_work_item_path_cannot_reach_a_descriptor_class():
         occupation.add_work_item(data, "ut-1", description="bypass?")
 
 
-# ---------------------------------------------------------------------------
-# ms-146 e-5348 — cancelling a work item. A class whose point is deciding what
-# NOT to do must be able to drop an item; ``done`` as the only exit contradicts
-# the class.
-# ---------------------------------------------------------------------------
-
 def test_cancel_marks_the_item_cancelled_without_removing_it():
-    """Soft cancel per data-immutability-principle: the record stays, its status
-    changes, and who / why is stamped."""
     import work_model as wm
 
     data, tid = _with_target(UNDERTAKING, purpose="成約3件")

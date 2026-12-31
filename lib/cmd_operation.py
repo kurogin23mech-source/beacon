@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""cmd_operation.py — the `beacon operation *` command family (ms-127 e-4798).
-
-Extracted verbatim from commands.py (god-module split). Depends only on
-commands_shared (upward) + leaf domain modules (core / store), never on
-commands.py — acyclic (SPEC 方針4). commands.py re-imports the PUBLIC handlers
-for dispatch + `commands.X`; the family-private helper
-`_fetch_active_operation_envelope` is NOT re-exported (patch it at
-cmd_operation._fetch_active_operation_envelope — see the e-4320 re-export rule).
-
-The review/spec/gate leaf helpers this family calls
-(_fire_review_due_trigger / _gate_target_class / _spec_exists_for_op /
-_ai_session_direct_completion_ban_active) were promoted to commands_shared in
-this same change (e-4798-foundation) so operation retirement can fire the
-目的達成 review nudge without importing commands.py.
-"""
-
 import json
 import os
 import sys
@@ -42,13 +26,6 @@ from commands_shared import (
 
 
 def cmd_operation_purge():
-    """Hard-delete an operation record (op-N) — duplicate-ID recovery (e-863).
-
-    The operation-level analogue of cmd_milestone_purge.
-
-    Cloud mode (e-1030): routes through the server purge endpoint, which is
-    owner-only.
-    """
     op_id = os.environ.get("BEACON_OP_ID", "")
     reason = os.environ.get("BEACON_REASON", "")
     index_str = os.environ.get("BEACON_INDEX", "")
@@ -73,7 +50,6 @@ def cmd_operation_purge():
                   file=sys.stderr)
             sys.exit(1)
 
-    # ms-84 Phase 2 (e-2036): Store.purge_operation unifies cloud + local.
     store = get_store()
     try:
         data = store.load_project()
@@ -127,9 +103,6 @@ def cmd_operation_purge():
 
 
 def cmd_operation_server_tick():
-    # ms-107 e-3461 — Operation を server tick (trek tick 相乗り) の発火対象に
-    # opt-in する。meta.server_tick を on/off し、任意で cadence_minutes を設定。
-    # 内部専用: 有効化 setup 時に 1 回叩く (bin/beacon には出さない)。
     op_id = os.environ.get("BEACON_OP_ID", "")
     mode = (os.environ.get("BEACON_SERVER_TICK", "") or "on").strip().lower()
     cadence = os.environ.get("BEACON_CADENCE", "")
@@ -142,10 +115,6 @@ def cmd_operation_server_tick():
     meta = op.setdefault("meta", {})
     meta["server_tick"] = mode in ("on", "1", "true", "yes")
     if cadence:
-        # ms-166 e-5980 (独立 AX レビュー high): ゼロ / 負値を素通りさせていた。
-        # 読み取り側 (tick_scheduler.cadence_minutes) は非正値を既定 60 分に
-        # 読み替えるので、「cadence_minutes=0 にした」と成功を名乗りながら実際は
-        # 60 分で動く形になっていた。規則は読み取り側と同じ module に 1 つだけ。
         import tick_scheduler
         try:
             meta["cadence_minutes"] = tick_scheduler.validate_cadence_minutes(
@@ -160,14 +129,6 @@ def cmd_operation_server_tick():
     save_project(data, op={"type": "operation_update", "op_id": op_id})
     state = "on" if meta["server_tick"] else "off"
     cad = meta.get("cadence_minutes", "default 60")
-    # ms-166 e-5980: **実際に発火するか** を一緒に言う。前提の一覧は
-    # tick_scheduler.firing_blockers に 1 つだけ置き、報告する側 (ここ) と実際に
-    # 発火する側 (server/app.py) の両方がそれを通る。
-    #
-    # 初版はここに status + server_tick だけの独自コピーを書いており、**envelope
-    # (事前承認) の関門を見ていなかった** ので、envelope 無しの Operation に
-    # 「→ 発火します」と言っていた (独立保守性レビュー high が実測)。
-    # 「名乗りと実態を合わせる」ために足した報告自体が、新しい名乗りのズレだった。
     import tick_scheduler
     print(f"Operation {op_id}: server_tick={state}, cadence_minutes={cad}")
     _blockers, _undetermined = tick_scheduler.firing_blockers(
@@ -197,11 +158,7 @@ def cmd_operation_open():
         print("Error: operation title required")
         sys.exit(1)
     data = load_project()
-    _gate_target_class(data, "operation")  # ms-115: block in non-dev projects
-    # ms-43 / e-2281 — stamp the human author on the Operation so the Web
-    # UI surfaces the creator label (= 起票者) instead of the legacy
-    # ``"claude"`` literal in ``created_by``. Same resolution path as
-    # cmd_milestone_add / cmd_task_add.
+    _gate_target_class(data, "operation")
     author = _resolve_current_author(data)
     try:
         data, op = core.operation_open(
@@ -214,9 +171,6 @@ def cmd_operation_open():
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
-    # ms-142 T7 (e-5162): opening an Operation = this session starts working it →
-    # stamp the live occupation claim so a second session touching the same op is
-    # warned (the same 'someone is sitting here' layer a milestone gets on start).
     _claim_occupation_for_work(data, op["id"])
     save_project(data, op={"type": "operation_open", "op_id": op["id"], "title": title})
     if os.environ.get("BEACON_JSON"):
@@ -296,8 +250,6 @@ def cmd_operation_task_done():
         sys.exit(1)
     data = load_project()
     try:
-        # ms-166 e-6997: この経路の保存は commands_shared.save_project なので
-        # decision_outbox は flush される (= 積んでよい)。
         entry = core.operation_task_done(data, entry_id, reason=reason,
                                          capture_decision=True)
     except ValueError as e:
@@ -336,9 +288,6 @@ def cmd_operation_close():
     if not op_id:
         print("Error: operation id required")
         sys.exit(1)
-    # ms-119 / e-4008 — operation retirement is a completion claim; the same
-    # non-bypassable gate applies. An AI session cannot close an operation
-    # directly (route through the 目的達成 gate or declare a human signal).
     if _ai_session_direct_completion_ban_active():
         print(
             f"Error: closing {op_id} directly (without the review gate) from an "
@@ -358,19 +307,10 @@ def cmd_operation_close():
             old_state = _o.get("status", "")
             break
     op = core.operation_close(data, op_id)
-    # ms-142 T7 (e-5162): retiring an Operation frees its live occupation claim,
-    # symmetric with milestone done/observe releasing theirs.
     _release_occupation_for_transition(data, op_id, reason="close")
-    # ms-163 e-5879/5880: operation の retire も完遂 — generic な完遂 seam を発火して
-    # deliverable 記録 + 完遂 decision を残す (milestone done と対称)。deliverable は
-    # operation が slot を宣言しないので no-op、decision は完遂 verdict を記録する。save の
-    # 前に呼ぶ (capture が data を in-memory で書き換え、caller がまとめて永続化する)。
-    # on_target_completion は DIRECT 呼び出し必須 (helper 抽出は checker 被覆 credit を落とす)。
     import target_completion
     target_completion.on_target_completion(data, op, verdict="closed")
     save_project(data, op={"type": "operation_close", "op_id": op_id})
-    # ms-119 e-3911: operation retirement is a completion claim — fire the
-    # review-due nudge (目的達成 + 思想 if the operation has a SPEC).
     _fire_review_due_trigger(op_id, "operation", old_state, "closed",
                              target_title=op.get("title", ""),
                              has_spec=_spec_exists_for_op(op_id), gated=False)
@@ -378,10 +318,6 @@ def cmd_operation_close():
 
 
 def cmd_operation_pause():
-    """PAUSE an Operation's execution cycle (ms-160 e-5814): move it to ``paused``
-    so its scheduled fire is suppressed until resumed. The core mechanism
-    (core.operation_pause) and the fire-suppression consumer (e-5484) already
-    exist; this is the operator-facing verb that was missing."""
     op_id = os.environ.get("BEACON_OPERATION_ID", "")
     if not op_id:
         print("Error: operation id required (usage: beacon operation pause <op-id> [--reason ...])",
@@ -403,9 +339,6 @@ def cmd_operation_pause():
 
 
 def cmd_operation_resume():
-    """RESUME a paused Operation (ms-160 e-5814): move it back to idle so the next
-    scheduled fire is honoured again. Raises if the Operation is mid-cycle
-    (due / running) rather than paused — the error names the recovery path."""
     op_id = os.environ.get("BEACON_OPERATION_ID", "")
     if not op_id:
         print("Error: operation id required (usage: beacon operation resume <op-id> [--reason ...])",
@@ -445,12 +378,6 @@ def cmd_operation_list():
 
 
 def _fetch_active_operation_envelope(op_id: str):
-    """Cloud-mode helper: fetch the active T2 envelope for ``op_id`` if any.
-
-    Returns ``None`` in local mode, on auth issues, or if the server is not
-    reachable. Used by ``cmd_operation_show`` for the envelope section and
-    by ``cmd_operation_revoke`` to default the envelope id to the active one.
-    """
     if not _is_cloud_mode():
         return None
     try:
@@ -464,12 +391,6 @@ def _fetch_active_operation_envelope(op_id: str):
 
 
 def _active_envelope_state(op_id: str) -> str:
-    """envelope の有無を **3 値** で返す (ms-166 e-5980、独立保守性レビュー high)。
-
-    ``_fetch_active_operation_envelope`` は local モード / 認証失敗 / 未到達 /
-    本当に無い の 4 つを全部 None に畳むので、それをそのまま「無い」と読むと
-    確認できていないことを断定することになる。ここで「確認できない」を分ける。
-    """
     import tick_scheduler
     if not _is_cloud_mode():
         return tick_scheduler.ENVELOPE_UNKNOWN
@@ -492,7 +413,6 @@ def cmd_operation_show():
     json_mode = bool(os.environ.get("BEACON_JSON"))
     for op in data.get("operations", []):
         if op.get("id") == op_id:
-            # Augment with envelope record (cloud mode only).
             active_env = _fetch_active_operation_envelope(op_id)
             if json_mode:
                 payload = dict(op)
@@ -531,12 +451,6 @@ def cmd_operation_show():
 
 
 def cmd_operation_approve():
-    """Mint a T2 envelope from a SPEC doc's ``approved_actions`` (ms-60 / e-1339).
-
-    Cloud-mode only. Local mode is rejected with a clear message — local
-    project.json doesn't have anywhere to put a server-signed envelope
-    record (the security model needs a server signing key).
-    """
     op_id = os.environ.get("BEACON_OPERATION_ID", "")
     spec_doc_id = os.environ.get("BEACON_SPEC_DOC_ID", "")
     ttl_seconds_str = os.environ.get("BEACON_TTL_SECONDS", "")
@@ -594,24 +508,6 @@ def cmd_operation_approve():
 
 
 def cmd_operation_envelope_verify():
-    """Check whether a requested action is permitted by the active envelope.
-
-    ms-60 / e-1340 — the AI self-check primitive. Called by the
-    ``/beacon-operation-execute`` Skill before running each action.
-
-    Output (json mode):
-      {"op_id": ..., "action": ..., "envelope_id": ...|null,
-       "active": bool, "permitted": bool,
-       "approved_actions": [...], "reason": "..."}
-
-    Exit codes:
-      0 — permitted (active envelope + action matches approved_actions)
-      1 — not permitted (no active envelope, or action outside scope)
-      2 — usage / cloud error
-
-    Designed to be easy to call from a Skill: ``beacon operation envelope
-    verify op-X "extract:profile:user-1" --json`` returns a one-shot decision.
-    """
     op_id = os.environ.get("BEACON_OPERATION_ID", "")
     action = os.environ.get("BEACON_ACTION", "")
     json_mode = bool(os.environ.get("BEACON_JSON"))
@@ -627,7 +523,6 @@ def cmd_operation_envelope_verify():
         print("Error: envelope verify requires cloud mode.", file=sys.stderr)
         sys.exit(2)
 
-    # Reuse server/approved_actions matcher as single source of truth.
     sys.path.insert(
         0, os.path.join(os.path.dirname(__file__), "..", "server")
     )
@@ -687,12 +582,6 @@ def cmd_operation_envelope_verify():
 
 
 def cmd_operation_revoke():
-    """Mark the active envelope on ``op_id`` as revoked (ms-60 / e-1339).
-
-    Without ``--envelope-id``, the current active envelope is revoked. If
-    no active envelope exists, this is an error so the caller doesn't
-    silently no-op.
-    """
     op_id = os.environ.get("BEACON_OPERATION_ID", "")
     envelope_id = os.environ.get("BEACON_ENVELOPE_ID", "")
     reason = os.environ.get("BEACON_REASON", "") or "manual revoke"

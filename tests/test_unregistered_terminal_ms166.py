@@ -1,26 +1,3 @@
-"""terminal 到達経路の AST 導出被覆 (ms-166 e-6601)。
-
-閉じた穴: 完遂 terminal の台帳 ``COMPLETION_TERMINAL_HANDLERS`` は **手で並べた表** で、
-その *列挙漏れ自体* は誰も検査していなかった。既存の完遂 seam 被覆
-(``find_completion_seam_gaps``) は「台帳に載っている handler が producer を呼ぶか」を問うので、
-**台帳に載っていない経路は問いの外に居る** — 決着に到達しながら完遂 (生み出した価値の記録 +
-目的達成 decision) を出さずに素通りできた。実際 ``cmd_opportunity_phase``
-(`beacon opportunity phase <opp> 失注` = 手動フェーズ宣言) がそれで、ms-174 の jump-bypass と
-同じ「1 経路だけ塞いで構造で閉じたと誤称する」形だった。
-
-この検査は逆から問う: **terminal 状態を書くデータ層 primitive** を呼ぶ経路をコードから導出し、
-台帳に無いものを赤くする。宣言するのが handler ではなく primitive なのが要点 — handler は verb を
-足すたびに増えるが terminal を書く primitive は増えないので、台帳の手入れを忘れた側が赤くなる。
-
-Load-bearing (AC — 合成 drift で本当に赤くなるか):
-  - ``test_clean_on_real_code``: 今日は 0 件 (green = clean であって checker が寝ているのではない)
-  - ``test_detects_the_historical_hole``: 台帳から cmd_opportunity_phase の行を **外すと**
-    その経路が new_violation として挙がる = 実際に起きたバグをこの checker が捕まえられる
-  - ``test_detects_a_synthetic_unregistered_entry_point``: 架空の primitive を架空の未登録関数が
-    呼ぶ形を注入すると検出する (実コードが壊れていることに依存しない決定論的な検出証明)
-  - ``test_registered_handler_and_its_helpers_are_not_flagged``: 登録済 handler 本体・その中の
-    closure・委譲先 helper を誤検出しない (過検出だと allowlist が増えて台帳が腐る)
-"""
 from __future__ import annotations
 
 import ast
@@ -30,8 +7,7 @@ import os
 
 import pytest
 
-# sys.path (lib / scripts / tests) は tests/conftest.py が集約 (ms-142 e-5144)。
-import capability_ledger as cl  # noqa: E402
+import capability_ledger as cl
 
 _REPO = os.path.join(os.path.dirname(__file__), "..")
 _CHK_PATH = os.path.join(_REPO, "scripts", "check-capability-scope.py")
@@ -54,8 +30,6 @@ def _all_defined_functions() -> set:
     return names
 
 
-# --- 台帳の正直さ (rename で偽 green にならない) -----------------------------------
-
 def test_terminal_primitives_resolve_to_real_functions():
     defined = _all_defined_functions()
     declared: set = set()
@@ -69,11 +43,6 @@ def test_terminal_primitives_resolve_to_real_functions():
 
 
 def test_every_terminable_class_declares_terminal_primitives():
-    """台帳に handler 行があるクラスは primitive 行も持つ。
-
-    片方だけ足すと「handler は登録されているが、その周りに他の入口があっても検出できない」
-    半端な状態になる (= 検査したつもりの穴)。
-    """
     missing = sorted(set(cl.COMPLETION_TERMINAL_HANDLERS)
                      - set(cl.COMPLETION_TERMINAL_PRIMITIVES))
     assert not missing, (
@@ -83,11 +52,6 @@ def test_every_terminable_class_declares_terminal_primitives():
 
 
 def test_judgement_funnel_is_not_a_completion_primitive():
-    """判断族を完遂族に混ぜない (e-6599 独立 judge の語彙混同 finding)。
-
-    商談の settle_current_gate / settle_gate は advance / retry も通る **判断** の漏斗。
-    完遂 primitive に混ぜると advance (前進) が決着扱いになって壊れる。
-    """
     all_prims: set = set(cl.SHARED_SPINE_TERMINAL_PRIMITIVES)
     for prims in cl.COMPLETION_TERMINAL_PRIMITIVES.values():
         all_prims |= set(prims)
@@ -99,8 +63,6 @@ def test_judgement_funnel_is_not_a_completion_primitive():
             f"ない。完遂 primitive に混ぜると前進が決着扱いになる")
 
 
-# --- 今日は clean ------------------------------------------------------------------
-
 def test_clean_on_real_code():
     assert chk.find_unregistered_terminal_gaps() == []
     assert chk.find_unregistered_spine_terminal_gaps() == []
@@ -110,7 +72,6 @@ def test_clean_on_real_code():
 
 
 def test_no_stale_unregistered_terminal_allowlist():
-    """許可リストの一方通行ラチェット: 登録したら行を消す (嘘に腐らせない)。"""
     stale = []
     for cls, fn in cl.KNOWN_UNREGISTERED_TERMINAL:
         registered = set(cl.terminal_handlers_for(cls)) | set(
@@ -122,13 +83,7 @@ def test_no_stale_unregistered_terminal_allowlist():
         f"(行を削除すること): {stale}")
 
 
-# --- 検出証明 (合成 drift で赤くなるか) ----------------------------------------------
-
 def test_detects_the_historical_hole(monkeypatch):
-    """実際に起きたバグ: cmd_opportunity_phase が台帳に無かった状態を再現して検出を確認。
-
-    これが赤くならないなら、この checker は当時の穴を見つけられなかったということ。
-    """
     rolled_back = dict(cl.COMPLETION_TERMINAL_HANDLERS)
     rolled_back["opportunity"] = ("cmd_opportunity_judge",)
     monkeypatch.setattr(cl, "COMPLETION_TERMINAL_HANDLERS", rolled_back)
@@ -138,15 +93,10 @@ def test_detects_the_historical_hole(monkeypatch):
         [("opportunity", "cmd_opportunity_phase")]
     assert gaps[0]["status"] == "new_violation"
     assert "jump_transition" in gaps[0]["primitives"]
-    assert chk.run()["ok"] is False      # CI を止める
+    assert chk.run()["ok"] is False
 
 
 def test_detects_a_synthetic_unregistered_entry_point(monkeypatch):
-    """架空の primitive を架空のクラスに宣言 — 実コードの壊れ方に依存しない決定論的な証明。
-
-    ``load_project`` は多数の handler が呼ぶ実在トークンなので、これを「terminal primitive」
-    と偽って宣言すれば、登録済 handler 以外の呼び出し元が violation として必ず挙がる。
-    """
     monkeypatch.setattr(cl, "COMPLETION_TERMINAL_PRIMITIVES",
                         {**cl.COMPLETION_TERMINAL_PRIMITIVES,
                          "phantom": frozenset({"load_project"})})
@@ -159,7 +109,6 @@ def test_detects_a_synthetic_unregistered_entry_point(monkeypatch):
 
 
 def test_pending_debt_is_reported_but_does_not_fail(monkeypatch):
-    """許可リストに載っている穴は債務として報告するだけで CI は止めない (ラチェット運用)。"""
     rolled_back = dict(cl.COMPLETION_TERMINAL_HANDLERS)
     rolled_back["opportunity"] = ("cmd_opportunity_judge",)
     monkeypatch.setattr(cl, "COMPLETION_TERMINAL_HANDLERS", rolled_back)
@@ -172,20 +121,9 @@ def test_pending_debt_is_reported_but_does_not_fail(monkeypatch):
     assert len(result["pending_unregistered_terminal"]) == 1
 
 
-# --- 過検出しない (allowlist を増やして台帳を腐らせない) -------------------------------
-
 def test_detects_an_entry_point_that_reaches_a_terminal_only_transitively():
-    """直接呼びでなく **helper 経由** で terminal に届く新しい入口も捕まえる。
-
-    これが最も逃げやすい形: ``cmd_target_approve`` は ``_apply_transition`` を介して
-    milestone の terminal を書く。「登録済 handler が呼ぶ helper は免除」という素朴な規則に
-    すると、その helper を呼ぶ **新しい入口** が免除を相続して素通りする — 1 経路だけ塞いで
-    構造で閉じたと誤称する、この MS が消している形そのもの。推移的到達で判定しているので
-    捕まることを、合成サイトを注入して固定する。
-    """
     index = chk._completion_scan_index()
     sites = list(index["sites"])
-    # 新しい CLI 入口が helper 経由で milestone terminal に届く形
     sites.append((["cmd_phantom_entry"], {"_apply_transition"}))
     rows = chk._unregistered_terminal_rows(
         sites, index["routes"], "milestone",
@@ -196,14 +134,9 @@ def test_detects_an_entry_point_that_reaches_a_terminal_only_transitively():
 
 
 def test_non_entry_point_helpers_are_not_flagged_on_their_own():
-    """helper 単体は violation にしない (台帳が並べるのは入口であって helper ではない)。
-
-    helper を並べさせると台帳が実装の内部構造に追随する羽目になり、リファクタのたびに嘘に
-    なる。見るべきは「その helper を通って terminal に届く入口が全部登録されているか」。
-    """
     index = chk._completion_scan_index()
     sites = list(index["sites"])
-    sites.append((["_phantom_helper"], {"_apply_transition"}))   # 入口ではない
+    sites.append((["_phantom_helper"], {"_apply_transition"}))
     rows = chk._unregistered_terminal_rows(
         sites, index["routes"], "milestone",
         set(cl.COMPLETION_TERMINAL_PRIMITIVES["milestone"]),
@@ -212,12 +145,6 @@ def test_non_entry_point_helpers_are_not_flagged_on_their_own():
 
 
 def test_registry_only_names_recognisable_entry_points():
-    """台帳が並べる名前は必ず「入口の 2 形」(cmd_* か HTTP route) に収まる。
-
-    この検査の前提そのもの。台帳にその 2 形でない名前 (内部 helper 等) が入ると、検出側の
-    入口フィルタがその周辺経路を一切見なくなり、**検査したつもりで何も見ていない** 状態に
-    なる。前提が崩れた瞬間にここが赤くなるので、静かな false-green にならない。
-    """
     routes = chk._completion_scan_index()["routes"]
     registered: set = set(cl.DESCRIPTOR_TERMINAL_HANDLERS) | set(
         cl.SHARED_SPINE_TERMINAL_HANDLERS)
@@ -231,7 +158,6 @@ def test_registry_only_names_recognisable_entry_points():
 
 
 def test_route_entry_points_are_derived_not_hand_listed():
-    """入口の 2 形 (cmd_* と HTTP route) はコードから導出する。"""
     routes = chk._completion_scan_index()["routes"]
     assert "done_milestone" in routes, \
         "@router.post で定義された route を入口として認識できていない"
@@ -239,14 +165,6 @@ def test_route_entry_points_are_derived_not_hand_listed():
 
 
 def test_registered_handler_and_its_helpers_are_not_flagged():
-    """登録済 handler 本体 / その中の closure / 委譲先 helper を violation にしない。
-
-    ``server`` 側の route は ``make_router`` 内のネスト関数で、さらにその中の ``def op``
-    closure が実際の書き込みを行う。素朴に「最内側の関数名」で属性付けすると、何十もの route が
-    共有する ``op`` という無意味な名前に集約されて幽霊の入口が挙がる。逆に「最外側の関数」へ
-    畳むと ``server/routers_projects.py`` 全体が ``make_router`` 1 個に潰れる。定義サイトごとに
-    入れ子の親チェーンを保持することで、どちらの誤りも避けている。
-    """
     flagged = {g["function"] for g in chk.find_unregistered_terminal_gaps()}
     flagged |= {g["function"] for g in chk.find_unregistered_spine_terminal_gaps()}
     for benign in ("op", "make_router", "_apply_transition",
@@ -257,24 +175,15 @@ def test_registered_handler_and_its_helpers_are_not_flagged():
 
 
 def test_definition_sites_keeps_the_enclosing_chain():
-    """属性付けの土台: ネストした関数がその親チェーンを保持していること。"""
     sites = chk._completion_scan_index()["sites"]
     chains = [chain for chain, _tokens in sites]
     nested_ops = [c for c in chains if c and c[0] == "op" and len(c) > 1]
     assert nested_ops, "ネストした 'op' closure が 1 つも見つからない (走査の前提が崩れた)"
-    # 親チェーンに実際の route 名が載っている (= 入口を名指しできる)
     assert any("done_milestone" in c for c in nested_ops), \
         "closure の親チェーンに route 名が含まれていない"
 
 
-# --- 完遂発火の実配線 (checker が緑でも実物が動かないと意味がない) -----------------------
-
 def test_manual_terminal_phase_fires_completion():
-    """`beacon opportunity phase <opp> <決着>` が完遂 seam を DIRECT に呼ぶ。
-
-    台帳に登録しただけでは穴は塞がらない (登録は検査対象に入れただけ)。判断 (judge) 経由の
-    決着と同じ生成物が出ることを、handler 本体からの直接呼び出しとして固定する。
-    """
     src = open(os.path.join(_REPO, "lib", "commands.py"), encoding="utf-8").read()
     tree = ast.parse(src)
     fn = next(n for n in ast.walk(tree)
@@ -294,13 +203,11 @@ def test_manual_terminal_phase_fires_completion():
         "決着かどうかの判定なしに完遂を撃っている (前進の手動宣言でも発火してしまう)")
 
 
-# --- 実挙動: 手動宣言での決着が判断経由と同じ生成物を出す ------------------------------
+import json
+from pathlib import Path
 
-import json  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-import commands  # noqa: E402
-import sales_entities as se  # noqa: E402
+import commands
+import sales_entities as se
 
 
 def _project(tmp_path, monkeypatch, data: dict) -> Path:
@@ -314,7 +221,6 @@ def _project(tmp_path, monkeypatch, data: dict) -> Path:
 
 
 def _fired(monkeypatch) -> list:
-    """``on_target_completion`` の発火を捕まえる (実書き込みはせず引数だけ記録)。"""
     calls = []
     import target_completion
     monkeypatch.setattr(target_completion, "on_target_completion",
@@ -324,11 +230,6 @@ def _fired(monkeypatch) -> list:
 
 
 def test_manual_jump_to_terminal_fires_completion_at_runtime(tmp_path, monkeypatch, capsys):
-    """`beacon opportunity phase <opp> 失注` が実際に完遂 seam を撃つ。
-
-    AST の配線確認 (test_manual_terminal_phase_fires_completion) と対で、実行しても本当に
-    発火することを押さえる — 「機構を書いた」と「動く」は別なので両方要る。
-    """
     data = se.build_sales_project("S", "obj")
     opp = se.opportunity_add(data, "Deal", phase="提案準備", created_at="T0")
     _project(tmp_path, monkeypatch, data)
@@ -345,7 +246,6 @@ def test_manual_jump_to_terminal_fires_completion_at_runtime(tmp_path, monkeypat
 
 
 def test_manual_jump_to_non_terminal_does_not_fire_completion(tmp_path, monkeypatch, capsys):
-    """前進や訂正の手動宣言では完遂を撃たない (決着でないものを決着扱いにしない)。"""
     data = se.build_sales_project("S", "obj")
     opp = se.opportunity_add(data, "Deal", phase="提案準備", created_at="T0")
     _project(tmp_path, monkeypatch, data)
@@ -361,12 +261,6 @@ def test_manual_jump_to_non_terminal_does_not_fire_completion(tmp_path, monkeypa
 
 
 def test_terminal_check_uses_the_phase_actually_set(tmp_path, monkeypatch, capsys):
-    """前後に空白のあるフェーズ名でも決着なら完遂を撃つ。
-
-    判定を env 由来の生文字列で行うと、``jump_transition`` が内部で strip した結果とズレて
-    「" 失注" で決着したのに完遂が飛ばない」静かな取りこぼしになる。実際に設定された値
-    (``rec["phase"]``) を真値源にしていることを固定する。
-    """
     data = se.build_sales_project("S", "obj")
     opp = se.opportunity_add(data, "Deal", phase="提案準備", created_at="T0")
     _project(tmp_path, monkeypatch, data)

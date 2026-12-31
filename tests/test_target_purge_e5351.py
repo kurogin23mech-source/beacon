@@ -1,14 +1,3 @@
-"""ms-146 e-5351: `beacon target purge` physically removes a data-defined target
-instance.
-
-WHY a hard delete exists at all, when the repo's default is "never lose the
-trail": purge is for records that should never have lived here. Data migrated to
-another project, or personal records sitting inside a tool's own repository, are
-not made safer by leaving a tombstone — for those, keeping the evidence is the
-opposite of the goal. So the trail purge leaves is the operator's REASON, which
-the CLI requires, not the payload.
-"""
-
 import json
 import os
 import sys
@@ -17,9 +6,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
-import commands  # noqa: E402
-import cmd_target  # noqa: E402
-import target_engine as te  # noqa: E402
+import commands
+import cmd_target
+import target_engine as te
 
 
 UNDERTAKING = {
@@ -52,10 +41,6 @@ def _data():
                              _rec("ut-3", "本番の通し練習を30回やる", 5, 4)]}
 
 
-# ---------------------------------------------------------------------------
-# Engine.
-# ---------------------------------------------------------------------------
-
 def test_purge_removes_the_record_from_the_collection():
     data = _data()
     removed = te.purge_target(data, UNDERTAKING, "ut-2")
@@ -64,8 +49,6 @@ def test_purge_removes_the_record_from_the_collection():
 
 
 def test_purge_takes_the_children_with_it():
-    """The work items and evidence live inside the record, so they go too —
-    that is the whole point when the data has moved elsewhere."""
     data = _data()
     removed = te.purge_target(data, UNDERTAKING, "ut-2")
     assert len(te.list_work_items(removed)) == 6
@@ -77,13 +60,11 @@ def test_purge_takes_the_children_with_it():
 def test_purge_leaves_the_siblings_untouched():
     data = _data()
     te.purge_target(data, UNDERTAKING, "ut-1")
-    assert len(te.list_work_items(data["undertakings"][0])) == 6  # ut-2
-    assert len(te.list_evidence(data["undertakings"][1])) == 4    # ut-3
+    assert len(te.list_work_items(data["undertakings"][0])) == 6
+    assert len(te.list_evidence(data["undertakings"][1])) == 4
 
 
 def test_purge_does_not_touch_the_class_declaration():
-    """e-5334 (社長クラスをデータで宣言) の成果物であるクラス定義は残す。
-    Purging instances must never take the declaration with them."""
     data = _data()
     te.purge_target(data, UNDERTAKING, "ut-1")
     te.purge_target(data, UNDERTAKING, "ut-2")
@@ -99,10 +80,6 @@ def test_purging_an_unknown_id_raises_and_changes_nothing():
     assert "ut-9" in str(e.value)
     assert len(data["undertakings"]) == 3
 
-
-# ---------------------------------------------------------------------------
-# CLI.
-# ---------------------------------------------------------------------------
 
 _ENV = ("BEACON_TARGET_CLASS", "BEACON_TARGET_ID", "BEACON_REASON",
         "BEACON_JSON")
@@ -139,8 +116,6 @@ def test_cli_purges_with_a_reason(proj, monkeypatch, capsys):
 
 
 def test_cli_refuses_without_a_reason(proj, monkeypatch, capsys):
-    """A physical delete leaves nothing behind to explain itself, so the
-    explanation has to be captured at the moment it happens."""
     monkeypatch.setenv("BEACON_TARGET_CLASS", "undertaking")
     monkeypatch.setenv("BEACON_TARGET_ID", "ut-2")
     with pytest.raises(SystemExit) as e:
@@ -178,8 +153,6 @@ def test_cli_json_mode(proj, monkeypatch, capsys):
 
 
 def test_the_audit_row_keeps_the_reason_but_not_the_payload(proj, monkeypatch):
-    """Copying a purged target's contents into the changelog would leave behind
-    exactly what the operator asked to remove."""
     monkeypatch.setenv("BEACON_TARGET_CLASS", "undertaking")
     monkeypatch.setenv("BEACON_TARGET_ID", "ut-1")
     monkeypatch.setenv("BEACON_REASON", "president-28777a へ移設済み")
