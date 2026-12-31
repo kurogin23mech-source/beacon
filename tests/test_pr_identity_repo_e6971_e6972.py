@@ -914,6 +914,7 @@ def test_skip_finds_the_obligation_without_an_explicit_repo(
     monkeypatch.delenv("BEACON_TARGET_ID", raising=False)
     monkeypatch.setenv("BEACON_REASON", "理由")
     monkeypatch.setenv("BEACON_JSON", "1")
+    _gh_head_stub.install(monkeypatch, {"3": "a" * 40})
     out, err = io.StringIO(), io.StringIO()
     code = None
     try:

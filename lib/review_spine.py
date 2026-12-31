@@ -425,17 +425,24 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
     legacy_no_sha = [t for t in legacy_no_sha if t not in satisfied]
     _already = set(satisfied) | set(legacy_no_sha)
     skipped_out = []
+    stale_skip_by_type = {}
     for s in (skipped or []):
         if isinstance(s, dict):
             rtype = str(s.get("review_type") or "").strip()
             at = str(s.get("skipped_at_sha") or "").strip()
+            signal = str(s.get("signal") or "")
         else:
-            rtype, at = str(s or "").strip(), ""
+            rtype, at, signal = str(s or "").strip(), "", ""
         if not rtype or rtype not in req or rtype in _already:
             continue
         if any(x["review"] == rtype for x in skipped_out):
             continue
-        skipped_out.append({"review": rtype, "skipped_at_sha": at})
+        if head_known and at and at == head:
+            skipped_out.append({"review": rtype, "skipped_at_sha": at,
+                                "signal": signal})
+            stale_skip_by_type.pop(rtype, None)
+        else:
+            stale_skip_by_type.setdefault(rtype, at)
 
     credited = (set(satisfied) | set(legacy_no_sha)
                 | {x["review"] for x in skipped_out})
@@ -444,6 +451,11 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
              for t in req if t in stale_by_type and t not in credited]
     unpinned_out = [{"review": t, "reason": unpinned[t]}
                     for t in req if t in unpinned and t not in credited]
+    _stale_types = {x["review"] for x in stale}
+    stale_skipped = [{"review": t, "skipped_at_sha": stale_skip_by_type[t]}
+                     for t in req if t in stale_skip_by_type
+                     and t not in credited and t not in _stale_types
+                     and t not in unpinned]
 
     return {
         "head_sha": head,
@@ -455,6 +467,7 @@ def derive_pr_review_obligations(*, required, performed, skipped, head_sha):
         "unpinned": unpinned_out,
         "stale": stale,
         "skipped": skipped_out,
+        "stale_skipped": stale_skipped,
     }
 
 

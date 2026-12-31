@@ -239,13 +239,13 @@ def make_blocking_compute_independently(src: str) -> str:
 
 
 def restate_the_stale_fact_in_the_block_error(src: str) -> str:
-    anchor = ('    return (f"\\n  うち {len(stale)} 件は **一度実施済みですが、その後コミットが"\n'
-              '            f"積まれた** ため再度要ります (どの種別がどの差分に対する実施だったかは"')
+    anchor = ('    return (f"\\n  うち {len(stale)} 件は **一度実施 (または免除) 済みですが、その後"\n'
+              '            f"コミットが積まれた** ため再度要ります (どの種別がどの差分に対する実施だったかは"')
     assert anchor in src, "anchor not found (restate_the_stale_fact_in_the_block_error)"
     return src.replace(anchor, (
-        '    _d = " / ".join(f"{s[\'review\']}={s[\'reviewed_sha\'][:12]}" for s in stale)\n'
-        '    return (f"\\n  うち {len(stale)} 件は **一度実施済みですが、その後コミットが"\n'
-        '            f"積まれた** ため再度要ります ({_d} / "'), 1)
+        '    _d = " / ".join(f"{s[\'review\']}={(s.get(\'reviewed_sha\') or s.get(\'skipped_at_sha\') or str())[:12]}" for s in stale)\n'
+        '    return (f"\\n  うち {len(stale)} 件は **一度実施 (または免除) 済みですが、その後"\n'
+        '            f"コミットが積まれた** ため再度要ります ({_d} / "'), 1)
 
 
 def drop_the_head_sha_from_the_bundle(src: str) -> str:

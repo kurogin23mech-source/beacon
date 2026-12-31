@@ -15,7 +15,7 @@ from commands_shared import (
     HUMAN_WAIVER_SIGNALS,
     _review_skip_gate_record,
     review_gate_mark_refusal,
-    read_pr_review_skips,
+    waivers_without_a_human,
     _fire_review_due_for_pr,
     REVIEW_GATE_CONTEXT,
     REVIEW_SKIP_AND_MERGE,
@@ -877,11 +877,7 @@ def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -
     obligations = pr_review_obligations(pr_number, pr_repo)
     if not obligations.get("resolved"):
         return
-    head = obligations.get("head_sha")
-    usable = {r["review_type"] for r in read_pr_review_skips(pr_number, pr_repo)
-              if r["signal"] in HUMAN_WAIVER_SIGNALS and r["skipped_at_sha"] == head}
-    owed = review_blocking_types(obligations) + [
-        s["review"] for s in obligations.get("skipped") or [] if s["review"] not in usable]
+    owed = review_blocking_types(obligations) + waivers_without_a_human(obligations)
     if not owed:
         print("ℹ 免除するレビューはありません (いまの版に必要なものは済んでいます)。", file=sys.stderr)
         return

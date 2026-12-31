@@ -66,10 +66,36 @@ def test_an_unknown_head_credits_nothing_pinned():
     assert ob["owed"] == ["ax", "maintainability"]
 
 
-def test_a_reason_bearing_skip_is_credited_and_discloses_when_it_was_made():
-    ob = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
-    assert ob["owed"] == ["maintainability"]
-    assert ob["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+def test_a_reason_bearing_skip_is_credited_only_for_the_head_it_was_made_on():
+    same = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD,
+                             "signal": "human-session"}], head=HEAD)
+    assert same["owed"] == ["maintainability"]
+    assert same["skipped"] == [{"review": "ax", "skipped_at_sha": HEAD,
+                                "signal": "human-session"}]
+    assert same["stale_skipped"] == []
+
+    moved = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert moved["owed"] == ["ax", "maintainability"]
+    assert moved["skipped"] == []
+    assert moved["stale_skipped"] == [{"review": "ax", "skipped_at_sha": HEAD}]
+
+
+def test_a_skip_without_a_sha_is_not_credited():
+    no_sha = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": ""}], head=HEAD)
+    assert "ax" in no_sha["owed"] and no_sha["skipped"] == []
+    assert no_sha["stale_skipped"] == [{"review": "ax", "skipped_at_sha": ""}]
+    bare = _derive(skipped=["ax"], head=HEAD)
+    assert "ax" in bare["owed"]
+    unknown = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head="")
+    assert "ax" in unknown["owed"]
+
+
+def test_a_stale_skip_and_a_stale_review_share_one_bucket():
+    ob = _derive(performed=[{"review_type": "ax", "reviewed_sha": HEAD,
+                             "sha_pinned": True}],
+                 skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert [x["review"] for x in ob["stale"]] == ["ax"]
+    assert ob["stale_skipped"] == []
 
 
 def _gate_ci_module():
@@ -130,7 +156,8 @@ def test_a_corrupt_skip_line_does_not_erase_the_rest(tmp_path, monkeypatch):
               encoding="utf-8") as f:
         f.write("{ not json\n")
         f.write(json.dumps({"review_type": "ax", "ref_kind": "pr", "ref": "42",
-                            "repo": "o/r"}, ensure_ascii=False) + "\n")
+                            "repo": "o/r", "gate": {"signal": "human-session"}},
+                           ensure_ascii=False) + "\n")
     assert [g["review_type"] for g in cs.read_pr_review_skips("42", "o/r")] == ["ax"]
 
 
@@ -169,18 +196,22 @@ def test_the_ledger_record_marks_an_unpinned_write_as_such(tmp_path, monkeypatch
 @pytest.mark.parametrize("bucket,needle", [
     ("legacy_no_sha", "意味しません"),
     ("unpinned", "差し引きません"),
-    ("skipped", "sha 単位ではない"),
+    ("skipped", "コミットを積むと免除は効かなくなります"),
     ("stale", "もう一度要ります"),
+    ("stale_skipped", "免除は"),
 ])
 def test_every_weakening_bucket_is_disclosed(bucket, needle):
     ob = {"head_sha": NEXT, "provenance": [], "satisfied": [],
-          "legacy_no_sha": [], "unpinned": [], "stale": [], "skipped": []}
+          "legacy_no_sha": [], "unpinned": [], "stale": [], "skipped": [],
+          "stale_skipped": []}
     if bucket == "legacy_no_sha":
         ob["legacy_no_sha"] = ["ax"]
     elif bucket == "unpinned":
         ob["unpinned"] = [{"review": "ax", "reason": "pin できていません"}]
     elif bucket == "skipped":
         ob["skipped"] = [{"review": "ax", "skipped_at_sha": HEAD}]
+    elif bucket == "stale_skipped":
+        ob["stale_skipped"] = [{"review": "ax", "skipped_at_sha": HEAD}]
     else:
         ob["stale"] = [{"review": "ax", "reviewed_sha": HEAD}]
     lines = "\n".join(cs.format_pr_review_obligation_disclosure(ob))
@@ -633,3 +664,27 @@ def test_reviewed_sha_is_refused_with_target_not_silently_dropped(monkeypatch, c
     assert e.value.code == 1
     err = capsys.readouterr().err
     assert "--reviewed-sha は --pr と一緒に" in err, err
+
+
+def test_the_reader_drops_skips_that_must_not_count_as_waivers(tmp_path, monkeypatch):
+    log = tmp_path / "review-skips.jsonl"
+    monkeypatch.setattr(cs, "_review_skips_log_path", lambda: str(log))
+    base = {"kind": "review-skip", "ref_kind": "pr", "ref": "5", "repo": "o/r",
+            "skipped_at_sha": HEAD, "reason": "r", "actor": "a", "at": "t"}
+    rows = [
+        dict(base, review_type="ax", waived_obligation=False,
+             gate={"signal": "human-session"}),
+        dict(base, review_type="maintainability", waived_obligation=True,
+             gate={"signal": "ai-session-unguarded"}),
+        dict(base, review_type="philosophy"),
+        dict(base, review_type="attainment", waived_obligation=True,
+             gate={"signal": "human-session"}),
+    ]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    got = sorted(x["review_type"] for x in cs.read_pr_review_skips("5", "o/r"))
+    assert got == ["attainment"], got
+
+
+def test_the_block_error_explains_why_a_waived_type_is_owed_again():
+    ob = _derive(skipped=[{"review_type": "ax", "skipped_at_sha": HEAD}], head=NEXT)
+    assert "免除" in cs.format_review_stale_reason(ob), ob

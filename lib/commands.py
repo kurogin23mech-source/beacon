@@ -365,6 +365,8 @@ from commands_shared import (
     post_review_gate_mark,
     review_gate_ci_description,
     HUMAN_WAIVER_SIGNALS,
+    LOCAL_GATE_WAIVER_SIGNALS,
+    waivers_without_a_human,
     _review_skip_gate_record,
     review_gate_mark_refusal,
     format_review_sha_unpinned_warning,
@@ -2889,6 +2891,20 @@ def cmd_review_skip():
               "そのものです。", file=sys.stderr)
         sys.exit(1)
 
+    gate = _review_skip_gate_record()
+    if gate["signal"] not in LOCAL_GATE_WAIVER_SIGNALS:
+        print(
+            "Error: レビューの免除 (review skip) は人間の判断です。人間と申告して"
+            "いないセッションからは打てません (ms-119 e-7472)。\n"
+            "  AI の作業なら、免除ではなく独立 judge を走らせてください: "
+            "/beacon-review-run --type <type> ...\n"
+            "  人間が免除すると決めたなら、次のどちらかを付けて打ち直してください:\n"
+            "    1. BEACON_REVIEW_SKIP_USER_OVERRIDE=1 — この免除を人間が明示的に"
+            "許可した\n"
+            "    2. BEACON_SESSION_KIND=human — 人間が端末から直接打っている",
+            file=sys.stderr)
+        sys.exit(2)
+
     _skip_repo_confirmed = bool(pr_repo)
     if pr_number and not pr_repo:
         pr_repo = _resolve_review_pr_repo("", [])
@@ -2903,17 +2919,26 @@ def cmd_review_skip():
         sys.exit(1)
 
     if pr_number:
-        owed = any(os.path.isfile(os.path.join(_get_triggers_dir(), _n))
-                   for _n in {review_due_filename(review_type, pr_number, pr_repo),
-                              review_due_filename(review_type, pr_number, "")})
-        if not owed:
-            _ob = pr_review_obligations(pr_number, pr_repo)
-            owed = (bool(_ob.get("resolved")) and _ob.get("pr_state") == "OPEN"
-                    and review_type in review_blocking_types(_ob))
+        _nudge_present = any(
+            os.path.isfile(os.path.join(_get_triggers_dir(), _n))
+            for _n in {review_due_filename(review_type, pr_number, pr_repo),
+                       review_due_filename(review_type, pr_number, "")})
+        _skip_repo = pr_repo or _resolve_review_pr_repo("", [])
+        _ob = pr_review_obligations(pr_number, _skip_repo)
+        _skip_sha = _ob.get("head_sha") or ""
+        if not _ob.get("resolved"):
+            print(f"Error: PR #{pr_number} のいまの版を確かめられないので、免除を記録していません "
+                  f"({_ob.get('head_error') or '版が空です'})。\n"
+                  "  免除は、そのときの版にだけ効きます。PR 番号と --repo、GitHub の認証を"
+                  "確かめて打ち直してください。", file=sys.stderr)
+            sys.exit(1)
+        _confirms_earlier_waiver = (gate["signal"] in HUMAN_WAIVER_SIGNALS
+                                    and review_type in waivers_without_a_human(_ob))
+        owed = _nudge_present or (_ob.get("pr_state") == "OPEN" and (
+            review_type in review_blocking_types(_ob) or _confirms_earlier_waiver))
     else:
         owed = _target_review_due_has_binding(target_id, review_type)
 
-    gate = _review_skip_gate_record()
     ref_kind = "pr" if pr_number else "target"
     ref = pr_number or target_id
     record = review_spine.build_review_skip_record(
@@ -2921,9 +2946,7 @@ def cmd_review_skip():
         actor=_actor_str(), gate=gate, at=datetime.datetime.now().isoformat())
     record["waived_obligation"] = owed
     if pr_number:
-        record["repo"] = pr_repo or _resolve_review_pr_repo("", [])
-        _skip_sha, _unused_state, _unused_err = resolve_pr_head(
-            pr_number, record["repo"])
+        record["repo"] = _skip_repo
         record["skipped_at_sha"] = _skip_sha
 
     try:
@@ -2942,12 +2965,16 @@ def cmd_review_skip():
     if pr_number:
         _push_refusal = ""
         if gate["signal"] not in HUMAN_WAIVER_SIGNALS:
+            _missing = []
+            if not gate.get("stdin_tty"):
+                _missing.append("端末からの操作ではない")
+            if gate.get("ai_runtime_marker"):
+                _missing.append("AI 実行環境の目印がある")
             _push_refusal = (
-                "  (ゲートの印は押していません: 人間と申告していないセッションの"
-                "免除だからです (signal=ai-session-unguarded)。免除で GitHub の"
-                "必須チェックを通すのは人間の判断に限ります。人間が "
-                "BEACON_SESSION_KIND=human で打ち直すか、BEACON_REVIEW_SKIP_USER_"
-                "OVERRIDE=1 を明示してください)")
+                "  (ゲートの印は押していません: 人間と申告されていますが裏付けが"
+                f"ありません ({' / '.join(_missing) or '材料不足'}、signal="
+                f"{gate['signal']})。人間が端末から直接打ち直すか、"
+                "BEACON_REVIEW_SKIP_USER_OVERRIDE=1 を明示してください)")
         elif not owed:
             _push_refusal = (
                 "  (ゲートの印は押していません: 一致する review-due が無く、"
@@ -2980,24 +3007,31 @@ def cmd_review_skip():
     if json_mode:
         print(json.dumps(record, ensure_ascii=False))
     else:
-        print(f"レビュー skip を記録 (人間の意図的省略): {review_type} / {where}")
+        if owed:
+            print(f"レビュー skip を記録 (人間の意図的省略): {review_type} / {where}")
+        else:
+            print(f"レビュー skip を監査に記録しましたが、免除としては数えません "
+                  f"(この時点で要る義務がありません): {review_type} / {where}")
         print(f"  理由: {reason}")
         print(f"  監査: .beacon/review-skips.jsonl (signal={gate['signal']}, "
               f"actor={record['actor'] or 'unknown'})")
+        if pr_number and owed:
+            _at = (record.get("skipped_at_sha") or "")[:12]
+            print(f"  範囲: この免除は PR head {_at or '(sha 不明 — 関門は差し引きません)'} "
+                  f"にだけ効きます。コミットを積むと、この種別のレビューがまた要ります。")
         if gate["signal"] == "human-session-unverified":
             print("  ℹ 人間のセッションと申告されましたが、申告以外の材料 (端末から"
                   "の操作 / AI 実行環境の目印が無いこと) が揃っていないため、"
                   "**打ったのが人間か、環境変数を立てた AI かは記録から断定できません** "
                   "(signal=human-session-unverified)。", file=sys.stderr)
-        if gate["signal"] == "ai-session-unguarded":
-            print("  ⚠ このセッションは human と申告していません "
-                  "(BEACON_SESSION_KIND=human も BEACON_REVIEW_SKIP_USER_OVERRIDE=1 も無し)。"
-                  "skip は記録されましたが、監査に ai-session-unguarded として残ります。",
-                  file=sys.stderr)
     if not owed:
+        _why = ("型 / target-id の typo を確認してください" if not pr_number else
+                "型 / PR 番号の typo か、この種別がいまの head に対して既に実施・免除"
+                "済みでないかを `beacon review status --pr " + pr_number + "` で"
+                "確かめてください")
         print(f"⚠ 一致する review-due が見つかりませんでした ({review_type} / {where})。"
-              f"skip は監査に記録しましたが、解消した義務はありません "
-              f"(型 / PR番号 / target-id の typo を確認してください)。", file=sys.stderr)
+              f"skip は監査に記録しましたが、解消した義務はありません ({_why})。",
+              file=sys.stderr)
         sys.exit(3)
 
 
@@ -5231,7 +5265,7 @@ def _help_registry():
         {"command": "beacon review context [--batch] --type <ax|philosophy|attainment|...> (--pr <n> [--repo <owner/name>] | --diff-ref <base...head> | --target <ms-XX|op-X>) [--origin-doc <doc-id>] [--judge-model <m>] [--mode diff|full-surface] [--full]", "flags": [], "description": "--pr で、同じ種別のレビューが前にも記録されていれば、前回の版からの差分と前回の指摘だけを渡す (main を取り込んだ分は除く)。前回の版からたどれないときは理由を gaps に出して全体を渡す。--full はいつも PR 全体を渡す。Emit the review-kernel bundle (原典 + mechanical diff only) for an independent judge subagent (ms-119 e-3947; see /beacon-review-run)。--repo は --pr の番号がどのリポジトリのものかを指す (省略時は cwd のリポジトリ; ms-166 e-6971)。artifact 源は 1 つだけ指す — `--pr` / `--diff-ref` は 1 変更、`--target` は close 節目の target 全体 (whole-target、思想レビュー専用; ms-119 e-4196)。`--batch` は節目の全種別を 1 回で出す (--pr と --repo だけを取る; e-4125)。以前この行は --target / --judge-model / --batch を**受け取るのに出していなかった**ので、裏取りに --help を見た AI が「この旗は無い」と誤解した (ms-119 e-7438 周回の独立 AX レビュー)"},
         {"command": "beacon review status --pr <n> [--repo <owner/name>] [--json]", "flags": [], "description": "独立レビューの関門がいま何を要求しているかを **副作用なしで** 読む (ms-119 e-6859)。必須種別・いまの差分 (head) に対して実施済みの種別・まだ要る種別・差し引いた根拠 (旧形式の記録 / 理由付き免除) を出す。まだ **止めている** 種別が在れば exit 2 (`owed` は生の内訳で、merge/close 済みの PR では非空でも何も止めないので、読むのは `blocking` か終了コード)。`beacon trigger check` は促し (トリガーファイルの有無) の面で関門ではないため、関門の状態を確かめるにはこちらを使う"},
         {"command": "beacon review done --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) (--adjudication-summary <text> | --adjudications <json> | --no-findings | --unchanged) [--reviewed-sha <sha>]", "flags": [], "description": "レビュー実施を記録する (ms-119 e-4060)。--pr で指摘があったときは --adjudications が要る (各要素に finding と disposition)。次の回の judge に前回の指摘として渡る。--unchanged は、前回から PR の変更が無いとき (main を取り込んだだけなど) に、judge を起動せず前回の指摘を引き継ぐ。変更があれば断る。--pr 側は approve/merge の関門を解消する。" + TARGET_REVIEW_RECORD_EFFECT + " (ms-119 e-7439)。記録は **どの差分に対する実施か** を持つ — 既定は gh に聞いた「いまの PR head」で、`--reviewed-sha` で明示できる。実施後にコミットを積むとその種別は再度「要る」側に戻る (ms-119 e-6859: 以前は PR 単位だったので、judge が見ていない差分に対して関門が緑になった)。対象は --pr か --target のどちらか一方 — PR を作らない作業にも打てる (ms-166 e-6918)。採否の記録は **必須** — findings があれば --adjudication-summary / --adjudications で decision arm に構造記録し、0 件だったなら --no-findings と明示する。どちらも無いと関門は開かない (ms-166 e-6997: 採否を省けば黙って開く形だったため、「0 件だった」と「書き忘れた」が記録で区別できなかった)"},
-        {"command": "beacon review skip --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) --reason <text>", "flags": ["--json"], "description": "人間が意図的にレビューを省く一級経路。--reason 必須で監査ログ (.beacon/review-skips.jsonl) に理由を残す (ms-119 e-4124)"},
+        {"command": "beacon review skip --type <ax|maintainability|...> (--pr <n> [--repo <owner/name>] | --target <ms-XX|op-X>) --reason <text>", "flags": ["--json"], "description": "人間が意図的にレビューを省く一級経路。--reason 必須で監査ログ (.beacon/review-skips.jsonl) に理由を残す (ms-119 e-4124)。人間と申告していないセッションからは拒否 (rc=2、BEACON_SESSION_KIND=human か BEACON_REVIEW_SKIP_USER_OVERRIDE=1 が要る)。--pr の免除は免除した時点の PR head にだけ効き、コミットを積むとまた要る (e-7472)"},
         {"command": "beacon task add <desc>", "flags": ["-m <ms-id>"], "description": "Add a task to a milestone"},
         {"command": "beacon task done <entry-id>", "flags": ["--reason <text>", "--acknowledge", "--ac-verdict <n:verdict[:根拠]>", "--ac-waive <text>", "-p <progress>", "--outcome <text>"], "description": "Mark task as done. 終端遷移なので監査エントリ (--reason か --acknowledge) が要る (ms-166 e-6893)。受入条件が在るなら節ごとの判定 (--ac-verdict を節の数だけ、または --ac-waive) も要る (ms-166 e-6898)。--outcome は「何が得られたか」"},
         {"command": "beacon task cancel <entry-id>", "flags": ["--reason <text>", "--acknowledge"], "description": "Cancel (取消) a task. `task update --status cancelled` は拒否されるのでこちらが唯一の経路。終端遷移なので監査エントリ (--reason か --acknowledge) が要る (ms-166 e-6893)"},

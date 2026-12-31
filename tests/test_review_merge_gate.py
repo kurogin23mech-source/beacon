@@ -129,6 +129,7 @@ def test_gate_credits_a_reason_bearing_skip(proj, monkeypatch):
                 "kind": "review-skip", "review_type": t, "ref_kind": "pr",
                 "ref": "482", "repo": "", "reason": "docs のみ",
                 "skipped_at_sha": HEAD, "at": "2026-11-05T00:00:00Z",
+                "gate": {"signal": "human-session"},
             }, ensure_ascii=False) + "\n")
     cmd_pr._review_gate_check("482", action="approve")
 
