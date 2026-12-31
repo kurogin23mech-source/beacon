@@ -301,7 +301,7 @@ def test_no_mark_for_a_merged_pr(pr):
 def test_one_type_can_be_waived_without_its_nudge(pr, monkeypatch, capsys):
     for name, value in {"BEACON_REVIEW_TYPE": "maintainability", "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
                         "BEACON_REASON": "x", "BEACON_REVIEW_SKIP_USER_OVERRIDE": "1",
-                        "BEACON_REVIEW_GATE_CI": ""}.items():
+                        "BEACON_REVIEW_GATE_CI": "0"}.items():
         monkeypatch.setenv(name, value)
     commands.cmd_review_skip()
     assert set(pr.waived()) == {"maintainability"}
@@ -333,7 +333,7 @@ def _waive_alone(monkeypatch):
     for kind in ("ax", "maintainability"):
         cs._fire_review_due_for_pr(kind, kind, "7", "", URL, pr_repo="o/r")
         for name, value in {"BEACON_REVIEW_TYPE": kind, "BEACON_PR_NUMBER": "7", "BEACON_PR_REPO": "o/r",
-                            "BEACON_REASON": "x", "BEACON_REVIEW_GATE_CI": ""}.items():
+                            "BEACON_REASON": "x", "BEACON_REVIEW_GATE_CI": "0"}.items():
             monkeypatch.setenv(name, value)
         try:
             commands.cmd_review_skip()

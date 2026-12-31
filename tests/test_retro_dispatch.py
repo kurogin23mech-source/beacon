@@ -81,7 +81,7 @@ def test_retro_default_prepare_routes_to_retro_prepare(
     env = captured_call["env"]
     assert captured_call["cmd"][-1] == "retro_prepare"
     assert ISO_DATE.match(env["BEACON_SINCE"]), env["BEACON_SINCE"]
-    assert ISO_DATE.match(env["BEACON_UNTIL"]), env["BEACON_UNTIL"]
+    assert env["BEACON_UNTIL"] == ""
     assert env["BEACON_RETRO_CATCH_UP"] == ""
 
 

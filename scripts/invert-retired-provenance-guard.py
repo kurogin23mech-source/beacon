@@ -16,6 +16,7 @@ CLAUDE = ROOT / "bin" / "beacon-bus-inbox-hook.py"
 GUARD_TEST = "tests/test_retired_provenance_channels_e7077.py"
 PINNED_TEST = "tests/test_bus_delivery.py"
 CONSUMER_TEST = "tests/test_codex_retired_channel_notice_e7077.py"
+COVERAGE_TEST = "tests/test_downgrade_reason_coverage_ms181.py"
 
 def _invalidate_bytecode_cache(path: pathlib.Path) -> None:
     ih.invalidate_bytecode_cache(path, ROOT)
@@ -246,6 +247,15 @@ def let_the_set_and_map_drift(src: str) -> str:
         '\n    "operation-trigger",', 1)
 
 
+def declare_a_reason_without_advice(src: str) -> str:
+    anchor = 'DOWNGRADE_RETIRED_CHANNEL = "retired-provenance-channel"'
+    assert anchor in src, "anchor not found (declare_a_reason_without_advice)"
+    return src.replace(
+        anchor,
+        anchor + '\nDOWNGRADE_FUTURE_REASON_FOR_INVERSION = "future-reason"',
+        1)
+
+
 CASES = [
     ("operation-trigger が引退した証拠を再び受け付ける (= 偽の緑に戻す)", BD,
      accept_the_retired_proof_again,
@@ -301,6 +311,12 @@ CASES = [
     ("案内文だけを逆転させる (判定条件は触らない)", BD,
      swap_the_retired_and_provenance_advice,
      CONSUMER_TEST + "::TestClaudeHookRendersPerReasonAdvice"),
+    ("理由を足して案内の分岐を忘れる (Claude 側)", BD,
+     declare_a_reason_without_advice,
+     COVERAGE_TEST + "::test_every_declared_reason_has_advice_of_its_own"),
+    ("理由を足してカウンタを忘れる (Codex 側)", BD,
+     declare_a_reason_without_advice,
+     COVERAGE_TEST + "::test_every_declared_reason_lands_in_its_own_counter"),
     ("証拠欠落の案内が channel を見ない (= high の状態そのもの)", BD,
      advice_ignores_the_channel,
      CONSUMER_TEST + "::TestProvenanceAdviceIsChannelAware::"

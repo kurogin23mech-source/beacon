@@ -54,6 +54,9 @@ python3 "$ROOT/scripts/check-tests-dont-mutate-repo.py" --quiet
 echo "[ci-strict-drift-guards] Skill 名の解析が 1 箇所だけであること (ms-180)…"
 python3 "$ROOT/scripts/check-single-skill-parser.py" --quiet
 
+echo "[ci-strict-drift-guards] 動詞 → 内部処理の対応が両フロントで一致するか (ms-181 e-7102)…"
+python3 "$ROOT/scripts/check-cli-handler-parity.py" --strict
+
 echo "[ci-strict-drift-guards] 盤の既定と文面が一致しているか (ms-173 e-7265)…"
 python3 "$ROOT/scripts/check-idle-default-claims.py" --strict
 

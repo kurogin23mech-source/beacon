@@ -98,7 +98,14 @@ def test_without_the_opt_in_the_gate_is_left_alone(world, monkeypatch):
     code, _out, err = _skip()
     assert code == 0
     assert not _gate_pushes(world), world
-    assert "BEACON_REVIEW_GATE_CI=1 が無いため" in err, err
+    assert "使っていません" in err, err
+
+
+def test_the_gate_setting_is_read_from_the_pr_s_own_repo(world, monkeypatch):
+    monkeypatch.delenv("BEACON_REVIEW_GATE_CI", raising=False)
+    _skip()
+    asked = [c for c in world if "variable" in c]
+    assert asked and asked[0][-2:] == ["--repo", "o/r"], world
 
 
 def test_a_skip_that_leaves_another_type_owed_does_not_push(world, monkeypatch,

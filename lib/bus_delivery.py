@@ -73,6 +73,9 @@ def has_required_provenance(ev: dict) -> bool:
     return requirement.predicate(ev)
 
 
+UNKNOWN_REASON_SENTINEL = "この受信 hook が知りません"
+
+
 def downgrade_advice(reason: str, channel: str = "", *,
                      retired_channels=RETIRED_PROVENANCE_CHANNELS) -> str:
     if not reason:
@@ -92,7 +95,7 @@ def downgrade_advice(reason: str, channel: str = "", *,
                     f"いません (channel='{channel or '?'}' の要求が "
                     "PROVENANCE_REQUIREMENTS に無いため、回復手段を提示できません)")
         return requirement.advice
-    return (f"理由タグ '{reason}' はこの受信 hook が知りません "
+    return (f"理由タグ '{reason}' は{UNKNOWN_REASON_SENTINEL} "
             "(= bus_delivery に理由が足され、hook が追従していない)")
 
 

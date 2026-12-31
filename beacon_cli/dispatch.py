@@ -3583,6 +3583,29 @@ def _handle_trigger(root: Path, args: argparse.Namespace) -> int:
     return 1
 
 
+_SINCE_FORMS_FALLBACK = (
+    "today", "yesterday", "this-week", "last-week", "this-month",
+    "<N>d", "<N>w", "<N>h", "<N>m", "YYYY-MM-DD",
+    "YYYY-MM-DD..YYYY-MM-DD",
+)
+
+
+def _ensure_lib_on_path() -> None:
+    import sys as _sys
+    _lib_path = str(Path(__file__).resolve().parents[1] / "lib")
+    if _lib_path not in _sys.path:
+        _sys.path.insert(0, _lib_path)
+
+
+def _since_forms() -> tuple:
+    try:
+        _ensure_lib_on_path()
+        import date_window as _dw
+        return tuple(_dw.SINCE_FORMS)
+    except Exception:
+        return _SINCE_FORMS_FALLBACK
+
+
 _RECAP_USAGE = (
     "Usage:\n"
     "  beacon recap projects [--since <period>] [--from A --to B] [--limit N] [--json]\n"
@@ -4132,10 +4155,7 @@ def _do_cloud_open(root: Path, project_id: str, no_browser: bool) -> int:
 
     api_url = "https://beacon-ai.dev"
     try:
-        import sys as _sys
-        _lib_path = str(Path(__file__).resolve().parents[1] / "lib")
-        if _lib_path not in _sys.path:
-            _sys.path.insert(0, _lib_path)
+        _ensure_lib_on_path()
         import profile as _profile
         api_url = _profile.resolve_active_profile().api_url
     except Exception:
@@ -4377,12 +4397,13 @@ def _handle_retro(root: Path, args: argparse.Namespace) -> int:
     if args.show_help:
         print(
             "Usage: beacon retro [--prepare] [--catch-up] "
-            "[--since YYYY-MM-DD] [--until YYYY-MM-DD]"
+            "[--since PERIOD] [--until PERIOD]"
         )
         print(
             "       beacon retro save --week YYYY-WNN [--content T | --stdin] [--json]"
         )
         print("       beacon retro done")
+        print("  PERIOD: " + "; ".join(_since_forms()))
         return 0
 
     sub_cmd = getattr(args, "retro_cmd", None)
@@ -4410,8 +4431,6 @@ def _handle_retro(root: Path, args: argparse.Namespace) -> int:
 
     if not since:
         since = _compute_default_since()
-    if not until:
-        until = _compute_default_until()
 
     return _run_commands_py(root, "retro_prepare", {
         "BEACON_SINCE": since,
@@ -4429,16 +4448,6 @@ def _compute_default_since() -> str:
     else:
         since = today - datetime.timedelta(days=dow_bash - 1)
     return since.strftime("%Y-%m-%d")
-
-
-def _compute_default_until() -> str:
-    import datetime
-    today = datetime.date.today()
-    if today.weekday() == 0:
-        until = today - datetime.timedelta(days=1)
-    else:
-        until = today
-    return until.strftime("%Y-%m-%d")
 
 
 def _handle_stop(root: Path, args: argparse.Namespace) -> int:

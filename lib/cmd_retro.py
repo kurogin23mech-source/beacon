@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
+import datetime
 import json
 import os
 import sys
 from typing import Optional
 
 import core
+import date_window as _dw
 import occupation
 from commands_shared import (
     load_project,
@@ -19,17 +21,59 @@ from commands_shared import (
 )
 
 
+def _default_until(since: str) -> str:
+    today = datetime.date.today()
+    last_day = today - datetime.timedelta(days=1) if today.weekday() == 0 else today
+    return max(last_day.isoformat(), min(since, today.isoformat()))
+
+
+def _resolve_window(since_spec: str, until_spec: str):
+    def _bound(spec: str, flag: str, end: bool, length_ok: bool = False) -> str:
+        spec = (spec or "").strip()
+        if not spec:
+            return ""
+        if end and not length_ok and _dw.is_duration_spec(spec):
+            print(f"Error: {flag} takes a point in time, not a length of one "
+                  f"({spec!r} means a span back from now, so it has no upper "
+                  f"end of its own). Use a day (today / yesterday / last-week) "
+                  f"or a date (YYYY-MM-DD). A span belongs on --since.",
+                  file=sys.stderr)
+            sys.exit(1)
+        try:
+            lo, hi = _dw.parse_since(spec)
+        except ValueError as exc:
+            print(f"Error: {flag}: {exc}", file=sys.stderr)
+            sys.exit(1)
+        return hi if end else lo
+
+    since = _bound(since_spec, "--since", end=False)
+    if until_spec.strip() or not since:
+        until = _bound(until_spec, "--until", end=True)
+    elif _dw.is_calendar_date(since_spec.strip()):
+        until = _default_until(since)
+    else:
+        until = _bound(since_spec, "--since", end=True, length_ok=True)
+    problem = _dw.validate_range(since, until,
+                                 lower_flag="--since", upper_flag="--until")
+    if problem:
+        print(f"Error: {problem}", file=sys.stderr)
+        sys.exit(1)
+    return since, until
+
+
 def cmd_retro_prepare():
-    since = os.environ.get("BEACON_SINCE", "")
-    until = os.environ.get("BEACON_UNTIL", "")
+    since_spec = os.environ.get("BEACON_SINCE", "")
+    until_spec = os.environ.get("BEACON_UNTIL", "")
+    since, until = _resolve_window(since_spec, until_spec)
     catch_up_mode = os.environ.get("BEACON_RETRO_CATCH_UP", "") == "1"
     data = load_project()
+    undated: dict = {}
 
     weekly_milestones = []
     for kind in occupation.deliverable_bearing_classes(data):
         for ms in occupation.target_records(data, kind):
             ms_entries = core.collect_retro_entries(
-                ms.get("entries", []), since, until)
+                ms.get("entries", []), since, until, undated)
             if ms_entries:
                 weekly_milestones.append({
                     "id": ms["id"],
@@ -42,8 +86,10 @@ def cmd_retro_prepare():
 
     weekly_deploys = []
     for dep in data.get("deployments", []):
-        dep_date = (dep.get("date") or "")[:10]
-        if (not since or dep_date >= since) and (not until or dep_date <= until):
+        dep_verdict = _dw.classify(dep.get("date") or "", since, until)
+        if dep_verdict == _dw.UNDATED:
+            undated["deploy"] = undated.get("deploy", 0) + 1
+        if dep_verdict == _dw.IN_WINDOW:
             weekly_deploys.append({
                 "id": dep["id"],
                 "type": dep.get("type", ""),
@@ -71,11 +117,16 @@ def cmd_retro_prepare():
 
     output: dict = {
         "project": data.get("name", ""),
-        "period": {"since": since, "until": until},
+        "period": {
+            "since": since,
+            "until": until,
+            "received": {"since": since_spec, "until": until_spec},
+        },
         "summary": data.get("summary", ""),
         "milestones": weekly_milestones,
         "deploys": weekly_deploys,
         "source_breakdown": source_breakdown,
+        "undated": _dw.undated_block(undated),
     }
 
     if catch_up_mode:

@@ -78,7 +78,11 @@ def has_review_evidence(entry):
     return bool((entry.get("meta") or {}).get("review_evidence"))
 
 
-BACKLOG_GATED_PRIORITIES = ("highest", "high")
+BACKLOG_GATED_PRIORITIES = ("highest", "high", "untriaged")
+
+BACKLOG_UNGATED_PRIORITIES = ("medium", "low", "lowest")
+
+BACKLOG_GATED_LABEL = " / ".join(BACKLOG_GATED_PRIORITIES) + " / 優先度未設定"
 
 DISPOSITION_VERDICTS = ("done", "superseded", "blocks-attainment")
 
@@ -111,6 +115,8 @@ def is_backlog_gated(task):
     if normalize_task_status(task.get("status")) != "unstarted":
         return False
     priority = ((task.get("meta") or {}).get("priority") or "").strip().lower()
+    if not priority:
+        return True
     return priority in BACKLOG_GATED_PRIORITIES
 
 

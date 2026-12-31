@@ -1529,7 +1529,7 @@ def _emit_attainment_context(target_id: str, *, pr: str = "", diff_ref: str = ""
     ]
     if backlog:
         gaps.append(
-            f"未着手の重要タスク (highest/high) が {len(backlog)} 件あります。各タスクに "
+            f"未着手のタスク ({_ta.BACKLOG_GATED_LABEL}) が {len(backlog)} 件あります。各タスクに "
             f"done / superseded[理由] / blocks-attainment の disposition を判定して"
             f"ください (attainment は AC 軸だが、未着手の重要作業は目的未達の強い "
             f"prior — 掃除機がある≠掃除した)。")
@@ -2713,12 +2713,49 @@ def _remove_binding_from_target_review_due(target_id: str, review_type: str) -> 
     return True
 
 
+def _review_gate_is_in_use() -> bool:
+    return _review_gate_state()[0]
+
+
+def _review_gate_state(pr_repo: str = ""):
+    override = os.environ.get("BEACON_REVIEW_GATE_CI", "")
+    if override == "1":
+        return True, "env"
+    if override == "0":
+        return False, "env"
+    try:
+        proc = subprocess.run(
+            ["gh", "variable", "get", "BEACON_REVIEW_GATE_CI",
+             *(["--repo", pr_repo] if pr_repo else [])],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False, "unreadable"
+    if proc.returncode != 0:
+        missing = "was not found" in str(getattr(proc, "stderr", "") or "")
+        return False, "repo" if missing else "unreadable"
+    return proc.stdout.strip() == "1", "repo"
+
+
 def _ci_flip_review_gate_success(pr_number: str, pr_repo: str = "",
                                  reviewed_sha: str = "") -> bool:
-    if os.environ.get("BEACON_REVIEW_GATE_CI", "") != "1":
-        print("  (ゲートの印は触っていません: BEACON_REVIEW_GATE_CI=1 が無いため。"
-              "この PR がゲート必須なら push 済の head に対して "
-              "BEACON_REVIEW_GATE_CI=1 を付けて再実行してください)", file=sys.stderr)
+    _in_use, _why = _review_gate_state(pr_repo)
+    if not _in_use:
+        if _why == "unreadable":
+            print("  ⚠ ゲートの印は押していません: このリポジトリが関門を使って"
+                  "いるかを **判定できませんでした** (gh が無い / 認証切れ / "
+                  "到達不能)。使っていないとは言っていません —— 使っているなら"
+                  "印は pending のまま残り、取り込めません。\n"
+                  "    出口: `gh auth login` で読めるようにするか、"
+                  "`BEACON_REVIEW_GATE_CI=1` を付けて明示的に押してください。",
+                  file=sys.stderr)
+        elif _why == "env":
+            print("  (ゲートの印は触っていません: 環境変数 BEACON_REVIEW_GATE_CI=0 で"
+                  "止めています。関門を使うリポジトリなら、外して打ち直してください)",
+                  file=sys.stderr)
+        else:
+            print("  (ゲートの印は触っていません: このリポジトリはレビュー関門を"
+                  "使っていません。使うなら "
+                  "`gh variable set BEACON_REVIEW_GATE_CI 1`)", file=sys.stderr)
         return False
     script = REVIEW_GATE_SCRIPT
 
@@ -5228,6 +5265,16 @@ def _registry_usage_line(command_tail: str) -> str:
     raise KeyError(f"help registry に {command_tail!r} の行がありません")
 
 
+def _since_forms_for_help():
+    try:
+        import date_window as _dw
+        return tuple(_dw.SINCE_FORMS)
+    except Exception:
+        return ("today", "yesterday", "this-week", "last-week", "this-month",
+                "<N>d", "<N>w", "<N>h", "<N>m", "YYYY-MM-DD",
+                "YYYY-MM-DD..YYYY-MM-DD")
+
+
 def _help_registry():
     return [
         {"command": "beacon init", "flags": [], "description": "Initialize .beacon/ in current directory"},
@@ -5381,7 +5428,7 @@ def _help_registry():
         {"command": "beacon pr reject <entry-id>", "flags": [], "description": "Reject a PR"},
         {"command": "beacon pr merge <entry-id>", "flags": ["--skip-reviews <理由>", "--json"], "description": "レビューの関門と AI セッション禁止を確かめたあと、GitHub で PR を取り込み (gh pr merge --merge)、MERGED を確かめてから記録する (ms-119 e-7463)。取り込めない / 確かめられないときは記録を変えずに非 0。GitHub で既に取り込み済みなら記録だけ揃える。--skip-reviews は、まだ要るレビューを人間の判断として理由付きで免除してから取り込む (AI セッションでは BEACON_REVIEW_SKIP_USER_OVERRIDE=1 も要る。e-7606)"},
         {"command": "beacon pr sync", "flags": ["--dry-run", "--json"], "description": "Align beacon PR entries with GitHub state (merged/closed) — ms-61 / e-2005"},
-        {"command": "beacon retro", "flags": [], "description": "Start weekly retrospective (interactive)"},
+        {"command": "beacon retro", "flags": ["--prepare", "--catch-up", "--since <period>", "--until <period>"], "description": "Start weekly retrospective (interactive). --since は期間の下端、--until は上端 (--until は時点のみ。3d のような長さは下端専用なので拒否される)。<period> = " + " | ".join(_since_forms_for_help()) + "。解釈できない期間は拒否する (黙って別の期間を答えない)"},
         {"command": "beacon trigger check", "flags": [], "description": "Check pending triggers (JSON array)。**これは促し (トリガーファイルの有無) の面であって関門ではない** — 空配列は「関門が開いている」を意味しない (実施後にコミットを積むと促しは出ないが関門は閉じる)。PR の独立レビュー義務の確定判定は `beacon review status --pr <n>` を使う (ms-119 e-6859)"},
         {"command": "beacon note <text>", "flags": ["--context <label>"], "description": "Add an ephemeral session note (survives compaction; cleared at session end)"},
         {"command": "beacon note list", "flags": ["--json", "--all", "--since-days", "--limit"], "description": "List session notes. In cloud mode this merges this working directory's notes with other sessions' notes from the cloud; each carries origin=local|both|cloud. WINDOWED BY DEFAULT to the last %d days and at most %d notes (ms-178 e-7150): /beacon-session-start reads this on every startup, and an unbounded read put the whole store into the context window before any work began (measured 2026-10-25: 180 notes / 370,047 chars = 18-37%% of a 1M context). When anything is withheld the omitted count is always printed, so a window never reads as an empty store. A non-numeric value is reported rather than silently replaced by the default. --all turns both limits off; --since-days <N> / --limit <N> set them (0 disables that one axis)" % (DEFAULT_LIST_SINCE_DAYS, DEFAULT_LIST_LIMIT)},

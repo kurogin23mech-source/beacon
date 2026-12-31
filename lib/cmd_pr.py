@@ -40,6 +40,12 @@ def _pr_number_from_url(url: str) -> str:
     n = core._extract_pr_number_from_url(url)
     return str(n) if n is not None else ""
 
+def _after_pr_recorded(url: str, title: str, intent: str, *, pr_repo=None) -> None:
+    number = _pr_number_from_url(url)
+    _derive_pr_intent_decision(number, title, intent)
+    _fire_pr_open_review_triggers(number, title, url, pr_repo=pr_repo)
+
+
 def _review_gate_check(pr_number: str, *, action: str, pr_repo: str = "") -> str:
     ob = pr_review_obligations(pr_number, pr_repo)
 
@@ -210,10 +216,7 @@ def cmd_pr_add():
         sys.exit(1)
     save_project(data)
 
-    _derive_pr_intent_decision(_pr_number_from_url(url), title, intent)
-
-    _fire_pr_open_review_triggers(_pr_number_from_url(url), title, url,
-                                  pr_repo=_new_repo)
+    _after_pr_recorded(url, title, intent, pr_repo=_new_repo)
 
     conflicts = _detect_pr_claim_conflict(data, ms_id, eid)
 
@@ -887,7 +890,7 @@ def _skip_owed_reviews(pr_number: str, pr_repo: str, entry: dict, reason: str) -
         env = {**os.environ, "BEACON_REVIEW_TYPE": review_type, "BEACON_PR_NUMBER": pr_number,
                "BEACON_PR_REPO": pr_repo, "BEACON_TARGET_ID": "", "BEACON_REASON": reason,
                "BEACON_JSON": "",
-               "BEACON_REVIEW_GATE_CI": ""}
+               "BEACON_REVIEW_GATE_CI": "0"}
         done = subprocess.run([sys.executable, _COMMANDS_PY, "review_skip"], env=env,
                               capture_output=True, text=True)
         if done.returncode != 0:
@@ -1242,6 +1245,8 @@ def cmd_pr_create():
         print(f"Warning: beacon pr record failed: {e}", file=sys.stderr)
         return
     save_project(data)
+    _after_pr_recorded(pr_url, title, intent,
+                       pr_repo=core.extract_pr_repo_from_url(pr_url))
     print(f"Beacon: PR recorded [{eid}]: {title or pr_url}")
     if commits:
         print(f"  Commits: {len(commits)} linked")

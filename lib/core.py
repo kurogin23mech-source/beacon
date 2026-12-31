@@ -5,6 +5,7 @@ import functools as _functools
 import datetime as _dt
 import re
 
+import date_window
 import work_base
 import work_model
 import transition_approval as _ta
@@ -1647,6 +1648,25 @@ def _find_approval_target(data: dict, target_id: str) -> dict:
     )
 
 
+def _all_target_task_ids(target: dict) -> list:
+    out = []
+
+    def _walk(entries):
+        for e in entries or []:
+            if (e.get("type") or "task") == "task":
+                out.append(e)
+            _walk(e.get("entries", []))
+
+    _walk(target.get("entries", []))
+    return out
+
+
+def tasks_blocking_attainment(target: dict, entry: dict) -> list:
+    still_open = [t for t in _all_target_task_ids(target)
+                  if _ta.normalize_task_status(t.get("status")) not in ("done", "cancelled")]
+    return _ta.blocks_attainment_backlog(entry, still_open)
+
+
 def unstarted_priority_tasks(target: dict) -> list:
     out = []
 
@@ -1712,7 +1732,7 @@ def target_transition_approval_approve(data: dict, entry_id: str, *,
         gate = dict(gate or {})
         gate["no_evidence_ack"] = True
     backlog = unstarted_priority_tasks(container) if container else []
-    blocking = _ta.blocks_attainment_backlog(entry, backlog)
+    blocking = tasks_blocking_attainment(container, entry) if container else []
     undisposed = _ta.undisposed_backlog(entry, backlog)
     if blocking or undisposed:
         if not allow_undisposed_backlog:
@@ -1759,12 +1779,13 @@ def target_transition_approval_attach_disposition(data: dict, entry_id: str, *,
         raise ValueError(
             f"Entry {entry_id} is not pending (status={entry.get('status')}); "
             f"disposition は verdict の前に記録します")
-    backlog_ids = {t.get("id") for t in unstarted_priority_tasks(target)}
-    if task_id not in backlog_ids:
+    task_ids = {t.get("id") for t in _all_target_task_ids(target)}
+    if task_id not in task_ids:
         raise ValueError(
-            f"{task_id} is not an unstarted highest/high task of "
-            f"{entry['meta'].get('target_id')} — disposition applies only to the "
-            f"gated backlog (done/in-flight/lower-priority tasks are not gated)")
+            f"{task_id} is not a task of {entry['meta'].get('target_id')} — "
+            f"a disposition must name a task that exists on this target "
+            f"(check the id; dispositions for other targets belong on their own "
+            f"approval entry)")
     _ta.append_disposition(entry, task_id=task_id, verdict=verdict, reason=reason,
                            source=source, actor=actor, at=_now_iso())
     return entry
@@ -2376,21 +2397,24 @@ def milestone_prepare_info(ms: dict) -> dict:
     }
 
 
-def collect_retro_entries(entries: list, since: str, until: str) -> list:
+def collect_retro_entries(entries: list, since: str, until: str,
+                          undated: dict | None = None) -> list:
     result = []
     for entry in entries:
-        date = entry.get("created_at") or entry.get("date") or ""
+        stamps = date_window.stamps_of(entry, date_window.RETRO_ENTRY_STAMPS)
+        date = stamps[0] if stamps else ""
         status = entry.get("status", "")
         if status == "cancelled":
             continue
-        in_range = True
-        if since and date < since:
-            in_range = False
-        if until and date > until:
-            in_range = False
+        verdict = date_window.classify(date, since, until)
+        in_range = verdict == date_window.IN_WINDOW
+        if verdict == date_window.UNDATED and undated is not None:
+            key = entry.get("type", "") or "unknown"
+            undated[key] = undated.get(key, 0) + 1
 
         children = entry.get("entries", [])
-        child_results = collect_retro_entries(children, since, until) if children else []
+        child_results = collect_retro_entries(
+            children, since, until, undated) if children else []
 
         if in_range or child_results:
             item = {

@@ -19,16 +19,6 @@ cmd_retro() {
     if [ -z "$since" ]; then
         since=$(BEACON_DEFAULT_SINCE_QUERY=1 python3 "$COMMANDS_PY" retro_default_since 2>/dev/null)
     fi
-    if [ -z "$until" ]; then
-        local dow
-        dow=$(date +%u)
-        if [[ "$dow" -eq 1 ]]; then
-            until=$(date -v-1d +%Y-%m-%d 2>/dev/null || date -d "yesterday" +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)
-        else
-            until=$(date +%Y-%m-%d)
-        fi
-    fi
-
     if [ -z "$since" ]; then
         local dow
         dow=$(date +%u)

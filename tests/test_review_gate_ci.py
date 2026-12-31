@@ -52,17 +52,52 @@ def test_plan_subcommand_prints_payload():
     assert out["state"] == "pending" and out["pr"] == "7"
 
 
-def test_ci_flip_is_noop_by_default(monkeypatch):
+def test_ci_flip_leaves_a_repo_that_has_not_opted_in_alone(monkeypatch):
     monkeypatch.delenv("BEACON_REVIEW_GATE_CI", raising=False)
-    called = {"n": 0}
+    calls = []
+
+    class _Unset:
+        returncode = 1
+        stdout = ""
+
+    def rec(argv, *a, **k):
+        calls.append(argv)
+        return _Unset()
+
+    monkeypatch.setattr(commands.subprocess, "run", rec)
+    commands._ci_flip_review_gate_success("42")
+    assert all("headRefOid" not in " ".join(c) for c in calls), calls
+    assert all("review-gate-ci.py" not in " ".join(c) for c in calls), calls
+
+
+def test_ci_flip_needs_no_env_var_when_the_repo_uses_the_gate(monkeypatch):
+    monkeypatch.delenv("BEACON_REVIEW_GATE_CI", raising=False)
+    calls = []
+
+    class R:
+        returncode = 0
+
+        def __init__(self, argv):
+            self.stdout = "1\n" if "variable" in argv else "abc123sha\n"
+
+    def rec(argv, *a, **k):
+        calls.append(argv)
+        return R(argv)
+
+    monkeypatch.setattr(commands.subprocess, "run", rec)
+    commands._ci_flip_review_gate_success("42", reviewed_sha="abc123sha")
+    assert any("variable" in " ".join(c) for c in calls), calls
+    assert any("rev-parse" in " ".join(c) for c in calls), calls
+
+
+def test_ci_flip_can_still_be_turned_off_explicitly(monkeypatch):
+    monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "0")
 
     def boom(*a, **k):
-        called["n"] += 1
-        raise AssertionError("subprocess should not run when gate CI is OFF")
+        raise AssertionError("an explicit 0 must not consult gh at all")
 
     monkeypatch.setattr(commands.subprocess, "run", boom)
     commands._ci_flip_review_gate_success("42")
-    assert called["n"] == 0
 
 
 SHA = "abc123sha"
@@ -222,3 +257,40 @@ def test_execute_plan_stops_at_first_failure(monkeypatch):
     results = gate._execute_plan(plan, dry_run=False)
     assert len(results) == 1 and results[0]["ok"] is False
     assert len(calls) == 1
+
+
+def test_unreadable_is_not_reported_as_opted_out(monkeypatch, capsys):
+    monkeypatch.delenv("BEACON_REVIEW_GATE_CI", raising=False)
+
+    def boom(*a, **k):
+        raise OSError("gh: command not found")
+
+    monkeypatch.setattr(commands.subprocess, "run", boom)
+    in_use, why = commands._review_gate_state()
+    assert (in_use, why) == (False, "unreadable")
+
+    commands._ci_flip_review_gate_success("42", reviewed_sha="abc123sha")
+    err = capsys.readouterr().err
+    assert "判定できませんでした" in err, err
+    assert "使っていません" not in err.split("判定できませんでした")[0], (
+        "判定できないのに『使っていない』と言い切っている")
+
+
+def test_explicit_opt_out_still_says_so(monkeypatch, capsys):
+    monkeypatch.setenv("BEACON_REVIEW_GATE_CI", "0")
+    assert commands._review_gate_state() == (False, "env")
+    commands._ci_flip_review_gate_success("42", reviewed_sha="abc123sha")
+    err = capsys.readouterr().err
+    assert "環境変数 BEACON_REVIEW_GATE_CI=0" in err and "使っていません" not in err, err
+
+
+def test_a_repo_without_the_variable_is_not_called_unreadable(monkeypatch):
+    monkeypatch.delenv("BEACON_REVIEW_GATE_CI", raising=False)
+
+    class R:
+        returncode = 1
+        stdout = ""
+        stderr = "variable BEACON_REVIEW_GATE_CI was not found"
+
+    monkeypatch.setattr(commands.subprocess, "run", lambda *a, **k: R())
+    assert commands._review_gate_state("o/r") == (False, "repo")

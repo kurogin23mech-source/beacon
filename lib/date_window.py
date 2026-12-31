@@ -12,10 +12,23 @@ _END_OF_DAY = "~"
 
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+
+def is_calendar_date(value: str) -> bool:
+    value = (value or "").strip()
+    if not _DATE_ONLY.match(value):
+        return False
+    try:
+        datetime.date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+    except ValueError:
+        return False
+    return True
+
 CREATION_STAMPS = ("created_at", "date", "pushed_at")
 
 MOVEMENT_STAMPS = ("done_at", "created_at", "date", "pushed_at",
                    "deployed_at", "updated_at", "approved_at")
+
+RETRO_ENTRY_STAMPS = ("created_at", "date")
 
 
 def stamps_of(record, fields) -> list:
@@ -37,10 +50,15 @@ def normalize_bound(value: str, *, end: bool) -> str:
     return value
 
 
-def validate_range(from_date: str, to_date: str) -> str:
+def validate_range(from_date: str, to_date: str, *,
+                   lower_flag: str = "--from",
+                   upper_flag: str = "--to") -> str:
     lo, hi = (from_date or "").strip(), (to_date or "").strip()
+    for value, flag in ((lo, lower_flag), (hi, upper_flag)):
+        if value and _DATE_ONLY.match(value) and not is_calendar_date(value):
+            return f"{flag} {value} is not a real calendar date."
     if lo and hi and lo > hi:
-        return f"--from {lo} is after --to {hi}."
+        return f"{lower_flag} {lo} is after {upper_flag} {hi}."
     return ""
 
 
@@ -117,13 +135,17 @@ def parse_since(spec: str, *, today: Optional[datetime.date] = None) -> Tuple[st
     if ".." in raw:
         lo, _, hi = raw.partition("..")
         lo, hi = lo.strip(), hi.strip()
-        if _DATE_ONLY.match(lo) and _DATE_ONLY.match(hi):
+        if is_calendar_date(lo) and is_calendar_date(hi):
             if lo > hi:
                 raise ValueError(f"period start {lo} is after end {hi}")
             return lo, hi
         raise ValueError(f"unparseable range {spec!r}; expected YYYY-MM-DD..YYYY-MM-DD")
 
     if _DATE_ONLY.match(raw):
+        if not is_calendar_date(raw):
+            raise ValueError(
+                f"{raw!r} is not a real calendar date "
+                f"(month 1-12, and a day that exists in that month)")
         return raw, raw
 
     m = _RELATIVE.match(raw)
@@ -150,9 +172,20 @@ def parse_since(spec: str, *, today: Optional[datetime.date] = None) -> Tuple[st
     )
 
 
+def is_duration_spec(spec: str) -> bool:
+    return bool(_RELATIVE.match((spec or "").strip().lower()))
+
+
+def undated_block(tally) -> dict:
+    tally = tally or {}
+    return {"excluded": sum(tally.values()),
+            "by_type": dict(sorted(tally.items()))}
+
+
 __all__ = [
     "IN_WINDOW", "OUT_OF_WINDOW", "UNDATED", "SINCE_FORMS",
-    "CREATION_STAMPS", "MOVEMENT_STAMPS", "stamps_of",
+    "CREATION_STAMPS", "MOVEMENT_STAMPS", "RETRO_ENTRY_STAMPS", "stamps_of",
     "classify", "classify_any", "latest_in_window", "validate_range",
-    "normalize_bound", "parse_since",
+    "normalize_bound", "parse_since", "is_calendar_date", "is_duration_spec",
+    "undated_block",
 ]

@@ -305,7 +305,7 @@ objective / acceptance)・`artifact` (= 任意の差分)・`judge_contract`・`v
 (= `"human"`)・`gaps`・`backlog` を持つ。`gaps` が非空 (SPEC 未添付 / 空) ならそのまま
 人間に晒す (方針5)。
 
-`backlog` (ms-119 e-4579) は **未着手の重要タスク (highest/high)** の一覧
+`backlog` (ms-119 e-4579) は **未着手のタスク (highest / high / untriaged / 優先度未設定)** の一覧
 (`[{"id","priority","description"}]`)。attainment は AC (アウトカム) 軸で判定するが、
 未着手の重要タスクは「必要と符号化された既知作業」であり、目的未達の強い prior
 (掃除機がある≠掃除した)。judge はこれを無視してはならず、各タスクに disposition
@@ -325,7 +325,7 @@ objective / acceptance)・`artifact` (= 任意の差分)・`judge_contract`・`v
     "dispositions": [{"task_id": "e-XXXX", "verdict": "done|superseded|blocks-attainment", "reason": "superseded なら必須: なぜ不要か"}],
     "overall_verdict": "attained|not-attained", "verdict_reason": "..."}
    ```
-   `dispositions` は bundle の `backlog` の各タスクに対応 (未着手 highest/high)。judge は
+   `dispositions` は bundle の `backlog` の各タスクに対応。優先度が空や untriaged のものも外さない。judge は
    実コードで「実は done か」を確認し、まだ必要なら `blocks-attainment`、要件変更で不要
    なら `superseded` + 理由、を判定する。**silent に飛ばさない**。
 
@@ -357,7 +357,7 @@ judge が返した証拠 (各 criterion の met/partial/not-met + 根拠 + overa
 - **disposition を添付 (ms-119 e-4579)**: judge が返した `dispositions` の各タスクを
   `beacon target attach-disposition <entry-id> --task <task-id> --verdict
   <done|superseded|blocks-attainment> [--reason <text>] --source "independent-judge:<model>"`
-  で記録する。未着手 highest/high が全て disposition 済になるまで **approve は構造的に
+  で記録する。`backlog` のタスクが全て disposition 済になるまで **approve は構造的に
   refuse される** (掃除機がある≠掃除した の穴を塞ぐ)。`superseded` は理由必須。
 - **確定 (approve) は人間**: `beacon target approve <entry-id>` は e-4006 で AI セッション
   を拒否する。人間が証拠を見て `BEACON_SESSION_KIND=human`（または明示 override）で
